@@ -146,7 +146,9 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport."
             ),
             paragraph(
-                "No painel Objeto, os campos de Posição, Rotação (em graus) e Escala também podem ser digitados diretamente. Use isso quando precisar de um número exato.",
+                "No painel Objeto, os campos de Posição, Rotação (em graus) e Escala também podem ser digitados diretamente. Use isso quando precisar de um número exato."
+            ),
+            paragraph(
                 "Com hierarquia, mover, girar ou escalar o objeto pai move todos os filhos juntos. Selecionar um filho no Outliner e transformar age só naquele filho, mantendo a transformação local em relação ao pai."
             ),
             paragraph(
