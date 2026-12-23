@@ -49,7 +49,7 @@ data class ManualChapter(
 
 private fun paragraph(text: String) = ManualBlock.Paragraph(text)
 private fun steps(vararg items: String) = ManualBlock.Steps(items = items.toList())
-private fun steps(title: String, vararg items: String) = ManualBlock.Steps(title = title, items = items.toList())
+private fun titledSteps(title: String, vararg items: String) = ManualBlock.Steps(title = title, items = items.toList())
 private fun bullets(vararg items: String) = ManualBlock.Bullets(items = items.toList())
 private fun note(text: String) = ManualBlock.Note(text)
 private fun shortcut(vararg rows: Pair<String, String>) = ManualBlock.Shortcut(rows = rows.toList())
@@ -65,7 +65,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             paragraph(
                 "Ao abrir o aplicativo, a cena começa com um cubo. O projeto fica no aparelho e o trabalho não salvo é gravado automaticamente com segurança. Você pode fechar o aplicativo e continuar depois."
             ),
-            steps(
+            titledSteps(
                 "Seu primeiro contato em cinco passos",
                 "Gire a cena arrastando um dedo fora do gizmo e aproxime com dois dedos para enxergar o cubo por todos os lados.",
                 "Toque em um objeto para selecioná-lo. Escolha acima do viewport se vai editar o objeto inteiro ou vértices, arestas e faces.",
@@ -163,7 +163,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             paragraph(
                 "As operações de malha trabalham sobre o objeto ativo e os elementos selecionados no modo correspondente. Quase tudo pode ser desfeito em Editar > Desfazer."
             ),
-            steps(
+            titledSteps(
                 "Operações principais",
                 "Extrudar: empurra faces ou arestas selecionadas ao longo da normal, criando volume novo.",
                 "Extrudar individual: cada face selecionada sobe na própria normal, separada das vizinhas.",
@@ -292,7 +292,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             paragraph(
                 "O Caligo Modeler verifica o canal oficial de releases da Kizuri Studio e avisa quando existe uma versão mais nova. A verificação silenciosa acontece ao abrir o aplicativo e não atrapalha quem está offline."
             ),
-            steps(
+            titledSteps(
                 "Como atualizar",
                 "Abra Ajuda > Atualizações ou toque em Verificar atualizações na janela Sobre.",
                 "Se houver uma versão nova, leia as novidades e toque em Baixar e instalar.",
@@ -332,7 +332,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             paragraph(
                 "Vamos construir um suporte simples para celular: uma base achatada, um apoio inclinado e um detalhe chanfrado. O objetivo é praticar o ciclo completo sem pressa."
             ),
-            steps(
+            titledSteps(
                 "Construindo o suporte",
                 "Comece com o cubo inicial. No painel Objeto, ajuste a Escala para achatar a base: X 1,2, Y 0,12 e Z 0,8.",
                 "Use Arquivo > Novo projeto para limpar a cena e Adicionar > Cubo para criar o apoio. Mude a Escala para X 1,0, Y 0,5 e Z 0,12.",
