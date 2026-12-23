@@ -1296,7 +1296,6 @@ private fun KeypadKey(
 }
 
 @Composable
-@Composable
 private fun HelpBlock(title: String, lines: List<String>) {
     Text(
         text = title,
@@ -1414,6 +1413,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
     }
 }
 
+@Composable
 fun AboutDialog(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
