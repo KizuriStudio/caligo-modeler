@@ -29,6 +29,7 @@ bool ExtrudeFacesIndividual(Mesh& mesh, Selection& sel, float distance);
 bool InsetFaces(Mesh& mesh, Selection& sel, float amount);
 bool InsetRegionFaces(Mesh& mesh, Selection& sel, float amount);
 bool SpinFaces(Mesh& mesh, Selection& sel, int axis, float angleDeg, int steps);
+bool BridgeSelectedFaces(Mesh& mesh, Selection& sel);
 bool SubdivideSelectedFaces(Mesh& mesh, Selection& sel);
 bool DuplicateSelectedFaces(Mesh& mesh, Selection& sel);
 bool DissolveSelectedFaces(Mesh& mesh, Selection& sel);

@@ -55,6 +55,8 @@ object NativeBridge {
     external fun insetRegion(handle: Long, amount: Float): Boolean
     external fun spinSelection(handle: Long, axis: Int, angleDeg: Float, steps: Int): Boolean
     external fun recalculateNormals(handle: Long): Boolean
+
+    external fun bridgeFaces(handle: Long): Boolean
     external fun subdivide(handle: Long): Boolean
     external fun flipNormals(handle: Long): Boolean
     external fun mergeSelection(handle: Long): Boolean

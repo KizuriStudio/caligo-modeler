@@ -378,6 +378,87 @@ bool SpinFaces(Mesh& mesh, Selection& sel, int axis, float angleDeg, int steps) 
   return true;
 }
 
+bool BridgeSelectedFaces(Mesh& mesh, Selection& sel) {
+  if (sel.faces.size() != mesh.faces.size()) sel.Resize(mesh);
+  std::vector<int> selected;
+  for (int f = 0; f < static_cast<int>(mesh.faces.size()); ++f) {
+    if (sel.faces[f]) selected.push_back(f);
+  }
+  if (selected.size() != 2) return false;
+  const int fa = selected[0];
+  const int fb = selected[1];
+  const Face a = mesh.faces[fa];
+  const Face b = mesh.faces[fb];
+  const int n = static_cast<int>(a.v.size());
+  if (n < 3 || static_cast<int>(b.v.size()) != n) return false;
+  for (int va : a.v) {
+    for (int vb : b.v) {
+      if (va == vb) return false;
+    }
+  }
+  auto pa = [&](int i) { return mesh.positions[a.v[i]]; };
+  float bestCost = 1.0e30f;
+  int bestStart = 0;
+  int bestDir = 1;
+  for (int start = 0; start < n; ++start) {
+    for (int dir : {1, -1}) {
+      float cost = 0.0f;
+      for (int i = 0; i < n; ++i) {
+        const int j = ((start + dir * i) % n + n) % n;
+        cost += LengthSq(pa(i) - mesh.positions[b.v[j]]);
+      }
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestStart = start;
+        bestDir = dir;
+      }
+    }
+  }
+  std::vector<int> bAligned(n);
+  for (int i = 0; i < n; ++i) {
+    const int j = ((bestStart + bestDir * i) % n + n) % n;
+    bAligned[i] = b.v[j];
+  }
+  Vec3 centerA{0.0f, 0.0f, 0.0f};
+  Vec3 centerB{0.0f, 0.0f, 0.0f};
+  for (int v : a.v) centerA += mesh.positions[v];
+  for (int v : b.v) centerB += mesh.positions[v];
+  centerA = centerA / static_cast<float>(n);
+  centerB = centerB / static_cast<float>(n);
+  const Vec3 axis = centerB - centerA;
+  std::vector<Face> quads;
+  quads.reserve(n);
+  for (int i = 0; i < n; ++i) {
+    const int j = (i + 1) % n;
+    quads.push_back({{a.v[i], a.v[j], bAligned[j], bAligned[i]}});
+  }
+  const float axisLenSq = LengthSq(axis);
+  float radialScore = 0.0f;
+  for (const Face& q : quads) {
+    const Vec3 qn = Cross(mesh.positions[q.v[1]] - mesh.positions[q.v[0]], mesh.positions[q.v[3]] - mesh.positions[q.v[0]]);
+    Vec3 qc{0.0f, 0.0f, 0.0f};
+    for (int v : q.v) qc += mesh.positions[v];
+    qc = qc / static_cast<float>(q.v.size());
+    Vec3 radial = qc - centerA;
+    if (axisLenSq > 1.0e-12f) {
+      const float t = Dot(radial, axis) / axisLenSq;
+      radial = radial - axis * t;
+    }
+    radialScore += Dot(qn, radial);
+  }
+  if (radialScore < 0.0f) {
+    for (Face& q : quads) std::reverse(q.v.begin(), q.v.end());
+  }
+  mesh.faces.erase(mesh.faces.begin() + fb);
+  mesh.faces.erase(mesh.faces.begin() + fa);
+  sel.Resize(mesh);
+  for (Face& q : quads) {
+    sel.faces[mesh.faces.size()] = 1;
+    mesh.faces.push_back(std::move(q));
+  }
+  return true;
+}
+
 bool RecalculateNormals(Mesh& mesh) {
   const int nf = static_cast<int>(mesh.faces.size());
   if (nf == 0) return false;

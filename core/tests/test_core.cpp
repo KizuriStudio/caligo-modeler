@@ -910,6 +910,110 @@ void TestGltfImport() {
   }
 }
 
+void TestBooleanBridgeAndClip() {
+  // Mirror clipping keeps geometry on the positive side of the mirror plane.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    for (Vec3& p : mesh.positions) p.x += 0.2f;
+    const Mesh open = MirrorMesh(mesh, 1, false);
+    const Mesh clipped = MirrorMesh(mesh, 1, true);
+    bool openHasCrossing = false;
+    bool clipHasCrossing = false;
+    for (const Vec3& p : open.positions) {
+      if (std::fabs(std::fabs(p.x) - 0.3f) < 1.0e-3f) openHasCrossing = true;
+    }
+    for (const Vec3& p : clipped.positions) {
+      if (std::fabs(std::fabs(p.x) - 0.3f) < 1.0e-3f) clipHasCrossing = true;
+    }
+    Check(openHasCrossing, "mirror without clip keeps geometry crossing the plane");
+    Check(!clipHasCrossing, "mirror clip flattens geometry onto the plane");
+  }
+
+  auto volume = [](const Mesh& mesh) {
+    float total = 0.0f;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const auto& v = mesh.faces[f].v;
+      for (size_t i = 1; i + 1 < v.size(); ++i) {
+        const Vec3& a = mesh.positions[v[0]];
+        const Vec3& b = mesh.positions[v[i]];
+        const Vec3& c = mesh.positions[v[i + 1]];
+        total += Dot(a, Cross(b, c)) / 6.0f;
+      }
+    }
+    return std::fabs(total);
+  };
+
+  // Boolean modifier: two unit boxes overlapping by half on X.
+  {
+    Document doc;
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+    doc.SetActiveTransform({0.5f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    doc.SelectObject(0);
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Boolean)), "add boolean modifier");
+    Check(Near(doc.state.objects[0].modifiers[0].params[1], 1.0f), "boolean defaults to the other object");
+    const float expected[3] = {1.5f, 0.5f, 0.5f};
+    const char* names[3] = {"boolean union volume", "boolean difference volume", "boolean intersect volume"};
+    for (int op = 0; op < 3; ++op) {
+      Check(doc.SetModifierParam(0, 0, static_cast<float>(op)), "boolean set operation");
+      const Mesh result = EvaluateObject(doc.state.objects[0], &doc.state.objects);
+      Check(!result.faces.empty(), "boolean result has faces");
+      Check(Near(volume(result), expected[op], 2.0e-2f), names[op]);
+    }
+    // Union bounds reach the shifted operand.
+    doc.SetModifierParam(0, 0, 0.0f);
+    const Mesh uni = EvaluateObject(doc.state.objects[0], &doc.state.objects);
+    float maxX = -1.0e9f;
+    for (const Vec3& p : uni.positions) maxX = std::max(maxX, p.x);
+    Check(Near(maxX, 1.0f, 1.0e-2f), "boolean union uses target world transform");
+    // Deleting the target disables the boolean without leaving a stale index.
+    doc.SelectObject(1);
+    doc.DeleteActiveObject();
+    Check(Near(doc.state.objects[0].modifiers[0].params[1], -1.0f), "deleting target clears boolean reference");
+    const Mesh solo = EvaluateObject(doc.state.objects[0], &doc.state.objects);
+    Check(Near(volume(solo), 1.0f, 1.0e-2f), "boolean without target keeps base mesh");
+  }
+
+  // Bridge two separate quads into a closed box.
+  {
+    Mesh mesh;
+    mesh.positions = {{-0.5f, 0.0f, -0.5f}, {0.5f, 0.0f, -0.5f}, {0.5f, 0.0f, 0.5f}, {-0.5f, 0.0f, 0.5f},
+                      {-0.5f, 1.0f, -0.5f}, {0.5f, 1.0f, -0.5f}, {0.5f, 1.0f, 0.5f}, {-0.5f, 1.0f, 0.5f}};
+    mesh.faces = {{{0, 1, 2, 3}}, {{4, 5, 6, 7}}};
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[0] = 1;
+    sel.faces[1] = 1;
+    Check(BridgeSelectedFaces(mesh, sel), "bridge faces succeeds");
+    Check(mesh.FaceCount() == 4 && mesh.VertexCount() == 8, "bridge replaces two faces with four side quads");
+    float area = 0.0f;
+    bool outward = true;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      area += FaceArea(mesh, f);
+      const Vec3 n = FaceNormal(mesh, f);
+      const Vec3 c = FaceCentroid(mesh, f);
+      if (Dot(n, Vec3{c.x, 0.0f, c.z}) <= 0.0f) outward = false;
+    }
+    Check(Near(area, 4.0f, 1.0e-3f), "bridge quads cover the four sides");
+    Check(outward, "bridge quads face outward");
+  }
+
+  // Document level bridge op and undo.
+  {
+    Document doc;
+    Mesh mesh;
+    mesh.positions = {{-0.5f, 0.0f, -0.5f}, {0.5f, 0.0f, -0.5f}, {0.5f, 0.0f, 0.5f}, {-0.5f, 0.0f, 0.5f},
+                      {-0.5f, 1.0f, -0.5f}, {0.5f, 1.0f, -0.5f}, {0.5f, 1.0f, 0.5f}, {-0.5f, 1.0f, 0.5f}};
+    mesh.faces = {{{0, 1, 2, 3}}, {{4, 5, 6, 7}}};
+    doc.state.objects[0].mesh = mesh;
+    doc.SetMode(SelectionMode::Face);
+    doc.SelectAll();
+    Check(doc.BridgeFaces(), "document bridge faces");
+    Check(doc.state.objects[0].mesh.FaceCount() == 4, "document bridge creates four side quads");
+    Check(doc.UndoLabel() == "Criar ponte", "bridge undo label");
+    Check(doc.Undo() && doc.state.objects[0].mesh.FaceCount() == 2, "undo bridge restores two faces");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -926,6 +1030,7 @@ int main() {
   TestModelingToolsAndStack();
   TestOvernightOpsAndScene();
   TestGltfImport();
+  TestBooleanBridgeAndClip();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

@@ -259,6 +259,10 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_recal
   return Get(handle)->RecalculateNormals() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bridgeFaces(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->BridgeFaces() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_subdivide(JNIEnv*, jobject, jlong handle) {
   return Get(handle)->Subdivide() ? JNI_TRUE : JNI_FALSE;
 }

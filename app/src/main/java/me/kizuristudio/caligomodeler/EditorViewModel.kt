@@ -838,6 +838,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun bridgeFaces(): Boolean {
+        return report(
+            NativeBridge.bridgeFaces(handle),
+            "Ponte criada entre as faces",
+            "Selecione exatamente duas faces com o mesmo número de vértices"
+        )
+    }
+
     fun subdivide(): Boolean {
         return report(
             NativeBridge.subdivide(handle),

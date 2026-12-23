@@ -9,7 +9,15 @@
 
 namespace caligo {
 
-enum class ModifierType : int { Mirror = 0, Array = 1, Subdivision = 2, Solidify = 3, Triangulate = 4, Bevel = 5 };
+enum class ModifierType : int {
+  Mirror = 0,
+  Array = 1,
+  Subdivision = 2,
+  Solidify = 3,
+  Triangulate = 4,
+  Bevel = 5,
+  Boolean = 6
+};
 
 struct Modifier {
   ModifierType type = ModifierType::Mirror;
@@ -101,10 +109,11 @@ enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, To
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
 std::vector<Light> DefaultLights();
 
-Mesh EvaluateObject(const Object& object);
+Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene = nullptr, int depth = 0);
 Mesh SolidifyMesh(const Mesh& mesh, float thickness);
 Mesh TriangulateMesh(const Mesh& mesh);
-Mesh MirrorMesh(const Mesh& mesh, int axisMask);
+Mesh MirrorMesh(const Mesh& mesh, int axisMask, bool clip = false);
+Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
 Camera DefaultSceneCamera();
@@ -218,6 +227,7 @@ class Document {
   bool InsetRegion(float amount);
   bool Spin(int axis, float angleDeg, int steps);
   bool RecalculateNormals();
+  bool BridgeFaces();
   bool Subdivide();
   bool Merge();
   bool Dissolve();

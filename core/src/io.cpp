@@ -398,7 +398,7 @@ bool ExportOBJFile(const Document& doc, const std::string& path) {
   bool any = false;
   for (const Object& object : doc.state.objects) {
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object);
+    const Mesh eval = EvaluateObject(object, &doc.state.objects);
     if (eval.faces.empty()) continue;
     any = true;
     out << "o " << ObjName(object.name) << "\n";
@@ -426,7 +426,7 @@ bool ExportSTLFile(const Document& doc, const std::string& path) {
   std::vector<Tri> tris;
   for (const Object& object : doc.state.objects) {
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object);
+    const Mesh eval = EvaluateObject(object, &doc.state.objects);
     for (int f = 0; f < eval.FaceCount(); ++f) {
       const auto faces = TriangulateFace(eval, f);
       for (const auto& tri : faces) {
@@ -469,7 +469,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
 
   for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
-    const Mesh eval = EvaluateObject(object);
+    const Mesh eval = EvaluateObject(object, &doc.state.objects);
     const Topology topo = BuildTopology(eval);
     std::vector<Vec3> faceNormals(eval.FaceCount());
     for (int f = 0; f < eval.FaceCount(); ++f) faceNormals[f] = FaceNormal(eval, f);

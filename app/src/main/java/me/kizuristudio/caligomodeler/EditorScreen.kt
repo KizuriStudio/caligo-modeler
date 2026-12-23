@@ -820,6 +820,7 @@ private fun MenuBar(
                 MenuAction("Inserir região...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET_REGION) })
                 MenuAction("Bisel...", enabled = (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE), onClick = { close(); onOpenOp(ValueOp.BEVEL) })
                 MenuAction("Girar perfil...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SPIN) })
+                MenuAction("Criar ponte entre faces", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected == 2, onClick = { close(); vm.bridgeFaces() })
                 MenuAction("Subdividir", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.subdivide() })
                 MenuAction("Loop cut", enabled = meshMode, onClick = { close(); vm.toggleLoop() })
                 MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
@@ -852,6 +853,7 @@ private fun MenuBar(
                 MenuAction("Adicionar Solidificar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SOLIDIFY) })
                 MenuAction("Adicionar Triangular", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_TRIANGULATE) })
                 MenuAction("Adicionar Bisel", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_BEVEL) })
+                MenuAction("Adicionar Booleano", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_BOOLEAN) })
             }
         }
 
@@ -1676,7 +1678,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.7.0-dev",
+            text = "Caligo Modeler 0.8.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

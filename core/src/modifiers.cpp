@@ -2,13 +2,22 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <vector>
 
 namespace caligo {
 
-Mesh MirrorMesh(const Mesh& input, int axisMask) {
+Mesh MirrorMesh(const Mesh& input, int axisMask, bool clip) {
   Mesh current = input;
   for (int axis = 0; axis < 3; ++axis) {
     if (!(axisMask & (1 << axis))) continue;
+    if (clip) {
+      for (Vec3& p : current.positions) {
+        if (axis == 0 && p.x < 0.0f) p.x = 0.0f;
+        if (axis == 1 && p.y < 0.0f) p.y = 0.0f;
+        if (axis == 2 && p.z < 0.0f) p.z = 0.0f;
+      }
+    }
     Mesh out = current;
     const int offset = static_cast<int>(current.positions.size());
     out.positions.reserve(current.positions.size() * 2);
@@ -206,14 +215,244 @@ Mesh SolidifyMesh(const Mesh& mesh, float thickness) {
   return out;
 }
 
-Mesh EvaluateObject(const Object& object) {
+
+namespace {
+
+struct CsgPolygon {
+  std::vector<Vec3> verts;
+  Vec3 normal{0.0f, 0.0f, 1.0f};
+  float w = 0.0f;
+};
+
+bool CsgPlaneFromVerts(const std::vector<Vec3>& verts, Vec3* normal, float* w) {
+  Vec3 n{0.0f, 0.0f, 0.0f};
+  const int count = static_cast<int>(verts.size());
+  for (int i = 0; i < count; ++i) {
+    const Vec3& a = verts[i];
+    const Vec3& b = verts[(i + 1) % count];
+    n.x += (a.y - b.y) * (a.z + b.z);
+    n.y += (a.z - b.z) * (a.x + b.x);
+    n.z += (a.x - b.x) * (a.y + b.y);
+  }
+  const float len = Length(n);
+  if (len < 1.0e-9f) return false;
+  *normal = n / len;
+  Vec3 c{0.0f, 0.0f, 0.0f};
+  for (const Vec3& p : verts) c += p;
+  c = c / static_cast<float>(count);
+  *w = Dot(*normal, c);
+  return true;
+}
+
+void CsgSplitPolygon(const Vec3& pn, float pw, const CsgPolygon& poly, std::vector<CsgPolygon>& coplanarFront,
+                     std::vector<CsgPolygon>& coplanarBack, std::vector<CsgPolygon>& front,
+                     std::vector<CsgPolygon>& back) {
+  constexpr int COPLANAR = 0, FRONT = 1, BACK = 2, SPANNING = 3;
+  const int n = static_cast<int>(poly.verts.size());
+  int polygonType = 0;
+  std::vector<int> types(n);
+  for (int i = 0; i < n; ++i) {
+    const float t = Dot(pn, poly.verts[i]) - pw;
+    const int type = t < -1.0e-5f ? BACK : (t > 1.0e-5f ? FRONT : COPLANAR);
+    polygonType |= type;
+    types[i] = type;
+  }
+  if (polygonType == COPLANAR) {
+    (Dot(pn, poly.normal) > 0.0f ? coplanarFront : coplanarBack).push_back(poly);
+  } else if (polygonType == FRONT) {
+    front.push_back(poly);
+  } else if (polygonType == BACK) {
+    back.push_back(poly);
+  } else {
+    std::vector<Vec3> f;
+    std::vector<Vec3> b;
+    for (int i = 0; i < n; ++i) {
+      const int j = (i + 1) % n;
+      const int ti = types[i];
+      const int tj = types[j];
+      const Vec3& vi = poly.verts[i];
+      const Vec3& vj = poly.verts[j];
+      if (ti != BACK) f.push_back(vi);
+      if (ti != FRONT) b.push_back(vi);
+      if ((ti | tj) == SPANNING) {
+        const float denom = Dot(pn, vj - vi);
+        const float t = std::fabs(denom) > 1.0e-12f ? (pw - Dot(pn, vi)) / denom : 0.5f;
+        const Vec3 v = Lerp(vi, vj, Clamp(t, 0.0f, 1.0f));
+        f.push_back(v);
+        b.push_back(v);
+      }
+    }
+    if (f.size() >= 3) {
+      CsgPolygon pf;
+      pf.verts = std::move(f);
+      pf.normal = poly.normal;
+      pf.w = poly.w;
+      front.push_back(std::move(pf));
+    }
+    if (b.size() >= 3) {
+      CsgPolygon pb;
+      pb.verts = std::move(b);
+      pb.normal = poly.normal;
+      pb.w = poly.w;
+      back.push_back(std::move(pb));
+    }
+  }
+}
+
+struct CsgNode {
+  bool hasPlane = false;
+  Vec3 planeNormal{0.0f, 0.0f, 1.0f};
+  float planeW = 0.0f;
+  std::unique_ptr<CsgNode> front;
+  std::unique_ptr<CsgNode> back;
+  std::vector<CsgPolygon> polygons;
+
+  void Build(const std::vector<CsgPolygon>& polys) {
+    if (polys.empty()) return;
+    if (!hasPlane) {
+      hasPlane = true;
+      planeNormal = polys[0].normal;
+      planeW = polys[0].w;
+    }
+    std::vector<CsgPolygon> f;
+    std::vector<CsgPolygon> b;
+    for (const CsgPolygon& p : polys) CsgSplitPolygon(planeNormal, planeW, p, polygons, polygons, f, b);
+    if (!f.empty()) {
+      if (!front) front = std::make_unique<CsgNode>();
+      front->Build(f);
+    }
+    if (!b.empty()) {
+      if (!back) back = std::make_unique<CsgNode>();
+      back->Build(b);
+    }
+  }
+
+  void ClipPolygons(const std::vector<CsgPolygon>& polys, std::vector<CsgPolygon>& out) const {
+    if (!hasPlane) {
+      out.insert(out.end(), polys.begin(), polys.end());
+      return;
+    }
+    std::vector<CsgPolygon> f;
+    std::vector<CsgPolygon> b;
+    for (const CsgPolygon& p : polys) CsgSplitPolygon(planeNormal, planeW, p, f, b, f, b);
+    if (front) front->ClipPolygons(f, out);
+    else out.insert(out.end(), f.begin(), f.end());
+    if (back) back->ClipPolygons(b, out);
+  }
+
+  void ClipTo(const CsgNode& other) {
+    std::vector<CsgPolygon> clipped;
+    other.ClipPolygons(polygons, clipped);
+    polygons = std::move(clipped);
+    if (front) front->ClipTo(other);
+    if (back) back->ClipTo(other);
+  }
+
+  void Invert() {
+    for (CsgPolygon& p : polygons) {
+      p.normal = p.normal * -1.0f;
+      p.w = -p.w;
+      std::reverse(p.verts.begin(), p.verts.end());
+    }
+    planeNormal = planeNormal * -1.0f;
+    planeW = -planeW;
+    if (front) front->Invert();
+    if (back) back->Invert();
+    std::swap(front, back);
+  }
+
+  void AllPolygons(std::vector<CsgPolygon>& out) const {
+    out.insert(out.end(), polygons.begin(), polygons.end());
+    if (front) front->AllPolygons(out);
+    if (back) back->AllPolygons(out);
+  }
+};
+
+std::vector<CsgPolygon> MeshToCsgPolygons(const Mesh& mesh) {
+  std::vector<CsgPolygon> polys;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const auto& verts = mesh.faces[f].v;
+    if (verts.size() < 3) continue;
+    for (int i = 1; i + 1 < static_cast<int>(verts.size()); ++i) {
+      CsgPolygon poly;
+      poly.verts = {mesh.positions[verts[0]], mesh.positions[verts[i]], mesh.positions[verts[i + 1]]};
+      if (!CsgPlaneFromVerts(poly.verts, &poly.normal, &poly.w)) continue;
+      polys.push_back(std::move(poly));
+    }
+  }
+  return polys;
+}
+
+Mesh CsgPolygonsToMesh(const std::vector<CsgPolygon>& polys) {
+  Mesh out;
+  for (const CsgPolygon& poly : polys) {
+    if (poly.verts.size() < 3) continue;
+    Face face;
+    const int base = static_cast<int>(out.positions.size());
+    for (const Vec3& v : poly.verts) {
+      face.v.push_back(base + static_cast<int>(face.v.size()));
+      out.positions.push_back(v);
+    }
+    out.faces.push_back(std::move(face));
+  }
+  WeldVertices(out, 1.0e-5f);
+  return out;
+}
+
+}  // namespace
+
+Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation) {
+  if (a.faces.empty()) return operation == 0 ? b : a;
+  if (b.faces.empty()) return operation == 2 ? Mesh{} : a;
+  CsgNode nodeA;
+  CsgNode nodeB;
+  nodeA.Build(MeshToCsgPolygons(a));
+  nodeB.Build(MeshToCsgPolygons(b));
+  if (operation == 0) {
+    nodeA.ClipTo(nodeB);
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    std::vector<CsgPolygon> extra;
+    nodeB.AllPolygons(extra);
+    nodeA.Build(extra);
+  } else if (operation == 1) {
+    nodeA.Invert();
+    nodeA.ClipTo(nodeB);
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    std::vector<CsgPolygon> extra;
+    nodeB.AllPolygons(extra);
+    nodeA.Build(extra);
+    nodeA.Invert();
+  } else {
+    nodeA.Invert();
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    nodeA.ClipTo(nodeB);
+    nodeB.ClipTo(nodeA);
+    std::vector<CsgPolygon> extra;
+    nodeB.AllPolygons(extra);
+    nodeA.Build(extra);
+    nodeA.Invert();
+  }
+  std::vector<CsgPolygon> result;
+  nodeA.AllPolygons(result);
+  return CsgPolygonsToMesh(result);
+}
+
+Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int depth) {
   Mesh mesh = object.mesh;
   for (const Modifier& modifier : object.modifiers) {
     if (!modifier.enabled) continue;
     switch (modifier.type) {
       case ModifierType::Mirror: {
         const int mask = static_cast<int>(modifier.params[0] + 0.5f);
-        if (mask > 0) mesh = MirrorMesh(mesh, mask);
+        const bool clip = modifier.params[1] > 0.5f;
+        if (mask > 0) mesh = MirrorMesh(mesh, mask, clip);
         break;
       }
       case ModifierType::Array: {
@@ -239,6 +478,30 @@ Mesh EvaluateObject(const Object& object) {
         bevelSel.Resize(mesh);
         const int segments = static_cast<int>(modifier.params[1] + 0.5f);
         BevelAllEdges(mesh, bevelSel, modifier.params[0], segments);
+        break;
+      }
+      case ModifierType::Boolean: {
+        if (!scene || depth >= 2) break;
+        const int targetIndex = static_cast<int>(modifier.params[1] + (modifier.params[1] >= 0.0f ? 0.5f : -0.5f));
+        if (targetIndex < 0 || targetIndex >= static_cast<int>(scene->size())) break;
+        const Object& target = (*scene)[targetIndex];
+        if (&target == &object) break;
+        const int operation = ClampInt(static_cast<int>(modifier.params[0] + 0.5f), 0, 2);
+        Mesh operand = EvaluateObject(target, nullptr, depth + 1);
+        if (operand.faces.empty()) break;
+        const auto safeScale = [](const Vec3& sc) {
+          return Vec3{std::fabs(sc.x) > 1.0e-6f ? sc.x : 1.0f, std::fabs(sc.y) > 1.0e-6f ? sc.y : 1.0f,
+                      std::fabs(sc.z) > 1.0e-6f ? sc.z : 1.0f};
+        };
+        const Vec3 selfScale = safeScale(object.scale);
+        Quat invRotation = QuatNormalize(object.rotation);
+        invRotation = {-invRotation.x, -invRotation.y, -invRotation.z, invRotation.w};
+        for (Vec3& p : operand.positions) {
+          const Vec3 world = TransformPoint(target.position, target.rotation, target.scale, p);
+          const Vec3 local = QuatRotate(invRotation, world - object.position);
+          p = {local.x / selfScale.x, local.y / selfScale.y, local.z / selfScale.z};
+        }
+        mesh = BooleanMesh(mesh, operand, operation);
         break;
       }
     }

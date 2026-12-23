@@ -324,7 +324,7 @@ void Document::FrameAll() {
   Vec3 mx{0.0f, 0.0f, 0.0f};
   for (const Object& object : state.objects) {
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object);
+    const Mesh eval = EvaluateObject(object, &state.objects);
     for (const Vec3& p : eval.positions) {
       const Vec3 wp = WorldPoint(object, p);
       if (!any) {
@@ -355,7 +355,7 @@ void Document::FrameSelection() {
   Vec3 mn{0.0f, 0.0f, 0.0f};
   Vec3 mx{0.0f, 0.0f, 0.0f};
   if (state.mode == SelectionMode::Object) {
-    const Mesh eval = EvaluateObject(*obj);
+    const Mesh eval = EvaluateObject(*obj, &state.objects);
     for (const Vec3& p : eval.positions) {
       const Vec3 wp = WorldPoint(*obj, p);
       if (!any) {
@@ -955,7 +955,16 @@ void Document::SelectObject(int index) {
 void Document::DeleteActiveObject() {
   if (!ActiveObject()) return;
   const DocumentState before = state;
-  state.objects.erase(state.objects.begin() + state.active);
+  const int removedIndex = state.active;
+  state.objects.erase(state.objects.begin() + removedIndex);
+  for (Object& object : state.objects) {
+    for (Modifier& modifier : object.modifiers) {
+      if (modifier.type != ModifierType::Boolean) continue;
+      const int targetIndex = static_cast<int>(modifier.params[1] + (modifier.params[1] >= 0.0f ? 0.5f : -0.5f));
+      if (targetIndex == removedIndex) modifier.params[1] = -1.0f;
+      else if (targetIndex > removedIndex) modifier.params[1] = static_cast<float>(targetIndex - 1);
+    }
+  }
   if (state.objects.empty()) {
     state.active = -1;
     state.sel = Selection{};
@@ -1066,6 +1075,15 @@ bool Document::AddModifier(int type) {
   else if (modifier.type == ModifierType::Solidify) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Triangulate) modifier.params = {0.0f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Bevel) modifier.params = {0.05f, 1.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Boolean) {
+    modifier.params = {0.0f, -1.0f, 0.0f, 0.0f};
+    for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
+      if (i != state.active) {
+        modifier.params[1] = static_cast<float>(i);
+        break;
+      }
+    }
+  }
   else modifier.params = {1.0f, 0.0f, 0.0f, 0.0f};
   obj->modifiers.push_back(modifier);
   PushUndo(before, "Adicionar modificador");
@@ -1097,7 +1115,7 @@ bool Document::ApplyModifiers() {
   Object* obj = ActiveObject();
   if (!obj || obj->modifiers.empty()) return false;
   const DocumentState before = state;
-  obj->mesh = EvaluateObject(*obj);
+  obj->mesh = EvaluateObject(*obj, &state.objects);
   obj->modifiers.clear();
   state.sel.Resize(obj->mesh);
   state.sel.Clear();
@@ -1111,6 +1129,8 @@ bool Document::SetModifierParam(int index, int param, float value) {
   Modifier& modifier = obj->modifiers[index];
   if (modifier.type == ModifierType::Mirror) {
     if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 7));
+    else if (param == 1) modifier.params[1] = value > 0.5f ? 1.0f : 0.0f;
+    else return false;
   } else if (modifier.type == ModifierType::Array) {
     if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 2, 64));
     else modifier.params[param] = value;
@@ -1123,6 +1143,10 @@ bool Document::SetModifierParam(int index, int param, float value) {
   } else if (modifier.type == ModifierType::Bevel) {
     if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 0.5f);
     else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 8));
+    else return false;
+  } else if (modifier.type == ModifierType::Boolean) {
+    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+    else if (param == 1) modifier.params[1] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
     else return false;
   }
   PushUndo(before, "Modificador");
@@ -1426,7 +1450,7 @@ int Document::PickObjectIndex(float x, float y) const {
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& obj = state.objects[oi];
     if (!obj.visible) continue;
-    const Mesh eval = EvaluateObject(obj);
+    const Mesh eval = EvaluateObject(obj, &state.objects);
     for (int f = 0; f < eval.FaceCount(); ++f) {
       const auto tris = TriangulateFace(eval, f);
       for (const auto& tri : tris) {
@@ -1638,6 +1662,15 @@ bool Document::RecalculateNormals() {
   const DocumentState before = state;
   const bool ok = caligo::RecalculateNormals(obj->mesh);
   return CommitOp(before, "Recalcular normais", ok);
+}
+
+bool Document::BridgeFaces() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = BridgeSelectedFaces(obj->mesh, state.sel);
+  return CommitOp(before, "Criar ponte", ok);
 }
 
 bool Document::FlipNormals() {
@@ -2056,7 +2089,7 @@ void Document::BuildSurface() {
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& object = state.objects[oi];
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object);
+    const Mesh eval = EvaluateObject(object, &state.objects);
     if (eval.faces.empty()) continue;
     const float objectCosLimit =
         object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit);
@@ -2131,7 +2164,7 @@ void Document::BuildLines() {
     lineVertices.push_back(color[3]);
   };
   if (state.mode == SelectionMode::Object) {
-    const Mesh eval = EvaluateObject(*obj);
+    const Mesh eval = EvaluateObject(*obj, &state.objects);
     if (eval.faces.empty()) return;
     const Topology topo = BuildTopology(eval);
     const Vec3 eye = camera.Eye();

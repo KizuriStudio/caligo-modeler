@@ -25,14 +25,14 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.7
+## Recursos da versão 0.8
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
 - Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
 - Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
-- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos, girar perfil (spin em X, Y ou Z), subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, solidificar malha e fundir por distância.
+- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos, girar perfil (spin em X, Y ou Z), criar ponte entre duas faces, subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, solidificar malha e fundir por distância.
 - Edição proporcional com raio ajustável: mover, girar e escalar puxam os vértices vizinhos com queda suave.
 - Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam hierarquia de nós e materiais PBR.
 - Cena com até 8 luzes dinâmicas: luz de ponto, luz do sol e spotlight, com cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade. Marcadores de luz e câmera aparecem no viewport.
@@ -45,7 +45,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Sombreamento por objeto: Plano, Automático (limite de 40 graus) ou Suave.
 - Pilha de modificadores: reordenar com setas, ativar/desativar, remover e aplicar todos à malha.
 - Seleção: modo substituir, somar ou subtrair, seleção encadeada, expandir, encolher, loop de arestas e anel de arestas.
-- Modificadores não destrutivos: Espelho, Array, Subdivisão (Catmull-Clark, níveis 1 a 4), Solidificar, Triangular e Bisel com largura e segmentos.
+- Modificadores não destrutivos: Espelho com opção de cortar no plano, Array, Subdivisão (Catmull-Clark, níveis 1 a 4), Solidificar, Triangular, Bisel com largura e segmentos e Booleano (união, diferença e interseção com outro objeto, respeitando a transformação do alvo).
 - Cor por objeto com seletor HSV: roda de matiz, círculo de saturação e valor, barra de valor, campos hexadecimais e RGB/HSV editáveis, comparação antes/depois, aplicação ao vivo, cancelar e cores recentes.
 - Rugosidade e metalicidade por material.
 - Desfazer e refazer.

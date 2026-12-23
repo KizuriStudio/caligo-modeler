@@ -743,6 +743,12 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                         )
                     }
                 }
+                Spacer(Modifier.height(3.dp))
+                KzCheckbox(
+                    checked = modifier.params[1] > 0.5f,
+                    onCheckedChange = { vm.setModifierParam(index, 1, if (it) 1f else 0f) },
+                    label = "Cortar no plano (clipping)"
+                )
             }
             MODIFIER_ARRAY -> {
                 val count = modifier.params[0].toInt().coerceIn(2, 64)
@@ -797,6 +803,51 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     style = MaterialTheme.typography.bodySmall,
                     color = Kz.Muted
                 )
+            }
+            MODIFIER_BOOLEAN -> {
+                val operation = modifier.params[0].roundToInt().coerceIn(0, 2)
+                val operationNames = listOf("União", "Diferença", "Interseção")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    operationNames.forEachIndexed { op, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, op.toFloat()) },
+                            active = operation == op,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                FieldLabel("Objeto alvo")
+                Spacer(Modifier.height(3.dp))
+                val target = modifier.params[1].roundToInt()
+                val targets = vm.scene.objects.withIndex().filter { it.index != vm.scene.active }
+                if (targets.isEmpty()) {
+                    Text(
+                        text = "Adicione outro objeto para usar como alvo da operação booleana.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        targets.forEach { entry ->
+                            FlatButton(
+                                text = entry.value.name,
+                                onClick = { vm.setModifierParam(index, 1, entry.index.toFloat()) },
+                                active = target == entry.index,
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 22
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "A diferença subtrai o alvo do objeto ativo; a interseção mantém só o volume em comum.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Kz.Muted
+                    )
+                }
             }
             MODIFIER_BEVEL -> {
                 var width by remember(modifier.params[0]) {
@@ -1783,9 +1834,9 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         "Modelar",
                         listOf(
                             "O menu Adicionar cria cubo, esfera, cilindro, cone, toro e plano.",
-                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos, Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
+                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos, Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Criar ponte entre faces (liga duas faces de mesmo número de vértices com um tubo de quads), Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
                             "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave; o botão R ajusta o raio.",
-                            "O menu Objeto adiciona modificadores (Espelho, Array, Subdivisão, Solidificar, Triangular e Bisel com largura e segmentos). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha.",
+                            "O menu Objeto adiciona modificadores (Espelho com opção de cortar no plano, Array, Subdivisão, Solidificar, Triangular, Bisel com largura e segmentos e Booleano de união, diferença ou interseção com outro objeto). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha.",
                             "Na lista Cena do painel, toque e segure um objeto para abrir as ações de duplicar, ocultar, aplicar modificadores e apagar."
                         )
                     )
@@ -1850,7 +1901,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.7.0-dev",
+                        text = "Caligo Modeler 0.8.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )
