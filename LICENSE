@@ -1,0 +1,13 @@
+Copyright (c) 2026 Kizuri Studio. Todos os direitos reservados.
+
+Este software e o código-fonte associado são propriedade da Kizuri Studio.
+O acesso público ao repositório existe apenas para distribuição de builds de
+desenvolvimento e transparência de compilação. Não é permitido copiar,
+modificar, distribuir, sublicenciar ou vender cópias do aplicativo ou de seu
+código sem autorização prévia e por escrito da Kizuri Studio.
+
+O aplicativo é fornecido "como está", sem garantias de qualquer tipo.
+
+Fontes incluídas (Bricolage Grotesque, Instrument Serif e IBM Plex Mono) são
+distribuídas sob a SIL Open Font License 1.1; os textos completos estão em
+app/src/main/assets/licenses/.

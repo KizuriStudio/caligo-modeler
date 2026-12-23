@@ -1,0 +1,79 @@
+package me.kizuristudio.caligomodeler
+
+object NativeBridge {
+    init {
+        System.loadLibrary("caligo_modeler")
+    }
+
+    external fun create(): Long
+    external fun destroy(handle: Long)
+    external fun newDocument(handle: Long)
+    external fun setDocumentName(handle: Long, name: String)
+    external fun setViewport(handle: Long, width: Int, height: Int)
+    external fun setCameraPreset(handle: Long, preset: Int)
+    external fun setOrtho(handle: Long, ortho: Boolean)
+    external fun frameAll(handle: Long)
+    external fun frameSelection(handle: Long)
+    external fun orbit(handle: Long, dx: Float, dy: Float)
+    external fun pan(handle: Long, dx: Float, dy: Float)
+    external fun zoom(handle: Long, factor: Float)
+    external fun getViewMatrix(handle: Long): FloatArray
+    external fun getProjectionMatrix(handle: Long): FloatArray
+    external fun getCameraInfo(handle: Long): FloatArray
+
+    external fun pick(handle: Long, x: Float, y: Float, additive: Boolean, threshold: Float): Boolean
+    external fun boxSelect(
+        handle: Long, x0: Float, y0: Float, x1: Float, y1: Float, additive: Boolean
+    ): Boolean
+
+    external fun setSelectionMode(handle: Long, mode: Int)
+    external fun selectAll(handle: Long)
+    external fun clearSelection(handle: Long)
+    external fun invertSelection(handle: Long)
+
+    external fun addPrimitive(handle: Long, type: Int): Int
+    external fun deleteSelection(handle: Long): Boolean
+    external fun duplicateSelection(handle: Long): Boolean
+    external fun extrude(handle: Long, distance: Float): Boolean
+    external fun inset(handle: Long, amount: Float): Boolean
+    external fun bevel(handle: Long, width: Float): Boolean
+    external fun subdivide(handle: Long): Boolean
+    external fun mergeSelection(handle: Long): Boolean
+    external fun dissolveSelection(handle: Long): Boolean
+    external fun loopCutAt(handle: Long, x: Float, y: Float, threshold: Float, position: Float): Boolean
+    external fun loopCutSelected(handle: Long, position: Float): Boolean
+
+    external fun beginTransform(handle: Long, kind: Int, axis: Int): Boolean
+    external fun dragTransform(handle: Long, dx: Float, dy: Float)
+    external fun endTransform(handle: Long, commit: Boolean)
+    external fun applyTransform(handle: Long, kind: Int, axis: Int, value: Float): Boolean
+
+    external fun undo(handle: Long): Boolean
+    external fun redo(handle: Long): Boolean
+
+    external fun setObjectColor(handle: Long, r: Float, g: Float, b: Float)
+    external fun setObjectMaterial(handle: Long, roughness: Float, metalness: Float)
+    external fun renameActiveObject(handle: Long, name: String)
+    external fun resetActiveTransform(handle: Long)
+    external fun toggleObjectVisibility(handle: Long, index: Int)
+    external fun selectObject(handle: Long, index: Int)
+    external fun deleteObject(handle: Long, index: Int)
+    external fun duplicateObject(handle: Long, index: Int)
+
+    external fun addModifier(handle: Long, type: Int): Boolean
+    external fun removeModifier(handle: Long, index: Int): Boolean
+    external fun setModifierParam(handle: Long, index: Int, param: Int, value: Float): Boolean
+    external fun setModifierEnabled(handle: Long, index: Int, enabled: Boolean): Boolean
+
+    external fun getSceneJson(handle: Long): String
+    external fun buildSurface(handle: Long): FloatArray
+    external fun buildSurfaceIndices(handle: Long): IntArray
+    external fun buildLines(handle: Long): FloatArray
+    external fun buildPoints(handle: Long): FloatArray
+    external fun getPivot(handle: Long): FloatArray
+
+    external fun saveProject(handle: Long, path: String): Boolean
+    external fun loadProject(handle: Long, path: String): Boolean
+    external fun exportModel(handle: Long, path: String, format: Int): Boolean
+    external fun importModel(handle: Long, path: String, format: Int): Boolean
+}

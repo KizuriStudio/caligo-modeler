@@ -1,0 +1,770 @@
+package me.kizuristudio.caligomodeler
+
+import android.app.Application
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+
+class EditorViewModel(application: Application) : AndroidViewModel(application) {
+
+    private var handle: Long = NativeBridge.create()
+
+    var scene by mutableStateOf(SceneUi())
+        private set
+    var tool by mutableIntStateOf(TOOL_SELECT)
+        private set
+    var axis by mutableIntStateOf(0)
+        private set
+    var marqueeArmed by mutableStateOf(false)
+        private set
+    var loopArmed by mutableStateOf(false)
+        private set
+    var isTransforming by mutableStateOf(false)
+        private set
+    var activeDragAxis by mutableIntStateOf(-1)
+        private set
+    var loopT by mutableFloatStateOf(0.5f)
+        private set
+    var framePacket by mutableStateOf(RenderPacket())
+        private set
+    var snackbar by mutableStateOf<String?>(null)
+        private set
+    var projects by mutableStateOf<List<ProjectInfo>>(emptyList())
+        private set
+    var currentFile by mutableStateOf<String?>(null)
+        private set
+    var viewportW = 0
+        private set
+    var viewportH = 0
+        private set
+    var density = 3f
+        private set
+
+    private var geometryVersion = 0
+    private var surfaceVerts = FloatArray(0)
+    private var surfaceIndices = IntArray(0)
+    private var lines = FloatArray(0)
+    private var points = FloatArray(0)
+    private var viewM = RenderPacket.identityMatrix()
+    private var projM = RenderPacket.identityMatrix()
+    private var pivotA = floatArrayOf(0f, 0f, 0f, 0f)
+    private var cameraDistance = 4f
+
+    init {
+        refresh()
+        refreshProjects()
+    }
+
+    override fun onCleared() {
+        if (handle != 0L) {
+            NativeBridge.destroy(handle)
+            handle = 0L
+        }
+        super.onCleared()
+    }
+
+    fun setDensity(value: Float) {
+        density = value
+    }
+
+    // ---- Render packet -----------------------------------------------------
+
+    private fun rebuildGeometry() {
+        surfaceVerts = NativeBridge.buildSurface(handle)
+        surfaceIndices = NativeBridge.buildSurfaceIndices(handle)
+        lines = NativeBridge.buildLines(handle)
+        points = NativeBridge.buildPoints(handle)
+        geometryVersion++
+    }
+
+    private fun rebuildView() {
+        viewM = NativeBridge.getViewMatrix(handle)
+        projM = NativeBridge.getProjectionMatrix(handle)
+        pivotA = NativeBridge.getPivot(handle)
+        cameraDistance = NativeBridge.getCameraInfo(handle)[3]
+        publish()
+    }
+
+    private fun publish() {
+        framePacket = RenderPacket(
+            geometryVersion = geometryVersion,
+            surfaceVerts = surfaceVerts,
+            surfaceIndices = surfaceIndices,
+            lines = lines,
+            points = points,
+            view = viewM,
+            proj = projM,
+            pivot = pivotA,
+            cameraDistance = cameraDistance,
+            tool = tool,
+            axis = axis,
+            selectionMode = scene.mode
+        )
+    }
+
+    private fun refreshSceneOnly() {
+        scene = parseSceneJson(NativeBridge.getSceneJson(handle))
+    }
+
+    private fun refresh() {
+        rebuildGeometry()
+        rebuildView()
+        refreshSceneOnly()
+    }
+
+    fun showMessage(text: String) {
+        snackbar = text
+    }
+
+    fun dismissSnackbar() {
+        snackbar = null
+    }
+
+    // ---- Viewport ----------------------------------------------------------
+
+    fun setViewport(width: Int, height: Int) {
+        if (width <= 1 || height <= 1) return
+        viewportW = width
+        viewportH = height
+        NativeBridge.setViewport(handle, width, height)
+        rebuildView()
+    }
+
+    // ---- Camera ------------------------------------------------------------
+
+    fun orbit(dx: Float, dy: Float) {
+        NativeBridge.orbit(handle, dx, dy)
+        rebuildView()
+    }
+
+    fun pan(dx: Float, dy: Float) {
+        NativeBridge.pan(handle, dx, dy)
+        rebuildView()
+    }
+
+    fun zoom(factor: Float) {
+        NativeBridge.zoom(handle, factor)
+        rebuildView()
+    }
+
+    fun setPreset(preset: Int) {
+        NativeBridge.setCameraPreset(handle, preset)
+        rebuildView()
+    }
+
+    fun setOrtho(ortho: Boolean) {
+        NativeBridge.setOrtho(handle, ortho)
+        rebuildView()
+    }
+
+    fun frameAll() {
+        NativeBridge.frameAll(handle)
+        rebuildView()
+    }
+
+    fun frameSelection() {
+        NativeBridge.frameSelection(handle)
+        rebuildView()
+    }
+
+    // ---- Tool and mode -----------------------------------------------------
+
+    fun setTool(value: Int) {
+        if (tool == value) return
+        tool = value
+        if (value != TOOL_SELECT) marqueeArmed = false
+        publish()
+    }
+
+    fun setAxis(value: Int) {
+        axis = value
+        publish()
+    }
+
+    fun toggleMarquee() {
+        if (!marqueeArmed) {
+            tool = TOOL_SELECT
+            loopArmed = false
+        }
+        marqueeArmed = !marqueeArmed
+        publish()
+    }
+
+    fun toggleLoop() {
+        if (!loopArmed) {
+            tool = TOOL_SELECT
+            marqueeArmed = false
+            loopT = 0.5f
+        }
+        loopArmed = !loopArmed
+        publish()
+    }
+
+    fun setLoopT(value: Float) {
+        loopT = value.coerceIn(0.08f, 0.92f)
+    }
+
+    fun setMode(mode: Int) {
+        if (scene.mode == mode) return
+        loopArmed = false
+        NativeBridge.setSelectionMode(handle, mode)
+        refresh()
+    }
+
+    fun selectAll() {
+        NativeBridge.selectAll(handle)
+        refresh()
+    }
+
+    fun clearSelection() {
+        NativeBridge.clearSelection(handle)
+        refresh()
+    }
+
+    fun invertSelection() {
+        NativeBridge.invertSelection(handle)
+        refresh()
+    }
+
+    // ---- Picking -----------------------------------------------------------
+
+    private fun thresholdPx(): Float = when (scene.mode) {
+        MODE_VERTEX -> 26f * density
+        MODE_EDGE -> 20f * density
+        else -> 24f * density
+    }
+
+    fun tap(x: Float, y: Float) {
+        if (loopArmed) {
+            val ok = NativeBridge.loopCutAt(handle, x, y, 22f * density, loopT)
+            if (ok) {
+                loopArmed = false
+                refresh()
+                showMessage("Loop cut aplicado")
+            } else {
+                showMessage("Toque mais perto de uma aresta")
+            }
+            return
+        }
+        NativeBridge.pick(handle, x, y, false, thresholdPx())
+        refresh()
+    }
+
+    fun boxSelect(x0: Float, y0: Float, x1: Float, y1: Float) {
+        NativeBridge.boxSelect(handle, x0, y0, x1, y1, false)
+        refresh()
+    }
+
+    // ---- Projection and gizmo hit test ------------------------------------
+
+    private fun projectToScreen(world: FloatArray): FloatArray? {
+        if (viewportW <= 0 || viewportH <= 0) return null
+        val vp = multiply(projM, viewM)
+        val cx = vp[0] * world[0] + vp[4] * world[1] + vp[8] * world[2] + vp[12]
+        val cy = vp[1] * world[0] + vp[5] * world[1] + vp[9] * world[2] + vp[13]
+        val cw = vp[3] * world[0] + vp[7] * world[1] + vp[11] * world[2] + vp[15]
+        if (cw <= 1.0e-5f) return null
+        val nx = cx / cw
+        val ny = cy / cw
+        return floatArrayOf(
+            (nx * 0.5f + 0.5f) * viewportW,
+            (1f - (ny * 0.5f + 0.5f)) * viewportH
+        )
+    }
+
+    private fun multiply(a: FloatArray, b: FloatArray): FloatArray {
+        val r = FloatArray(16)
+        for (c in 0..3) {
+            for (row in 0..3) {
+                var sum = 0f
+                for (k in 0..3) sum += a[k * 4 + row] * b[c * 4 + k]
+                r[c * 4 + row] = sum
+            }
+        }
+        return r
+    }
+
+    fun canTransform(): Boolean {
+        return scene.active >= 0 && (scene.mode == MODE_OBJECT || scene.selected > 0)
+    }
+
+    /**
+     * Returns 0 for the center handle, 1..3 for X/Y/Z or -1 when the touch is not on the gizmo.
+     */
+    fun hitGizmo(px: Float, py: Float): Int {
+        if (tool == TOOL_SELECT || !canTransform()) return -1
+        val packet = framePacket
+        if (packet.pivot[3] < 0.5f) return -1
+        val pivot = floatArrayOf(packet.pivot[0], packet.pivot[1], packet.pivot[2])
+        val center = projectToScreen(pivot)
+        val length = max(0.12f, packet.cameraDistance * 0.16f)
+        val radius = 30f * density
+        var best = -1
+        var bestDist = radius
+        if (center != null) {
+            for (ax in 1..3) {
+                val dir = axisDir(ax)
+                val tip = floatArrayOf(
+                    pivot[0] + dir[0] * length,
+                    pivot[1] + dir[1] * length,
+                    pivot[2] + dir[2] * length
+                )
+                val screenTip = projectToScreen(tip) ?: continue
+                val d = distancePointSegment(px, py, center[0], center[1], screenTip[0], screenTip[1])
+                if (d < bestDist) {
+                    bestDist = d
+                    best = ax
+                }
+            }
+            if (best >= 0) return best
+            if (hypot(px - center[0], py - center[1]) < radius * 0.85f) return 0
+        }
+        return -1
+    }
+
+    private fun axisDir(ax: Int): FloatArray = when (ax) {
+        1 -> floatArrayOf(1f, 0f, 0f)
+        2 -> floatArrayOf(0f, 1f, 0f)
+        else -> floatArrayOf(0f, 0f, 1f)
+    }
+
+    private fun distancePointSegment(
+        px: Float, py: Float,
+        ax: Float, ay: Float,
+        bx: Float, by: Float
+    ): Float {
+        val vx = bx - ax
+        val vy = by - ay
+        val len2 = vx * vx + vy * vy
+        var t = 0f
+        if (len2 > 1.0e-6f) {
+            t = (((px - ax) * vx + (py - ay) * vy) / len2).coerceIn(0f, 1f)
+        }
+        val cx = ax + vx * t
+        val cy = ay + vy * t
+        return hypot(px - cx, py - cy)
+    }
+
+    // ---- Transforms --------------------------------------------------------
+
+    fun beginTransform(kind: Int, axisValue: Int): Boolean {
+        val ok = NativeBridge.beginTransform(handle, kind, axisValue)
+        if (ok) {
+            isTransforming = true
+            activeDragAxis = axisValue
+        }
+        return ok
+    }
+
+    fun dragTransform(dx: Float, dy: Float) {
+        if (!isTransforming) return
+        NativeBridge.dragTransform(handle, dx, dy)
+        rebuildGeometry()
+        rebuildView()
+    }
+
+    fun endTransform(commit: Boolean) {
+        if (!isTransforming) return
+        NativeBridge.endTransform(handle, commit)
+        isTransforming = false
+        activeDragAxis = -1
+        refresh()
+    }
+
+    fun applyTransform(kind: Int, axisValue: Int, value: Float): Boolean {
+        if (abs(value) < 1.0e-6f && kind != 2) {
+            return false
+        }
+        if (kind == 2 && value <= 1.0e-4f) {
+            showMessage("A escala precisa ser maior que zero")
+            return false
+        }
+        val ok = NativeBridge.applyTransform(handle, kind, axisValue, value)
+        if (ok) {
+            refresh()
+        } else {
+            showMessage("Nada selecionado para transformar")
+        }
+        return ok
+    }
+
+    // ---- Mesh operations ---------------------------------------------------
+
+    private fun report(ok: Boolean, okMessage: String, failMessage: String): Boolean {
+        if (ok) {
+            refresh()
+            showMessage(okMessage)
+        } else {
+            showMessage(failMessage)
+        }
+        return ok
+    }
+
+    fun extrude(distance: Float): Boolean {
+        return report(
+            NativeBridge.extrude(handle, distance),
+            "Extrusão de ${formatValue(distance)}",
+            "Selecione faces ou arestas para extrudar"
+        )
+    }
+
+    fun inset(amount: Float): Boolean {
+        return report(
+            NativeBridge.inset(handle, amount),
+            "Face inserida em ${formatValue(amount)}",
+            "Selecione faces para inserir"
+        )
+    }
+
+    fun bevel(width: Float): Boolean {
+        return report(
+            NativeBridge.bevel(handle, width),
+            "Bisel de ${formatValue(width)}",
+            "Selecione a malha para aplicar o bisel"
+        )
+    }
+
+    fun subdivide(): Boolean {
+        return report(
+            NativeBridge.subdivide(handle),
+            "Faces subdivididas",
+            "Selecione faces para subdividir"
+        )
+    }
+
+    fun mergeSelection(): Boolean {
+        return report(
+            NativeBridge.mergeSelection(handle),
+            "Seleção mesclada",
+            "Selecione ao menos dois elementos conectados para mesclar"
+        )
+    }
+
+    fun dissolveSelection(): Boolean {
+        return report(
+            NativeBridge.dissolveSelection(handle),
+            "Faces dissolvidas",
+            "Selecione faces vizinhas para dissolver"
+        )
+    }
+
+    fun deleteSelection(): Boolean {
+        val okMsg = if (scene.mode == MODE_OBJECT) "Objeto apagado" else "Seleção apagada"
+        return report(NativeBridge.deleteSelection(handle), okMsg, "Nada selecionado para apagar")
+    }
+
+    fun duplicateSelection(): Boolean {
+        val okMsg = if (scene.mode == MODE_OBJECT) "Objeto duplicado" else "Faces duplicadas"
+        return report(NativeBridge.duplicateSelection(handle), okMsg, "Nada selecionado para duplicar")
+    }
+
+    fun loopCutSelected(): Boolean {
+        return report(
+            NativeBridge.loopCutSelected(handle, loopT),
+            "Loop cut aplicado",
+            "Selecione uma aresta na borda do corte"
+        )
+    }
+
+    fun undo() {
+        val label = scene.undoLabel
+        if (NativeBridge.undo(handle)) {
+            if (scene.mode == MODE_OBJECT) {
+                // nothing special, just refresh
+            }
+            refresh()
+            if (label.isNotEmpty()) showMessage("Desfeito: $label")
+        }
+    }
+
+    fun redo() {
+        val label = scene.redoLabel
+        if (NativeBridge.redo(handle)) {
+            refresh()
+            if (label.isNotEmpty()) showMessage("Refeito: $label")
+        }
+    }
+
+    // ---- Objects -----------------------------------------------------------
+
+    fun addPrimitive(type: Int) {
+        NativeBridge.addPrimitive(handle, type)
+        refresh()
+        showMessage("${PRIMITIVE_NAMES.getOrElse(type) { "Primitiva" }} adicionado")
+    }
+
+    fun selectObject(index: Int) {
+        NativeBridge.selectObject(handle, index)
+        refresh()
+    }
+
+    fun deleteObject(index: Int) {
+        NativeBridge.deleteObject(handle, index)
+        refresh()
+        showMessage("Objeto apagado")
+    }
+
+    fun duplicateObject(index: Int) {
+        NativeBridge.duplicateObject(handle, index)
+        refresh()
+        showMessage("Objeto duplicado")
+    }
+
+    fun toggleVisibility(index: Int) {
+        NativeBridge.toggleObjectVisibility(handle, index)
+        refresh()
+    }
+
+    fun setObjectColor(hex: String) {
+        val rgb = hexToRgb(hex)
+        NativeBridge.setObjectColor(handle, rgb[0], rgb[1], rgb[2])
+        refresh()
+    }
+
+    fun setMaterial(roughness: Float, metalness: Float) {
+        NativeBridge.setObjectMaterial(handle, roughness, metalness)
+        refresh()
+    }
+
+    fun renameActiveObject(name: String) {
+        NativeBridge.renameActiveObject(handle, name)
+        refresh()
+    }
+
+    fun resetActiveTransform() {
+        NativeBridge.resetActiveTransform(handle)
+        refresh()
+        showMessage("Transformação limpa")
+    }
+
+    // ---- Modifiers ---------------------------------------------------------
+
+    fun addModifier(type: Int) {
+        if (NativeBridge.addModifier(handle, type)) {
+            refresh()
+        } else {
+            showMessage("Selecione um objeto primeiro")
+        }
+    }
+
+    fun removeModifier(index: Int) {
+        if (NativeBridge.removeModifier(handle, index)) refresh()
+    }
+
+    fun setModifierEnabled(index: Int, enabled: Boolean) {
+        if (NativeBridge.setModifierEnabled(handle, index, enabled)) refresh()
+    }
+
+    fun setModifierParam(index: Int, param: Int, value: Float) {
+        if (NativeBridge.setModifierParam(handle, index, param, value)) refresh()
+    }
+
+    // ---- Document and files ------------------------------------------------
+
+    fun newDocument() {
+        NativeBridge.newDocument(handle)
+        currentFile = null
+        loopArmed = false
+        marqueeArmed = false
+        refresh()
+        showMessage("Novo projeto")
+    }
+
+    fun setDocumentName(value: String) {
+        NativeBridge.setDocumentName(handle, value)
+        refreshSceneOnly()
+    }
+
+    private fun projectsDir(): File {
+        val dir = File(getApplication<Application>().filesDir, "projects")
+        if (!dir.exists()) dir.mkdirs()
+        return dir
+    }
+
+    fun refreshProjects() {
+        val files = projectsDir().listFiles { f -> f.isFile && f.name.endsWith(".caligo") } ?: emptyArray()
+        projects = files.map { f ->
+            ProjectInfo(f.name, f.name.removeSuffix(".caligo"), f.lastModified())
+        }.sortedByDescending { it.modified }
+    }
+
+    private fun sanitizeName(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return ""
+        val builder = StringBuilder()
+        for (ch in trimmed) {
+            when {
+                ch.isLetterOrDigit() || ch == ' ' || ch == '-' || ch == '_' -> builder.append(ch)
+                else -> builder.append('_')
+            }
+        }
+        return builder.toString().trim().take(48)
+    }
+
+    fun saveProject(asNew: Boolean = false) {
+        val baseName = sanitizeName(scene.name).ifEmpty { "projeto" }
+        val fileName = if (!asNew && currentFile != null) currentFile!! else "$baseName.caligo"
+        val file = File(projectsDir(), fileName)
+        val ok = NativeBridge.saveProject(handle, file.absolutePath)
+        if (ok) {
+            currentFile = fileName
+            refreshProjects()
+            showMessage("Projeto salvo: $fileName")
+        } else {
+            showMessage("Não foi possível salvar o projeto")
+        }
+    }
+
+    fun openProject(info: ProjectInfo) {
+        val file = File(projectsDir(), info.fileName)
+        if (NativeBridge.loadProject(handle, file.absolutePath)) {
+            currentFile = info.fileName
+            loopArmed = false
+            marqueeArmed = false
+            refresh()
+            showMessage("Projeto aberto: ${info.title}")
+        } else {
+            showMessage("Arquivo inválido ou corrompido")
+        }
+    }
+
+    fun deleteProject(info: ProjectInfo) {
+        val file = File(projectsDir(), info.fileName)
+        if (file.exists() && file.delete()) {
+            if (currentFile == info.fileName) currentFile = null
+            refreshProjects()
+            showMessage("Projeto removido")
+        }
+    }
+
+    fun exportModel(format: Int) {
+        val ext = when (format) {
+            EXPORT_OBJ -> "obj"
+            EXPORT_STL -> "stl"
+            else -> "glb"
+        }
+        val cache = getApplication<Application>().cacheDir
+        val tmp = File(cache, "caligo_export_${System.currentTimeMillis()}.$ext")
+        val ok = NativeBridge.exportModel(handle, tmp.absolutePath, format)
+        if (!ok || !tmp.exists() || tmp.length() == 0L) {
+            tmp.delete()
+            showMessage("Nada visível para exportar")
+            return
+        }
+        val baseName = sanitizeName(scene.name).ifEmpty { "modelo" }
+        val display = "$baseName.$ext"
+        val message = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = getApplication<Application>().contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, display)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CaligoModeler")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("falha ao criar arquivo")
+                resolver.openOutputStream(uri)?.use { out ->
+                    tmp.inputStream().use { input -> input.copyTo(out) }
+                } ?: throw IllegalStateException("falha ao gravar arquivo")
+                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                resolver.update(uri, done, null, null)
+                "Exportado para Downloads/CaligoModeler/$display"
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "CaligoModeler"
+                )
+                if (!dir.exists()) dir.mkdirs()
+                val target = File(dir, display)
+                tmp.copyTo(target, overwrite = true)
+                "Exportado para ${target.absolutePath}"
+            }
+        } catch (e: Exception) {
+            "Falha ao exportar: ${e.message ?: "erro desconhecido"}"
+        } finally {
+            tmp.delete()
+        }
+        showMessage(message)
+    }
+
+    fun importFromUri(uri: Uri) {
+        val app = getApplication<Application>()
+        val resolver = app.contentResolver
+        var displayName = "importado"
+        try {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) displayName = cursor.getString(idx) ?: displayName
+                }
+            }
+        } catch (e: Exception) {
+            // Keep default name.
+        }
+        val lower = displayName.lowercase()
+        val format = when {
+            lower.endsWith(".obj") -> EXPORT_OBJ
+            lower.endsWith(".stl") -> EXPORT_STL
+            else -> -1
+        }
+        if (format < 0) {
+            showMessage("Formato não suportado. Use .obj ou .stl")
+            return
+        }
+        val ext = if (format == EXPORT_OBJ) "obj" else "stl"
+        val baseName = sanitizeName(displayName.substringBeforeLast('.')).ifEmpty { "importado" }
+        val tmp = File(app.cacheDir, "$baseName.$ext")
+        try {
+            resolver.openInputStream(uri)?.use { input ->
+                tmp.outputStream().use { output -> input.copyTo(output) }
+            } ?: throw IllegalStateException("não foi possível ler o arquivo")
+            val ok = NativeBridge.importModel(handle, tmp.absolutePath, format)
+            if (ok) {
+                refresh()
+                showMessage("Modelo importado: $displayName")
+            } else {
+                showMessage("Não foi possível importar $displayName")
+            }
+        } catch (e: Exception) {
+            showMessage("Falha ao importar: ${e.message ?: "erro desconhecido"}")
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun onboardingDone(): Boolean {
+        return getApplication<Application>()
+            .getSharedPreferences("caligo_prefs", 0)
+            .getBoolean("onboarding_done", false)
+    }
+
+    fun markOnboardingDone() {
+        getApplication<Application>()
+            .getSharedPreferences("caligo_prefs", 0)
+            .edit()
+            .putBoolean("onboarding_done", true)
+            .apply()
+    }
+
+    companion object {
+        fun formatValue(value: Float): String {
+            val rounded = Math.round(value * 100f) / 100f
+            return if (abs(rounded - rounded.toInt()) < 0.0001f) rounded.toInt().toString() else rounded.toString()
+        }
+    }
+}

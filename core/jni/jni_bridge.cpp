@@ -1,0 +1,375 @@
+#include <jni.h>
+
+#include <string>
+#include <vector>
+
+#include "caligo/scene.hpp"
+
+using caligo::Document;
+
+namespace {
+
+Document* Get(jlong handle) { return reinterpret_cast<Document*>(static_cast<uintptr_t>(handle)); }
+
+jlong Put(Document* doc) { return static_cast<jlong>(reinterpret_cast<uintptr_t>(doc)); }
+
+jfloatArray ToFloats(JNIEnv* env, const std::vector<float>& values) {
+  jfloatArray arr = env->NewFloatArray(static_cast<jsize>(values.size()));
+  if (arr && !values.empty()) env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(values.size()), values.data());
+  return arr;
+}
+
+jintArray ToInts(JNIEnv* env, const std::vector<uint32_t>& values) {
+  jintArray arr = env->NewIntArray(static_cast<jsize>(values.size()));
+  if (arr && !values.empty()) {
+    env->SetIntArrayRegion(arr, 0, static_cast<jsize>(values.size()), reinterpret_cast<const jint*>(values.data()));
+  }
+  return arr;
+}
+
+std::string ToStd(JNIEnv* env, jstring value) {
+  if (!value) return {};
+  const char* chars = env->GetStringUTFChars(value, nullptr);
+  std::string out = chars ? chars : "";
+  if (chars) env->ReleaseStringUTFChars(value, chars);
+  return out;
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jlong JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_create(JNIEnv*, jobject) {
+  return Put(new Document());
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_destroy(JNIEnv*, jobject, jlong handle) {
+  delete Get(handle);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_newDocument(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->NewDocument();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setDocumentName(JNIEnv* env, jobject,
+                                                                                           jlong handle, jstring name) {
+  Get(handle)->SetName(ToStd(env, name));
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setViewport(JNIEnv*, jobject, jlong handle, jint width,
+                                                                                   jint height) {
+  Document* doc = Get(handle);
+  doc->viewportWidth = width > 1 ? static_cast<float>(width) : 1.0f;
+  doc->viewportHeight = height > 1 ? static_cast<float>(height) : 1.0f;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setCameraPreset(JNIEnv*, jobject, jlong handle,
+                                                                                       jint preset) {
+  Get(handle)->SetViewPreset(preset);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setOrtho(JNIEnv*, jobject, jlong handle,
+                                                                                jboolean ortho) {
+  Get(handle)->SetOrtho(ortho == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_frameAll(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->FrameAll();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_frameSelection(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->FrameSelection();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_orbit(JNIEnv*, jobject, jlong handle, jfloat dx,
+                                                                              jfloat dy) {
+  Get(handle)->Orbit(dx, dy);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_pan(JNIEnv*, jobject, jlong handle, jfloat dx,
+                                                                            jfloat dy) {
+  Get(handle)->Pan(dx, dy);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_zoom(JNIEnv*, jobject, jlong handle,
+                                                                             jfloat factor) {
+  Get(handle)->Zoom(factor);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getViewMatrix(JNIEnv* env, jobject,
+                                                                                            jlong handle) {
+  const caligo::Mat4 m = Get(handle)->ViewMatrix();
+  jfloatArray arr = env->NewFloatArray(16);
+  if (arr) env->SetFloatArrayRegion(arr, 0, 16, m.m);
+  return arr;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getProjectionMatrix(JNIEnv* env, jobject,
+                                                                                                  jlong handle) {
+  const caligo::Mat4 m = Get(handle)->ProjMatrix();
+  jfloatArray arr = env->NewFloatArray(16);
+  if (arr) env->SetFloatArrayRegion(arr, 0, 16, m.m);
+  return arr;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getCameraInfo(JNIEnv* env, jobject,
+                                                                                            jlong handle) {
+  Document* doc = Get(handle);
+  const caligo::Vec3 eye = doc->CameraEye();
+  jfloatArray arr = env->NewFloatArray(4);
+  if (arr) {
+    const jfloat values[4] = {eye.x, eye.y, eye.z, doc->camera.distance};
+    env->SetFloatArrayRegion(arr, 0, 4, values);
+  }
+  return arr;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_pick(JNIEnv*, jobject, jlong handle,
+                                                                                jfloat x, jfloat y, jboolean additive,
+                                                                                jfloat threshold) {
+  return Get(handle)->Pick(x, y, additive == JNI_TRUE, threshold) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_boxSelect(JNIEnv*, jobject, jlong handle,
+                                                                                     jfloat x0, jfloat y0, jfloat x1,
+                                                                                     jfloat y1, jboolean additive) {
+  return Get(handle)->BoxSelect(x0, y0, x1, y1, additive == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSelectionMode(JNIEnv*, jobject, jlong handle,
+                                                                                        jint mode) {
+  Get(handle)->SetMode(static_cast<caligo::SelectionMode>(mode));
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectAll(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->SelectAll();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_clearSelection(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->ClearSelection();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_invertSelection(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->InvertSelection();
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addPrimitive(JNIEnv*, jobject, jlong handle,
+                                                                                     jint type) {
+  return Get(handle)->AddPrimitive(type);
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_deleteSelection(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->DeleteSelection() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_duplicateSelection(JNIEnv*, jobject,
+                                                                                              jlong handle) {
+  return Get(handle)->DuplicateSelection() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_extrude(JNIEnv*, jobject, jlong handle,
+                                                                                   jfloat distance) {
+  return Get(handle)->Extrude(distance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_inset(JNIEnv*, jobject, jlong handle,
+                                                                                 jfloat amount) {
+  return Get(handle)->Inset(amount) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bevel(JNIEnv*, jobject, jlong handle,
+                                                                                 jfloat width) {
+  return Get(handle)->Bevel(width) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_subdivide(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->Subdivide() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_mergeSelection(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->Merge() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_dissolveSelection(JNIEnv*, jobject,
+                                                                                             jlong handle) {
+  return Get(handle)->Dissolve() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_loopCutAt(JNIEnv*, jobject, jlong handle,
+                                                                                     jfloat x, jfloat y, jfloat threshold,
+                                                                                     jfloat position) {
+  return Get(handle)->LoopCutAt(x, y, threshold, position) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_loopCutSelected(JNIEnv*, jobject, jlong handle,
+                                                                                           jfloat position) {
+  return Get(handle)->LoopCutSelected(position) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_beginTransform(JNIEnv*, jobject, jlong handle,
+                                                                                          jint kind, jint axis) {
+  return Get(handle)->BeginTransform(kind, axis) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_dragTransform(JNIEnv*, jobject, jlong handle,
+                                                                                     jfloat dx, jfloat dy) {
+  Get(handle)->DragTransform(dx, dy);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_endTransform(JNIEnv*, jobject, jlong handle,
+                                                                                    jboolean commit) {
+  Get(handle)->EndTransform(commit == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_applyTransform(JNIEnv*, jobject, jlong handle,
+                                                                                          jint kind, jint axis,
+                                                                                          jfloat value) {
+  return Get(handle)->ApplyTransform(kind, axis, value) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_undo(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->Undo() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_redo(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->Redo() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectColor(JNIEnv*, jobject, jlong handle,
+                                                                                      jfloat r, jfloat g, jfloat b) {
+  Get(handle)->SetObjectColor(r, g, b);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectMaterial(JNIEnv*, jobject, jlong handle,
+                                                                                         jfloat roughness,
+                                                                                         jfloat metalness) {
+  Get(handle)->SetObjectMaterial(roughness, metalness);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_renameActiveObject(JNIEnv* env, jobject,
+                                                                                          jlong handle, jstring name) {
+  Get(handle)->RenameActiveObject(ToStd(env, name));
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_resetActiveTransform(JNIEnv*, jobject,
+                                                                                            jlong handle) {
+  Get(handle)->ResetActiveTransform();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_toggleObjectVisibility(JNIEnv*, jobject,
+                                                                                              jlong handle, jint index) {
+  Get(handle)->ToggleObjectVisibility(index);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectObject(JNIEnv*, jobject, jlong handle,
+                                                                                    jint index) {
+  Get(handle)->SelectObject(index);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_deleteObject(JNIEnv*, jobject, jlong handle,
+                                                                                    jint index) {
+  Document* doc = Get(handle);
+  if (index >= 0 && index < static_cast<int>(doc->state.objects.size())) {
+    doc->SelectObject(index);
+    doc->DeleteActiveObject();
+  }
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_duplicateObject(JNIEnv*, jobject, jlong handle,
+                                                                                       jint index) {
+  Document* doc = Get(handle);
+  if (index >= 0 && index < static_cast<int>(doc->state.objects.size())) {
+    doc->SelectObject(index);
+    doc->DuplicateActiveObject();
+  }
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addModifier(JNIEnv*, jobject, jlong handle,
+                                                                                       jint type) {
+  return Get(handle)->AddModifier(type) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_removeModifier(JNIEnv*, jobject, jlong handle,
+                                                                                          jint index) {
+  return Get(handle)->RemoveModifier(index) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setModifierParam(JNIEnv*, jobject,
+                                                                                            jlong handle, jint index,
+                                                                                            jint param, jfloat value) {
+  return Get(handle)->SetModifierParam(index, param, value) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setModifierEnabled(JNIEnv*, jobject,
+                                                                                              jlong handle, jint index,
+                                                                                              jboolean enabled) {
+  return Get(handle)->SetModifierEnabled(index, enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getSceneJson(JNIEnv* env, jobject,
+                                                                                       jlong handle) {
+  const std::string json = Get(handle)->SceneJson();
+  return env->NewStringUTF(json.c_str());
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildSurface(JNIEnv* env, jobject,
+                                                                                           jlong handle) {
+  Document* doc = Get(handle);
+  doc->BuildSurface();
+  return ToFloats(env, doc->surfaceVertices);
+}
+
+JNIEXPORT jintArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildSurfaceIndices(JNIEnv* env, jobject,
+                                                                                                 jlong handle) {
+  return ToInts(env, Get(handle)->surfaceIndices);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildLines(JNIEnv* env, jobject,
+                                                                                         jlong handle) {
+  Document* doc = Get(handle);
+  doc->BuildLines();
+  return ToFloats(env, doc->lineVertices);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildPoints(JNIEnv* env, jobject,
+                                                                                          jlong handle) {
+  Document* doc = Get(handle);
+  doc->BuildPoints();
+  return ToFloats(env, doc->pointVertices);
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getPivot(JNIEnv* env, jobject,
+                                                                                       jlong handle) {
+  bool visible = false;
+  const caligo::Vec3 pivot = Get(handle)->SelectionPivot(&visible);
+  jfloatArray arr = env->NewFloatArray(4);
+  if (arr) {
+    const jfloat values[4] = {pivot.x, pivot.y, pivot.z, visible ? 1.0f : 0.0f};
+    env->SetFloatArrayRegion(arr, 0, 4, values);
+  }
+  return arr;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_saveProject(JNIEnv* env, jobject,
+                                                                                       jlong handle, jstring path) {
+  return Get(handle)->SaveProject(ToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_loadProject(JNIEnv* env, jobject,
+                                                                                       jlong handle, jstring path) {
+  return Get(handle)->LoadProject(ToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_exportModel(JNIEnv* env, jobject,
+                                                                                        jlong handle, jstring path,
+                                                                                        jint format) {
+  return Get(handle)->ExportModel(ToStd(env, path), format) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_importModel(JNIEnv* env, jobject,
+                                                                                        jlong handle, jstring path,
+                                                                                        jint format) {
+  return Get(handle)->ImportModel(ToStd(env, path), format) ? JNI_TRUE : JNI_FALSE;
+}
+
+}  // extern "C"

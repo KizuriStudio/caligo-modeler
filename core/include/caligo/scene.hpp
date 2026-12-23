@@ -1,0 +1,213 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "caligo/ops.hpp"
+
+namespace caligo {
+
+enum class ModifierType : int { Mirror = 0, Array = 1, Subdivision = 2 };
+
+struct Modifier {
+  ModifierType type = ModifierType::Mirror;
+  bool enabled = true;
+  std::array<float, 4> params{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+struct Material {
+  Vec3 color{0.85f, 0.81f, 0.74f};
+  float roughness = 0.55f;
+  float metalness = 0.0f;
+};
+
+struct Object {
+  std::string name;
+  Mesh mesh;
+  Vec3 position{0.0f, 0.0f, 0.0f};
+  Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  Vec3 scale{1.0f, 1.0f, 1.0f};
+  Material material;
+  bool visible = true;
+  std::vector<Modifier> modifiers;
+
+  bool HasEnabledModifiers() const {
+    for (const Modifier& m : modifiers) {
+      if (m.enabled) return true;
+    }
+    return false;
+  }
+};
+
+struct Camera {
+  Vec3 target{0.0f, 0.5f, 0.0f};
+  float yaw = 0.65f;
+  float pitch = 0.48f;
+  float distance = 4.2f;
+  float fovDeg = 45.0f;
+  bool ortho = false;
+
+  Vec3 Eye() const;
+  Vec3 Forward() const;
+  Vec3 Right() const;
+  Vec3 Up() const;
+  Mat4 View() const;
+  Mat4 Proj(float aspect) const;
+};
+
+struct DocumentState {
+  std::vector<Object> objects;
+  int active = -1;
+  SelectionMode mode = SelectionMode::Face;
+  Selection sel;
+};
+
+struct UndoEntry {
+  DocumentState state;
+  std::string label;
+};
+
+struct TransformSession {
+  bool active = false;
+  int kind = 0;  // 0 move, 1 rotate, 2 scale
+  int axis = 0;  // 0 free, 1 X, 2 Y, 3 Z
+  float accumX = 0.0f;
+  float accumY = 0.0f;
+  DocumentState base;
+};
+
+enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5 };
+enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
+
+Mesh EvaluateObject(const Object& object);
+Mesh MirrorMesh(const Mesh& mesh, int axisMask);
+Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
+Mesh CatmullClark(const Mesh& mesh, int levels);
+
+class Document {
+ public:
+  Document();
+  void NewDocument();
+  void SetName(const std::string& newName);
+
+  DocumentState state;
+  Camera camera;
+  std::string name = "Sem t\u00edtulo";
+  std::vector<UndoEntry> undoStack;
+  std::vector<UndoEntry> redoStack;
+  TransformSession session;
+  float viewportWidth = 1.0f;
+  float viewportHeight = 1.0f;
+
+  Object* ActiveObject();
+  const Object* ActiveObject() const;
+  bool ActiveVisible() const;
+
+  void PushUndo(const DocumentState& before, const std::string& label);
+  bool Undo();
+  bool Redo();
+  bool CanUndo() const { return !undoStack.empty(); }
+  bool CanRedo() const { return !redoStack.empty(); }
+  std::string UndoLabel() const { return undoStack.empty() ? std::string() : undoStack.back().label; }
+  std::string RedoLabel() const { return redoStack.empty() ? std::string() : redoStack.back().label; }
+
+  // Camera.
+  void Orbit(float dx, float dy);
+  void Pan(float dx, float dy);
+  void Zoom(float factor);
+  void FrameAll();
+  void FrameSelection();
+  void SetViewPreset(int preset);
+  void SetOrtho(bool ortho) { camera.ortho = ortho; }
+  Mat4 ViewMatrix() const { return camera.View(); }
+  Mat4 ProjMatrix() const;
+  Vec3 CameraEye() const { return camera.Eye(); }
+  Vec3 CameraForward() const { return camera.Forward(); }
+  float Aspect() const { return viewportWidth / (viewportHeight > 1.0f ? viewportHeight : 1.0f); }
+
+  // Selection.
+  void SetMode(SelectionMode mode);
+  void SelectAll();
+  void ClearSelection();
+  void InvertSelection();
+  void SyncSelectionCounts();
+  std::vector<int> SelectedVertexIndices() const;
+  int SelectionElementCount() const;
+
+  // Scene objects.
+  int AddPrimitive(int type);
+  void SelectObject(int index);
+  void DeleteActiveObject();
+  void DuplicateActiveObject();
+  void ToggleObjectVisibility(int index);
+  void SetObjectColor(float r, float g, float b);
+  void SetObjectMaterial(float roughness, float metalness);
+  void RenameActiveObject(const std::string& newName);
+  void ResetActiveTransform();
+  bool AddModifier(int type);
+  bool RemoveModifier(int index);
+  bool SetModifierParam(int index, int param, float value);
+  bool SetModifierEnabled(int index, bool enabled);
+
+  // Picking and tools.
+  bool Pick(float screenX, float screenY, bool additive, float thresholdPx);
+  bool BoxSelect(float x0, float y0, float x1, float y1, bool additive);
+  bool LoopCutAt(float screenX, float screenY, float thresholdPx, float t);
+  bool LoopCutSelected(float t);
+
+  // Mesh operations (use current selection mode).
+  bool Extrude(float distance);
+  bool Inset(float amount);
+  bool Bevel(float width);
+  bool Subdivide();
+  bool Merge();
+  bool Dissolve();
+  bool DeleteSelection();
+  bool DuplicateSelection();
+
+  // Transforms.
+  bool BeginTransform(int kind, int axis);
+  void DragTransform(float dxPixels, float dyPixels);
+  void EndTransform(bool commit);
+  bool ApplyTransform(int kind, int axis, float value);
+  Vec3 SelectionPivot(bool* visible) const;
+  Vec3 SelectionCenterWorld(bool* visible) const;
+
+  // IO.
+  bool SaveProject(const std::string& path);
+  bool LoadProject(const std::string& path);
+  bool ExportModel(const std::string& path, int format);
+  bool ImportModel(const std::string& path, int format);
+
+  // Render data.
+  void BuildSurface();
+  void BuildLines();
+  void BuildPoints();
+  std::vector<uint32_t> surfaceIndices;
+  std::vector<float> surfaceVertices;
+  std::vector<float> lineVertices;
+  std::vector<float> pointVertices;
+
+  // UI state.
+  std::string SceneJson() const;
+  int CountTriangles(const Mesh& mesh) const;
+
+ private:
+  bool CommitOp(const DocumentState& before, const std::string& label, bool ok);
+  void ApplyMove(const Vec3& delta);
+  void ApplyRotate(float angle, const Vec3& axis);
+  void ApplyScale(float factor, int axis);
+  Vec3 WorldPoint(const Object& object, const Vec3& local) const;
+  Vec3 WorldNormal(const Object& object, const Vec3& local) const;
+  bool PickEdge(float x, float y, float thresholdPx, uint64_t* outKey) const;
+  bool PickVertex(float x, float y, float thresholdPx, int* outVertex) const;
+  bool PickFace(float x, float y, int* outFace) const;
+  int PickObjectIndex(float x, float y) const;
+  bool ProjectPoint(const Vec3& world, float* sx, float* sy, float* depth) const;
+  bool MakeRay(float x, float y, Vec3* origin, Vec3* dir) const;
+  void FrameBox(const Vec3& minPoint, const Vec3& maxPoint);
+};
+
+}  // namespace caligo

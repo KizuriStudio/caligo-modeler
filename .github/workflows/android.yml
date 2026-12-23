@@ -1,0 +1,66 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Testes do núcleo C++ (host)
+        run: |
+          cmake -S core -B build-host -DCALIGO_BUILD_TESTS=ON -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-host -j"$(nproc)"
+          ./build-host/caligo_tests
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar SDK, NDK e CMake
+        run: |
+          sdkmanager --install "platforms;android-34" "build-tools;34.0.0" "ndk;26.1.10909125" "cmake;3.22.1"
+
+      - name: Build APK debug
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Preparar artefato
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk CaligoModeler-dev.apk
+          ls -lh CaligoModeler-dev.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CaligoModeler-dev
+          path: CaligoModeler-dev.apk
+          if-no-files-found: error
+
+      - name: Publicar release dev
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view dev >/dev/null 2>&1; then
+            gh release create dev \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "Caligo Modeler dev" \
+              --notes "Build automático de desenvolvimento. Baixe CaligoModeler-dev.apk e instale no Android 8.0 ou superior."
+          fi
+          gh release upload dev CaligoModeler-dev.apk --clobber

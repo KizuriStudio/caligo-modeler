@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="caligo_ink">#161411</color>
+    <color name="caligo_panel">#1E1B17</color>
+    <color name="caligo_ember">#FF6B3D</color>
+    <color name="caligo_paper">#F2EBDD</color>
+    <color name="ic_launcher_background">#161411</color>
+</resources>

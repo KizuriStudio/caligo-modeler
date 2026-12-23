@@ -1,0 +1,410 @@
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "caligo/scene.hpp"
+
+using namespace caligo;
+
+namespace {
+
+int gChecks = 0;
+int gFailures = 0;
+
+void Check(bool condition, const char* message) {
+  gChecks++;
+  if (!condition) {
+    gFailures++;
+    std::printf("FAIL: %s\n", message);
+  }
+}
+
+bool Near(float a, float b, float eps = 1.0e-4f) { return std::fabs(a - b) <= eps; }
+
+bool IsClosedManifold(const Mesh& mesh) {
+  const Topology t = BuildTopology(mesh);
+  for (const auto& faces : t.edgeFaces) {
+    if (faces.size() != 2) return false;
+  }
+  return true;
+}
+
+void Project(const Document& doc, const Vec3& world, float* sx, float* sy) {
+  const Mat4 vp = Mat4Multiply(doc.ProjMatrix(), doc.ViewMatrix());
+  const Vec4 clip = Mat4MulVec4(vp, {world.x, world.y, world.z, 1.0f});
+  const float nx = clip.x / clip.w;
+  const float ny = clip.y / clip.w;
+  *sx = (nx * 0.5f + 0.5f) * doc.viewportWidth;
+  *sy = (1.0f - (ny * 0.5f + 0.5f)) * doc.viewportHeight;
+}
+
+void TestPrimitives() {
+  const Mesh box = MakeBox();
+  Check(box.VertexCount() == 8 && box.FaceCount() == 6, "box counts");
+  const Topology boxTopo = BuildTopology(box);
+  Check(boxTopo.edges.size() == 12, "box edges");
+  Check(IsClosedManifold(box), "box closed manifold");
+  int tris = 0;
+  for (int f = 0; f < box.FaceCount(); ++f) tris += static_cast<int>(TriangulateFace(box, f).size());
+  Check(tris == 12, "box triangulates to 12 triangles");
+  const Vec3 center = FaceCentroid(box, 4);
+  for (int f = 0; f < box.FaceCount(); ++f) {
+    const Vec3 n = FaceNormal(box, f);
+    const Vec3 c = FaceCentroid(box, f);
+    Check(Dot(n, c - Vec3{0.0f, 0.5f, 0.0f}) > 0.0f, "box normals point outward");
+  }
+  (void)center;
+
+  const Mesh sphere = MakeSphere(0.5f, 24, 12);
+  Check(sphere.VertexCount() == 2 + 11 * 24, "sphere vertex count");
+  Check(IsClosedManifold(sphere), "sphere closed manifold");
+  Check(Dot(FaceNormal(sphere, 0), FaceCentroid(sphere, 0) - Vec3{0.0f, 0.5f, 0.0f}) > 0.0f, "sphere top normal outward");
+
+  const Mesh cylinder = MakeCylinder(0.5f, 1.0f, 16);
+  Check(cylinder.FaceCount() == 18, "cylinder faces");
+  Check(IsClosedManifold(cylinder), "cylinder closed manifold");
+  Check(Dot(FaceNormal(cylinder, 0), FaceCentroid(cylinder, 0) - Vec3{0.0f, 0.5f, 0.0f}) > 0.0f, "cylinder side outward");
+
+  const Mesh cone = MakeCone(0.5f, 1.0f, 16);
+  Check(cone.FaceCount() == 17, "cone faces");
+  Check(IsClosedManifold(cone), "cone closed manifold");
+
+  const Mesh torus = MakeTorus(0.35f, 0.15f, 24, 12);
+  Check(torus.FaceCount() == 24 * 12, "torus faces");
+  Check(IsClosedManifold(torus), "torus closed manifold");
+
+  const Mesh plane = MakePlane();
+  Check(plane.VertexCount() == 4 && plane.FaceCount() == 1, "plane counts");
+  Check(FaceNormal(plane, 0).y > 0.99f, "plane normal up");
+}
+
+void TestFaceOperations() {
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;  // top
+    Check(ExtrudeFaces(mesh, sel, 0.5f), "extrude face ok");
+    Check(mesh.VertexCount() == 12, "extrude adds 4 verts");
+    Check(mesh.FaceCount() == 10, "extrude adds 4 side faces");
+    Check(IsClosedManifold(mesh), "extruded box closed manifold");
+    Check(Near(MeshBounds(mesh).max.y, 1.5f), "extruded height");
+    Check(sel.faces[4] == 1, "extrude selects new top");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(InsetFaces(mesh, sel, 0.15f), "inset ok");
+    Check(mesh.VertexCount() == 12, "inset adds 4 verts");
+    Check(mesh.FaceCount() == 10, "inset adds 4 ring faces");
+    Check(IsClosedManifold(mesh), "inset closed manifold");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(SubdivideSelectedFaces(mesh, sel), "subdivide ok");
+    Check(mesh.VertexCount() == 13, "subdivide adds 4 edge mids + center");
+    Check(mesh.FaceCount() == 9, "subdivide turns 1 quad into 4");
+    Check(sel.FaceCount() == 4, "subdivide selects 4 faces");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[0] = 1;
+    sel.faces[4] = 1;
+    Check(DissolveSelectedFaces(mesh, sel), "dissolve ok");
+    Check(mesh.FaceCount() == 5, "dissolve merges two faces");
+    int ngons = 0;
+    for (const Face& f : mesh.faces) {
+      if (f.v.size() == 6) ngons++;
+    }
+    Check(ngons == 1, "dissolve creates one 6-gon");
+    Check(IsClosedManifold(mesh), "dissolved cube closed manifold");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(DuplicateSelectedFaces(mesh, sel), "duplicate face ok");
+    Check(mesh.FaceCount() == 7, "duplicate adds face");
+    Check(sel.FaceCount() == 1 && sel.faces[6] == 1, "duplicate selects new face");
+  }
+}
+
+void TestEdgeOperations() {
+  {
+    Mesh mesh = MakeBox();
+    const Topology t = BuildTopology(mesh);
+    Selection sel;
+    sel.Resize(mesh);
+    sel.edges.insert(EdgeKey(t.edges[0].a, t.edges[0].b));
+    Check(ExtrudeEdges(mesh, sel, 0.3f), "extrude edge ok");
+    Check(mesh.FaceCount() == 7, "extrude edge adds quad");
+    Check(mesh.VertexCount() == 10, "extrude edge adds 2 verts");
+  }
+  {
+    Mesh mesh = MakeBox();
+    const Topology t = BuildTopology(mesh);
+    Selection sel;
+    sel.Resize(mesh);
+    const uint64_t key = EdgeKey(t.edges[0].a, t.edges[0].b);
+    Check(LoopCutAtEdge(mesh, sel, key, 0.5f), "loop cut ok");
+    Check(mesh.VertexCount() == 12, "loop cut adds 4 verts");
+    Check(mesh.FaceCount() == 10, "loop cut splits 4 quads");
+    Check(IsClosedManifold(mesh), "loop cut closed manifold");
+    Check(sel.EdgeCount() == 4, "loop cut selects 4 new edges");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    Check(BevelAllEdges(mesh, sel, 0.12f), "bevel ok");
+    Check(mesh.VertexCount() == 24, "bevel cube has 24 verts");
+    Check(mesh.FaceCount() == 26, "bevel cube has 26 faces");
+    Check(IsClosedManifold(mesh), "bevel cube closed manifold");
+    Check(mesh.FaceCount() == 26, "bevel cube face count");
+  }
+}
+
+void TestMergeDelete() {
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    int merged = -1;
+    Check(MergeSelected(mesh, sel, SelectionMode::Face, &merged), "merge face verts");
+    Check(mesh.VertexCount() == 5, "merge collapses 4 verts into 1");
+    Check(mesh.FaceCount() == 5, "merge removes top face");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[0] = 1;
+    Check(DeleteSelected(mesh, sel, SelectionMode::Face), "delete face");
+    Check(mesh.FaceCount() == 5, "delete face count");
+    Check(mesh.VertexCount() == 8, "delete face keeps verts used elsewhere");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.verts[0] = 1;
+    sel.verts[1] = 1;
+    int merged = -1;
+    Check(MergeSelected(mesh, sel, SelectionMode::Vertex, &merged), "merge two verts");
+    Check(mesh.VertexCount() == 7, "merge verts count");
+  }
+}
+
+void TestDocumentFlow() {
+  Document doc;
+  doc.viewportWidth = 1000.0f;
+  doc.viewportHeight = 800.0f;
+  Check(doc.state.objects.size() == 1 && doc.state.active == 0, "new doc has one cube");
+
+  // Face pick at center hits the cube.
+  Check(doc.Pick(500.0f, 400.0f, false, 24.0f), "center pick selects face");
+  Check(doc.state.sel.FaceCount() == 1, "one face selected");
+
+  // Extrude and undo/redo.
+  const int facesBefore = doc.state.objects[0].mesh.FaceCount();
+  Check(doc.Extrude(0.3f), "document extrude");
+  Check(doc.state.objects[0].mesh.FaceCount() == facesBefore + 4, "extrude adds 4 faces");
+  Check(doc.CanUndo() && doc.UndoLabel() == "Extrudar", "undo label");
+  Check(doc.Undo(), "undo");
+  Check(doc.state.objects[0].mesh.FaceCount() == facesBefore, "undo restores faces");
+  Check(doc.Redo(), "redo");
+  Check(doc.state.objects[0].mesh.FaceCount() == facesBefore + 4, "redo restores extrusion");
+
+  // Mode conversion.
+  doc.SetMode(SelectionMode::Vertex);
+  Check(doc.state.mode == SelectionMode::Vertex, "mode vertex");
+  Check(doc.SelectionElementCount() > 0, "selection converts to vertices");
+  doc.SetMode(SelectionMode::Face);
+  doc.SetMode(SelectionMode::Object);
+  Check(doc.state.sel.Empty(), "object mode clears mesh selection");
+
+  // Object transform via numeric API.
+  Check(doc.ApplyTransform(0, 1, 1.0f), "object move x");
+  Check(Near(doc.state.objects[0].position.x, 1.0f), "object moved x");
+  Check(doc.ApplyTransform(2, 0, 2.0f), "object uniform scale");
+  Check(Near(doc.state.objects[0].scale.x, 2.0f), "object scaled");
+
+  // Add primitive and delete.
+  const int idx = doc.AddPrimitive(static_cast<int>(PrimitiveType::Sphere));
+  Check(idx == 1 && doc.state.objects.size() == 2, "add sphere");
+  doc.SelectObject(0);
+  doc.DeleteActiveObject();
+  Check(doc.state.objects.size() == 1, "delete object");
+  Check(doc.Undo(), "undo delete object");
+  Check(doc.state.objects.size() == 2, "undo restores object");
+
+  // Modifiers.
+  doc.SelectObject(0);
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Array)), "add array modifier");
+  Check(doc.state.objects[0].modifiers.size() == 1, "modifier stored");
+  const Mesh eval = EvaluateObject(doc.state.objects[0]);
+  Check(eval.FaceCount() >= doc.state.objects[0].mesh.FaceCount() * 2, "array evaluates copies");
+  Check(doc.RemoveModifier(0), "remove modifier");
+}
+
+void TestPickingAndLoopCut() {
+  Document doc;
+  doc.viewportWidth = 900.0f;
+  doc.viewportHeight = 700.0f;
+  doc.camera.target = {0.0f, 0.5f, 0.0f};
+  doc.camera.distance = 4.0f;
+
+  // Vertex pick on cube corner.
+  doc.SetMode(SelectionMode::Vertex);
+  float sx = 0.0f;
+  float sy = 0.0f;
+  const Object& obj = doc.state.objects[0];
+  Project(doc, TransformPoint(obj.position, obj.rotation, obj.scale, obj.mesh.positions[7]), &sx, &sy);
+  Check(doc.Pick(sx, sy, false, 30.0f), "vertex pick");
+  Check(doc.state.sel.VertexCount() == 1, "one vertex selected");
+
+  // Edge pick at edge midpoint.
+  doc.SetMode(SelectionMode::Edge);
+  doc.ClearSelection();
+  const Vec3 a = obj.mesh.positions[6];
+  const Vec3 b = obj.mesh.positions[7];
+  Project(doc, (a + b) * 0.5f, &sx, &sy);
+  Check(doc.Pick(sx, sy, false, 20.0f), "edge pick");
+  Check(doc.state.sel.EdgeCount() == 1, "one edge selected");
+  Check(doc.LoopCutSelected(0.5f), "loop cut selected edge");
+  Check(doc.state.objects[0].mesh.FaceCount() == 10, "loop cut via document");
+
+  // Object pick.
+  doc.SetMode(SelectionMode::Object);
+  Check(doc.Pick(450.0f, 350.0f, false, 24.0f), "object pick at center");
+  Check(doc.state.active == 0, "active object");
+
+  // Box select vertices.
+  doc.SetMode(SelectionMode::Vertex);
+  Check(doc.BoxSelect(0.0f, 0.0f, 900.0f, 700.0f, false), "box select all vertices");
+  Check(doc.state.sel.VertexCount() == 12, "box select selects every vertex");
+
+  // Transform via drag session on selected verts.
+  Check(doc.BeginTransform(0, 1), "begin move");
+  doc.DragTransform(50.0f, 0.0f);
+  doc.EndTransform(true);
+  Check(doc.UndoLabel() == "Mover", "drag move undo label");
+  Check(doc.Undo(), "undo move");
+  Check(doc.state.objects[0].mesh.VertexCount() == 12, "undo move keeps geometry");
+}
+
+void TestIO() {
+  Document doc;
+  doc.viewportWidth = 800.0f;
+  doc.viewportHeight = 600.0f;
+  doc.AddPrimitive(static_cast<int>(PrimitiveType::Cylinder));
+  doc.state.objects[0].modifiers.push_back({ModifierType::Array, true, {2.0f, 0.0f, 0.0f, 0.0f}});
+  doc.name = "Teste de Projeto";
+  const std::string base = "/tmp/caligo_modeler_test";
+  Check(doc.SaveProject(base + ".caligo"), "save project");
+
+  Document loaded;
+  loaded.viewportWidth = 800.0f;
+  loaded.viewportHeight = 600.0f;
+  Check(loaded.LoadProject(base + ".caligo"), "load project");
+  Check(loaded.name == "Teste de Projeto", "project name roundtrip");
+  Check(loaded.state.objects.size() == 2, "project objects roundtrip");
+  Check(loaded.state.objects[0].mesh.VertexCount() == doc.state.objects[0].mesh.VertexCount(), "project verts roundtrip");
+  Check(loaded.state.objects[0].mesh.FaceCount() == doc.state.objects[0].mesh.FaceCount(), "project faces roundtrip");
+  Check(loaded.state.objects[0].modifiers.size() == 1, "project modifiers roundtrip");
+
+  Check(doc.ExportModel(base + ".obj", 0), "export obj");
+  Check(doc.ExportModel(base + ".stl", 1), "export stl");
+  Check(doc.ExportModel(base + ".glb", 2), "export glb");
+
+  {
+    std::ifstream in(base + ".glb", std::ios::binary);
+    char magic[4] = {};
+    in.read(magic, 4);
+    Check(std::memcmp(magic, "glTF", 4) == 0, "glb magic");
+  }
+  {
+    std::ifstream in(base + ".stl", std::ios::binary);
+    char header[80] = {};
+    uint32_t count = 0;
+    in.read(header, 80);
+    in.read(reinterpret_cast<char*>(&count), 4);
+    Check(count > 0, "stl has triangles");
+  }
+
+  Document importedObj;
+  importedObj.viewportWidth = 800.0f;
+  importedObj.viewportHeight = 600.0f;
+  Check(importedObj.ImportModel(base + ".obj", 0), "import obj");
+  Check(importedObj.state.objects.size() >= 1, "obj imported object");
+  Check(importedObj.state.objects.back().mesh.FaceCount() > 0, "obj imported faces");
+
+  Document importedStl;
+  importedStl.viewportWidth = 800.0f;
+  importedStl.viewportHeight = 600.0f;
+  Check(importedStl.ImportModel(base + ".stl", 1), "import stl");
+  Check(importedStl.state.objects.back().mesh.FaceCount() > 0, "stl imported faces");
+}
+
+void TestRenderDataAndJson() {
+  Document doc;
+  doc.viewportWidth = 800.0f;
+  doc.viewportHeight = 600.0f;
+  doc.BuildSurface();
+  Check(!doc.surfaceVertices.empty(), "surface vertices generated");
+  Check(doc.surfaceVertices.size() % 11 == 0, "surface stride 11");
+  Check(!doc.surfaceIndices.empty() && doc.surfaceIndices.size() % 3 == 0, "surface indices triangles");
+  doc.BuildLines();
+  Check(!doc.lineVertices.empty() && doc.lineVertices.size() % 14 == 0, "line data generated");
+  doc.SetMode(SelectionMode::Vertex);
+  doc.BuildPoints();
+  Check(doc.pointVertices.size() == 8 * 8, "point data 8 floats per vertex");
+  const std::string json = doc.SceneJson();
+  Check(json.find("\"objects\"") != std::string::npos, "scene json has objects");
+  Check(json.find("\"stats\"") != std::string::npos, "scene json has stats");
+  Check(json.find("\"name\":\"Cubo\"") != std::string::npos, "scene json cube name");
+}
+
+void TestCameraAndFrames() {
+  Document doc;
+  doc.viewportWidth = 800.0f;
+  doc.viewportHeight = 600.0f;
+  doc.Orbit(30.0f, -10.0f);
+  doc.Pan(10.0f, 5.0f);
+  doc.Zoom(1.2f);
+  Check(doc.camera.distance > 0.0f, "camera distance valid");
+  doc.SetViewPreset(3);
+  Check(doc.camera.ortho, "top view orthographic");
+  doc.FrameAll();
+  Check(doc.camera.distance > 0.0f, "frame all");
+  doc.SetViewPreset(0);
+  Check(!doc.camera.ortho, "perspective preset");
+}
+
+}  // namespace
+
+int main() {
+  TestPrimitives();
+  TestFaceOperations();
+  TestEdgeOperations();
+  TestMergeDelete();
+  TestDocumentFlow();
+  TestPickingAndLoopCut();
+  TestIO();
+  TestRenderDataAndJson();
+  TestCameraAndFrames();
+  std::printf("%d checks, %d failures\n", gChecks, gFailures);
+  return gFailures == 0 ? 0 : 1;
+}
