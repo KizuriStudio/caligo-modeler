@@ -56,6 +56,8 @@ class CaligoRenderer(
     private var gridVbo = 0
     private var gridVertexCount = 0
     private var gizmoVbo = 0
+    private var overlayVbo = 0
+    private var overlayVertexCount = 0
 
     private var uploadedGeometry = -1
     private var viewportWidth = 1
