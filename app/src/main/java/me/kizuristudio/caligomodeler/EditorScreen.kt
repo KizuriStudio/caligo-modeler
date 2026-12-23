@@ -143,7 +143,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 val shownWidth = panelWidth.coerceIn(minPanelWidth, maxPanelWidth)
                 val safeSplit = splitFraction.coerceIn(0.15f, 0.8f)
                 Row(modifier = Modifier.fillMaxSize()) {
-                    ToolRail(vm = vm)
+                    ToolRail(vm = vm, onOpenOp = { opDialog = it })
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)
