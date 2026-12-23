@@ -1159,6 +1159,11 @@ bool Document::AddModifier(int type) {
   else if (modifier.type == ModifierType::Solidify) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Triangulate) modifier.params = {0.0f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Bevel) modifier.params = {0.05f, 1.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::SimpleDeform) modifier.params = {0.0f, 1.0f, 90.0f, 0.0f};
+  else if (modifier.type == ModifierType::Cast) modifier.params = {0.0f, 1.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Displace) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Weld) modifier.params = {0.01f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Smooth) modifier.params = {2.0f, 0.5f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Boolean) {
     modifier.params = {0.0f, -1.0f, 0.0f, 0.0f};
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
@@ -1227,6 +1232,32 @@ bool Document::SetModifierParam(int index, int param, float value) {
   } else if (modifier.type == ModifierType::Bevel) {
     if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 0.5f);
     else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 8));
+    else return false;
+  } else if (modifier.type == ModifierType::SimpleDeform) {
+    if (param == 0) {
+      const int mode = ClampInt(static_cast<int>(value + 0.5f), 0, 1);
+      if (mode != static_cast<int>(modifier.params[0] + 0.5f)) modifier.params[2] = mode == 0 ? 90.0f : 0.2f;
+      modifier.params[0] = static_cast<float>(mode);
+    } else if (param == 1) {
+      modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+    } else if (param == 2) {
+      const bool twist = static_cast<int>(modifier.params[0] + 0.5f) == 0;
+      modifier.params[2] = twist ? Clamp(value, -720.0f, 720.0f) : Clamp(value, -1.0f, 1.0f);
+    } else return false;
+  } else if (modifier.type == ModifierType::Cast) {
+    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+    else if (param == 1) modifier.params[1] = Clamp(value, 0.0f, 1.0f);
+    else return false;
+  } else if (modifier.type == ModifierType::Displace) {
+    if (param == 0) modifier.params[0] = Clamp(value, -1.0f, 1.0f);
+    else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 3));
+    else return false;
+  } else if (modifier.type == ModifierType::Weld) {
+    if (param == 0) modifier.params[0] = Clamp(value, 0.0005f, 0.5f);
+    else return false;
+  } else if (modifier.type == ModifierType::Smooth) {
+    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 10));
+    else if (param == 1) modifier.params[1] = Clamp(value, 0.05f, 1.0f);
     else return false;
   } else if (modifier.type == ModifierType::Boolean) {
     if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
@@ -1903,6 +1934,90 @@ bool Document::TriangulateFaces() {
   const DocumentState before = state;
   const bool ok = TriangulateSelectedFaces(obj->mesh, state.sel);
   return CommitOp(before, "Triangular faces", ok);
+}
+
+bool Document::PokeFaces() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = PokeSelectedFaces(obj->mesh, state.sel);
+  return CommitOp(before, "Poke faces", ok);
+}
+
+bool Document::FillHoles() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  const DocumentState before = state;
+  const int added = FillAllHoles(obj->mesh);
+  if (added > 0) {
+    state.sel.Resize(obj->mesh);
+    PushUndo(before, "Preencher buracos");
+    return true;
+  }
+  state = before;
+  return false;
+}
+
+bool Document::SeparateSelection() {
+  Object* active = ActiveObject();
+  if (!active || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const Mesh& source = active->mesh;
+  std::vector<int> selected;
+  for (int f = 0; f < source.FaceCount(); ++f) {
+    if (f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f]) selected.push_back(f);
+  }
+  if (selected.empty() || static_cast<int>(selected.size()) >= source.FaceCount()) return false;
+  Mesh kept;
+  Mesh moved;
+  std::vector<int> keptMap(source.positions.size(), -1);
+  std::vector<int> movedMap(source.positions.size(), -1);
+  auto buildPart = [&](const std::vector<int>& faces, std::vector<int>& map, Mesh& out) {
+    out.positions.clear();
+    out.faces.clear();
+    for (int f : faces) {
+      Face nf;
+      nf.v.reserve(source.faces[f].v.size());
+      for (int v : source.faces[f].v) {
+        if (map[v] < 0) {
+          map[v] = static_cast<int>(out.positions.size());
+          out.positions.push_back(source.positions[v]);
+        }
+        nf.v.push_back(map[v]);
+      }
+      out.faces.push_back(std::move(nf));
+    }
+  };
+  std::vector<int> keptFaces;
+  for (int f = 0; f < source.FaceCount(); ++f) {
+    if (f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f]) continue;
+    keptFaces.push_back(f);
+  }
+  buildPart(keptFaces, keptMap, kept);
+  buildPart(selected, movedMap, moved);
+  const DocumentState before = state;
+  const Object base = state.objects[state.active];
+  const int activeIndex = state.active;
+  state.objects[activeIndex].mesh = std::move(kept);
+  state.objects[activeIndex].modifiers.clear();
+  Object copy = base;
+  copy.name = UniqueName(state.objects, base.name + " separado");
+  copy.mesh = std::move(moved);
+  copy.modifiers.clear();
+  const int insertAt = activeIndex + 1;
+  state.objects.insert(state.objects.begin() + insertAt, std::move(copy));
+  for (Object& o : state.objects) {
+    for (Modifier& m : o.modifiers) {
+      if (m.type != ModifierType::Boolean) continue;
+      const int target = static_cast<int>(std::lround(m.params[1]));
+      if (target >= insertAt) m.params[1] = static_cast<float>(target + 1);
+    }
+  }
+  state.sel.Resize(state.objects[activeIndex].mesh);
+  state.sel.Clear();
+  PushUndo(before, "Separar seleção");
+  return true;
 }
 
 bool Document::JoinVisibleObjects() {

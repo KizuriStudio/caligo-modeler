@@ -16,7 +16,12 @@ enum class ModifierType : int {
   Solidify = 3,
   Triangulate = 4,
   Bevel = 5,
-  Boolean = 6
+  Boolean = 6,
+  SimpleDeform = 7,
+  Cast = 8,
+  Displace = 9,
+  Weld = 10,
+  Smooth = 11
 };
 
 struct Modifier {
@@ -242,6 +247,9 @@ class Document {
   bool Symmetrize();
   bool Inflate(float distance);
   bool TriangulateFaces();
+  bool PokeFaces();
+  bool FillHoles();
+  bool SeparateSelection();
   bool JoinVisibleObjects();
   bool SeparateLooseParts();
   bool ApplyObjectTransform();

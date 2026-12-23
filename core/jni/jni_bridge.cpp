@@ -423,6 +423,21 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_trian
   return Get(handle)->TriangulateFaces() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_pokeFaces(JNIEnv*, jobject,
+                                                                                       jlong handle) {
+  return Get(handle)->PokeFaces() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_fillHoles(JNIEnv*, jobject,
+                                                                                       jlong handle) {
+  return Get(handle)->FillHoles() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_separateSelection(JNIEnv*, jobject,
+                                                                                              jlong handle) {
+  return Get(handle)->SeparateSelection() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_joinObjects(JNIEnv*, jobject,
                                                                                        jlong handle) {
   return Get(handle)->JoinVisibleObjects() ? JNI_TRUE : JNI_FALSE;

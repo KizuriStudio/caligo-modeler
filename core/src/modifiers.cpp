@@ -399,6 +399,123 @@ Mesh CsgPolygonsToMesh(const std::vector<CsgPolygon>& polys) {
   return out;
 }
 
+Mesh SimpleDeformMesh(const Mesh& input, int mode, int axis, float amount) {
+  Mesh out = input;
+  if (out.positions.empty()) return out;
+  axis = ClampInt(axis, 0, 2);
+  const Aabb box = MeshBounds(out);
+  if (!box.valid) return out;
+  const float extent = box.max[axis] - box.min[axis];
+  if (extent < 1.0e-5f) return out;
+  const int a1 = (axis + 1) % 3;
+  const int a2 = (axis + 2) % 3;
+  const float centerCoord = (box.min[axis] + box.max[axis]) * 0.5f;
+  const float mid1 = (box.min[a1] + box.max[a1]) * 0.5f;
+  const float mid2 = (box.min[a2] + box.max[a2]) * 0.5f;
+  for (Vec3& p : out.positions) {
+    const float t = (p[axis] - centerCoord) / extent;
+    if (mode == 0) {
+      const float angle = amount * (kPi / 180.0f) * t;
+      const float c = std::cos(angle);
+      const float s = std::sin(angle);
+      const float u = p[a1] - mid1;
+      const float v = p[a2] - mid2;
+      p[a1] = mid1 + c * u - s * v;
+      p[a2] = mid2 + s * u + c * v;
+    } else {
+      const float s = Clamp(1.0f + amount * t * 2.0f, 0.05f, 10.0f);
+      p[a1] = mid1 + (p[a1] - mid1) * s;
+      p[a2] = mid2 + (p[a2] - mid2) * s;
+    }
+  }
+  return out;
+}
+
+Mesh CastMesh(const Mesh& input, int type, float factor) {
+  Mesh out = input;
+  if (out.positions.empty()) return out;
+  factor = Clamp(factor, 0.0f, 1.0f);
+  if (factor <= 1.0e-5f) return out;
+  const Aabb box = MeshBounds(out);
+  if (!box.valid) return out;
+  const Vec3 center = (box.min + box.max) * 0.5f;
+  const Vec3 half = (box.max - box.min) * 0.5f;
+  const float radius = std::max(half.x, std::max(half.y, half.z));
+  if (radius < 1.0e-5f) return out;
+  for (Vec3& p : out.positions) {
+    const Vec3 rel = p - center;
+    Vec3 target = rel;
+    if (type == 0) {
+      const float len = Length(rel);
+      if (len > 1.0e-6f) target = rel * (radius / len);
+    } else if (type == 1) {
+      const float radial = std::sqrt(rel.x * rel.x + rel.z * rel.z);
+      if (radial > 1.0e-6f) {
+        target.x = rel.x * (radius / radial);
+        target.z = rel.z * (radius / radial);
+      }
+    } else {
+      const float m = std::max(std::fabs(rel.x), std::max(std::fabs(rel.y), std::fabs(rel.z)));
+      if (m > 1.0e-6f) target = rel * (radius / m);
+    }
+    p += (target - rel) * factor;
+  }
+  return out;
+}
+
+Mesh DisplaceMesh(const Mesh& input, float strength, int direction) {
+  Mesh out = input;
+  if (out.positions.empty() || std::fabs(strength) < 1.0e-7f) return out;
+  if (direction >= 1 && direction <= 3) {
+    const int axis = direction - 1;
+    for (Vec3& p : out.positions) p[axis] += strength;
+    return out;
+  }
+  std::vector<Vec3> normals(out.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+  for (int f = 0; f < out.FaceCount(); ++f) {
+    const Vec3 fn = FaceNormal(out, f) * FaceArea(out, f);
+    for (int v : out.faces[f].v) {
+      if (v >= 0 && v < static_cast<int>(normals.size())) normals[v] += fn;
+    }
+  }
+  for (size_t i = 0; i < out.positions.size(); ++i) {
+    const float len = Length(normals[i]);
+    if (len < 1.0e-12f) continue;
+    out.positions[i] += normals[i] * (strength / len);
+  }
+  return out;
+}
+
+Mesh SmoothMesh(const Mesh& input, int iterations, float factor) {
+  Mesh out = input;
+  if (out.positions.empty()) return out;
+  iterations = ClampInt(iterations, 1, 20);
+  factor = Clamp(factor, 0.01f, 1.0f);
+  const Topology topo = BuildTopology(out);
+  const int n = out.VertexCount();
+  std::vector<Vec3> sum(n);
+  std::vector<int> count(n);
+  for (int it = 0; it < iterations; ++it) {
+    std::fill(sum.begin(), sum.end(), Vec3{0.0f, 0.0f, 0.0f});
+    std::fill(count.begin(), count.end(), 0);
+    for (const Edge& e : topo.edges) {
+      if (e.a < 0 || e.b < 0 || e.a >= n || e.b >= n) continue;
+      sum[e.a] += out.positions[e.b];
+      sum[e.b] += out.positions[e.a];
+      count[e.a]++;
+      count[e.b]++;
+    }
+    std::vector<Vec3> next = out.positions;
+    for (int i = 0; i < n; ++i) {
+      if (count[i] <= 0) continue;
+      const Vec3 avg = sum[i] / static_cast<float>(count[i]);
+      next[i] = out.positions[i] + (avg - out.positions[i]) * factor;
+    }
+    out.positions.swap(next);
+  }
+  return out;
+}
+
 }  // namespace
 
 Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation) {
@@ -478,6 +595,27 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
         bevelSel.Resize(mesh);
         const int segments = static_cast<int>(modifier.params[1] + 0.5f);
         BevelAllEdges(mesh, bevelSel, modifier.params[0], segments);
+        break;
+      }
+      case ModifierType::SimpleDeform: {
+        mesh = SimpleDeformMesh(mesh, static_cast<int>(modifier.params[0] + 0.5f),
+                                static_cast<int>(modifier.params[1] + 0.5f), modifier.params[2]);
+        break;
+      }
+      case ModifierType::Cast: {
+        mesh = CastMesh(mesh, static_cast<int>(modifier.params[0] + 0.5f), modifier.params[1]);
+        break;
+      }
+      case ModifierType::Displace: {
+        mesh = DisplaceMesh(mesh, modifier.params[0], static_cast<int>(modifier.params[1] + 0.5f));
+        break;
+      }
+      case ModifierType::Weld: {
+        WeldVertices(mesh, modifier.params[0]);
+        break;
+      }
+      case ModifierType::Smooth: {
+        mesh = SmoothMesh(mesh, static_cast<int>(modifier.params[0] + 0.5f), modifier.params[1]);
         break;
       }
       case ModifierType::Boolean: {

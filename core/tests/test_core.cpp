@@ -1456,6 +1456,149 @@ void TestModelingUpdate() {
   }
 }
 
+void TestModelingUpdateTwo() {
+  // Poke faces.
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(PokeSelectedFaces(mesh, sel), "poke selected faces runs");
+    Check(mesh.VertexCount() == 9 && mesh.FaceCount() == 9, "poke quad adds center and four tris");
+    Check(sel.FaceCount() == 4, "poke selects new triangles");
+    Check(IsClosedManifold(mesh), "poked box manifold");
+    Check(DeleteSelected(mesh, sel, SelectionMode::Face) && mesh.FaceCount() == 5, "delete poked triangles");
+  }
+
+  // Fill holes.
+  {
+    Mesh box = MakeBox();
+    Selection sel;
+    sel.Resize(box);
+    sel.faces[4] = 1;
+    Check(DeleteSelected(box, sel, SelectionMode::Face), "open box for hole fill");
+    Check(FillAllHoles(box) == 1, "fill holes adds one face");
+    Check(box.FaceCount() == 6 && IsClosedManifold(box), "filled box closed manifold");
+    Mesh plane = MakePlane(2.0f, 2.0f);
+    Check(FillAllHoles(plane) == 0, "fill holes skips existing face");
+  }
+
+  // Separate selection into a new object.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.Resize(doc.state.objects[0].mesh);
+    doc.state.sel.faces[4] = 1;
+    Check(doc.SeparateSelection(), "separate selection runs");
+    Check(doc.state.objects.size() == 2 && doc.state.active == 0, "separate creates one new object");
+    Check(doc.state.objects[0].mesh.FaceCount() == 5, "separate keeps remaining faces");
+    Check(doc.state.objects[1].mesh.FaceCount() == 1, "separate moves selected face");
+    Check(doc.UndoLabel() == "Separar seleção", "separate undo label");
+    Check(doc.Undo() && doc.state.objects.size() == 1 && doc.state.objects[0].mesh.FaceCount() == 6,
+          "undo separate selection");
+    doc.SelectAll();
+    Check(!doc.SeparateSelection(), "separate refuses all faces");
+  }
+
+  // Modifiers: simple deform, cast, displace, weld and smooth.
+  {
+    Object obj;
+    obj.mesh = MakeBox();
+    Modifier twist;
+    twist.type = ModifierType::SimpleDeform;
+    twist.params = {0.0f, 1.0f, 90.0f, 0.0f};
+    obj.modifiers = {twist};
+    const Mesh twisted = EvaluateObject(obj, nullptr);
+    Check(twisted.VertexCount() == 8, "twist keeps vertex count");
+    float moved = 0.0f;
+    for (int i = 0; i < 8; ++i) moved = std::max(moved, Length(twisted.positions[i] - obj.mesh.positions[i]));
+    Check(moved > 0.1f, "twist moves vertices around axis");
+    Check(Near(MeshBounds(twisted).max.y, 1.0f, 1.0e-3f), "twist keeps height");
+    Modifier taper;
+    taper.type = ModifierType::SimpleDeform;
+    taper.params = {1.0f, 1.0f, 0.5f, 0.0f};
+    obj.modifiers = {taper};
+    const Mesh tapered = EvaluateObject(obj, nullptr);
+    float topWidth = 0.0f;
+    float bottomWidth = 0.0f;
+    for (const Vec3& p : tapered.positions) {
+      if (p.y > 0.99f) topWidth = std::max(topWidth, std::fabs(p.x));
+      if (p.y < 0.01f) bottomWidth = std::max(bottomWidth, std::fabs(p.x));
+    }
+    Check(topWidth > bottomWidth + 0.05f, "taper widens top and narrows bottom");
+
+    Modifier cast;
+    cast.type = ModifierType::Cast;
+    cast.params = {0.0f, 1.0f, 0.0f, 0.0f};
+    obj.modifiers = {cast};
+    const Mesh casted = EvaluateObject(obj, nullptr);
+    bool onSphere = true;
+    for (const Vec3& p : casted.positions) {
+      if (!Near(Length(p - Vec3{0.0f, 0.5f, 0.0f}), 0.5f, 1.0e-3f)) onSphere = false;
+    }
+    Check(onSphere, "cast maps cube to sphere of same radius");
+
+    Modifier displace;
+    displace.type = ModifierType::Displace;
+    displace.params = {0.1f, 0.0f, 0.0f, 0.0f};
+    obj.modifiers = {displace};
+    const Mesh displaced = EvaluateObject(obj, nullptr);
+    const Aabb db = MeshBounds(displaced);
+    Check(db.max.y > 1.05f && db.min.y < -0.05f, "displace moves along normals");
+
+    Mesh weld;
+    weld.positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f},
+                      {0.001f, 0.0f, 0.0f}, {1.001f, 0.0f, 0.0f}, {1.001f, 0.0f, 1.0f}, {0.001f, 0.0f, 1.0f}};
+    weld.faces = {{{0, 1, 2, 3}}, {{4, 5, 6, 7}}};
+    Object weldObj;
+    weldObj.mesh = weld;
+    Modifier weldMod;
+    weldMod.type = ModifierType::Weld;
+    weldMod.params = {0.01f, 0.0f, 0.0f, 0.0f};
+    weldObj.modifiers = {weldMod};
+    const Mesh welded = EvaluateObject(weldObj, nullptr);
+    Check(welded.VertexCount() == 4, "weld modifier merges close vertices");
+
+    Modifier smooth;
+    smooth.type = ModifierType::Smooth;
+    smooth.params = {2.0f, 0.5f, 0.0f, 0.0f};
+    obj.modifiers = {smooth};
+    const Mesh smoothed = EvaluateObject(obj, nullptr);
+    const Aabb sb = MeshBounds(smoothed);
+    Check(sb.max.x < 0.5f && sb.min.x > -0.5f && sb.max.y < 1.0f, "smooth modifier relaxes corners");
+    Check(smoothed.VertexCount() == 8 && smoothed.FaceCount() == 6, "smooth keeps topology");
+
+    Document doc;
+    Check(doc.AddModifier(static_cast<int>(ModifierType::SimpleDeform)), "document adds simple deform");
+    Check(doc.state.objects[0].modifiers.size() == 1 && Near(doc.state.objects[0].modifiers[0].params[2], 90.0f),
+          "simple deform defaults to twist 90");
+    Check(doc.SetModifierParam(0, 0, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 0.2f),
+          "switching to taper resets factor");
+    Check(doc.SetModifierParam(0, 2, 0.5f) && Near(doc.state.objects[0].modifiers[0].params[2], 0.5f),
+          "taper factor accepted");
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Smooth)) && doc.ApplyModifiers() &&
+              doc.state.objects[0].modifiers.empty(),
+          "apply new modifiers");
+  }
+
+  // Document poke and fill holes wrappers.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.SelectAll();
+    Check(doc.PokeFaces(), "document poke runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == 24 && doc.UndoLabel() == "Poke faces", "document poke result");
+    Check(doc.Undo() && doc.state.objects[0].mesh.FaceCount() == 6, "undo document poke");
+    doc.state.objects[0].mesh.positions[0].x = 0.0f;
+    Selection sel;
+    sel.Resize(doc.state.objects[0].mesh);
+    sel.faces[4] = 1;
+    Check(DeleteSelected(doc.state.objects[0].mesh, sel, SelectionMode::Face), "open doc box for fill holes");
+    Check(doc.FillHoles(), "document fill holes runs");
+    Check(doc.UndoLabel() == "Preencher buracos", "document fill holes undo label");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1477,6 +1620,7 @@ int main() {
   TestPartialBevel();
   TestHeavyMeshesAndErrors();
   TestModelingUpdate();
+  TestModelingUpdateTwo();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

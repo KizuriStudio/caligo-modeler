@@ -894,6 +894,126 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     )
                 }
             }
+            MODIFIER_SIMPLE_DEFORM -> {
+                val mode = modifier.params[0].roundToInt().coerceIn(0, 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FlatButton(
+                        text = "Torção",
+                        onClick = { vm.setModifierParam(index, 0, 0f) },
+                        active = mode == 0,
+                        modifier = Modifier.weight(1f),
+                        height = 22
+                    )
+                    FlatButton(
+                        text = "Afunilar",
+                        onClick = { vm.setModifierParam(index, 0, 1f) },
+                        active = mode == 1,
+                        modifier = Modifier.weight(1f),
+                        height = 22
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                val axis = modifier.params[1].roundToInt().coerceIn(0, 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (a in 0..2) {
+                        FlatButton(
+                            text = AXIS_NAMES[a + 1],
+                            onClick = { vm.setModifierParam(index, 1, a.toFloat()) },
+                            active = axis == a,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                var factor by remember(modifier.params[2], mode) { mutableFloatStateOf(modifier.params[2]) }
+                val range = if (mode == 0) -720f..720f else -1f..1f
+                LabeledSlider(
+                    label = if (mode == 0) "Ângulo" else "Fator",
+                    value = factor.coerceIn(range.start, range.endInclusive),
+                    valueRange = range,
+                    display = { if (mode == 0) formatDecimal(it, 0) + "°" else formatSigned(it, 2) },
+                    onValueChange = { factor = it },
+                    onCommit = { vm.setModifierParam(index, 2, factor) }
+                )
+            }
+            MODIFIER_CAST -> {
+                val shape = modifier.params[0].roundToInt().coerceIn(0, 2)
+                val shapeNames = listOf("Esfera", "Cilindro", "Cubo")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    shapeNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, value.toFloat()) },
+                            active = shape == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                ModifierParamSlider(
+                    caption = "Intensidade",
+                    value = modifier.params[1],
+                    valueRange = 0f..1f,
+                    onCommit = { vm.setModifierParam(index, 1, it) }
+                )
+            }
+            MODIFIER_DISPLACE -> {
+                ModifierParamSlider(
+                    caption = "Força",
+                    value = modifier.params[0],
+                    valueRange = -0.5f..0.5f,
+                    onCommit = { vm.setModifierParam(index, 0, it) }
+                )
+                Spacer(Modifier.height(4.dp))
+                val direction = modifier.params[1].roundToInt().coerceIn(0, 3)
+                val directionNames = listOf("Normal", "X", "Y", "Z")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    directionNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 1, value.toFloat()) },
+                            active = direction == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+            }
+            MODIFIER_WELD -> {
+                var distance by remember(modifier.params[0]) {
+                    mutableFloatStateOf(modifier.params[0].coerceIn(0.001f, 0.2f))
+                }
+                LabeledSlider(
+                    label = "Distância",
+                    value = distance,
+                    valueRange = 0.001f..0.2f,
+                    display = { formatDecimal(it, 3) },
+                    onValueChange = { distance = it },
+                    onCommit = { vm.setModifierParam(index, 0, distance) }
+                )
+            }
+            MODIFIER_SMOOTH -> {
+                val iterations = modifier.params[0].roundToInt().coerceIn(1, 10)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FieldLabel("Repetições", Modifier.weight(1f))
+                    Stepper(
+                        valueText = iterations.toString(),
+                        onMinus = { if (iterations > 1) vm.setModifierParam(index, 0, (iterations - 1).toFloat()) },
+                        onPlus = { if (iterations < 10) vm.setModifierParam(index, 0, (iterations + 1).toFloat()) },
+                        canMinus = iterations > 1,
+                        canPlus = iterations < 10
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                ModifierParamSlider(
+                    caption = "Intensidade",
+                    value = modifier.params[1],
+                    valueRange = 0.1f..1f,
+                    onCommit = { vm.setModifierParam(index, 1, it) }
+                )
+            }
         }
     }
 }

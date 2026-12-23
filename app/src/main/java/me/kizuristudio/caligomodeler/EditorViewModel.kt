@@ -1055,6 +1055,30 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun pokeFaces(): Boolean {
+        return report(
+            NativeBridge.pokeFaces(handle),
+            "Faces divididas em leque",
+            "Selecione faces para dividir em leque"
+        )
+    }
+
+    fun fillHoles(): Boolean {
+        return report(
+            NativeBridge.fillHoles(handle),
+            "Buracos preenchidos",
+            "A malha ativa não tem buracos abertos"
+        )
+    }
+
+    fun separateSelection(): Boolean {
+        return report(
+            NativeBridge.separateSelection(handle),
+            "Seleção separada em novo objeto",
+            "Selecione algumas faces, mas não todas, no modo Face"
+        )
+    }
+
     fun joinVisibleObjects(): Boolean {
         return report(
             NativeBridge.joinObjects(handle),

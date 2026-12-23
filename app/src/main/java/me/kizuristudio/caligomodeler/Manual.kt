@@ -182,6 +182,9 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Fundir por distância: junta vértices muito próximos dentro da tolerância informada.",
                 "Inflar ou encolher: move a seleção ao longo das normais. Valores positivos inflam e valores negativos encolhem.",
                 "Triangular faces: divide cada face selecionada com mais de três lados em triângulos.",
+                "Poke faces (leque): cria um vértice no centro de cada face selecionada e liga esse centro aos cantos, formando triângulos em leque.",
+                "Preencher buracos: fecha todos os buracos abertos da malha ativa com faces novas.",
+                "Separar seleção: move as faces selecionadas para um objeto novo e mantém o resto no objeto ativo.",
                 "Simetrizar em X: corta a malha no plano X zero, descarta o lado negativo e espelha o lado positivo para deixar o modelo simétrico.",
                 "Apagar: remove os elementos selecionados.",
                 "Inverter normais e Recalcular normais para fora: corrigem o lado visível das faces, importante para iluminação e exportação."
@@ -217,7 +220,12 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Solidificar: dá espessura à superfície do objeto.",
                 "Triangular: transforma as faces em triângulos para exportação ou acabamento.",
                 "Bisel: chanfra as arestas do objeto inteiro com largura e segmentos.",
-                "Booleano: combina o objeto ativo com outro objeto da cena por união, diferença ou interseção, respeitando a transformação do alvo."
+                "Booleano: combina o objeto ativo com outro objeto da cena por união, diferença ou interseção, respeitando a transformação do alvo.",
+                "Deformar simples: torce ou afunila o objeto ao redor de X, Y ou Z, com ângulo ou fator ajustável.",
+                "Moldar em forma: puxa os vértices em direção a uma esfera, cilindro ou cubo, com intensidade de 0 a 1.",
+                "Deslocar: move os vértices ao longo das normais ou de um eixo fixo, com força positiva ou negativa.",
+                "Fundir: junta vértices do objeto que estejam mais próximos que a distância informada.",
+                "Suavizar: relaxa os vértices do objeto repetidas vezes, arredondando quinas e detalhes duros."
             ),
             paragraph(
                 "Na pilha, as setas mudam a ordem em que os modificadores são calculados, o quadrado liga e desliga cada um e Aplicar todos grava o resultado na malha de uma vez."

@@ -1356,6 +1356,111 @@ bool TriangulateSelectedFaces(Mesh& mesh, Selection& sel) {
   return true;
 }
 
+bool PokeSelectedFaces(Mesh& mesh, Selection& sel) {
+  if (sel.faces.size() != mesh.faces.size()) sel.Resize(mesh);
+  if (mesh.faces.empty()) return false;
+  std::vector<Face> nextFaces;
+  std::vector<uint8_t> nextSel;
+  nextFaces.reserve(mesh.faces.size() + 16);
+  bool any = false;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Face& face = mesh.faces[f];
+    if (sel.faces[f] && face.v.size() >= 3) {
+      const Vec3 center = FaceCentroid(mesh, f);
+      const int c = mesh.VertexCount();
+      mesh.positions.push_back(center);
+      const int n = static_cast<int>(face.v.size());
+      for (int i = 0; i < n; ++i) {
+        nextFaces.push_back({{face.v[i], face.v[(i + 1) % n], c}});
+        nextSel.push_back(1);
+      }
+      any = true;
+      continue;
+    }
+    nextFaces.push_back(face);
+    nextSel.push_back(sel.faces[f] ? 1 : 0);
+  }
+  if (!any) return false;
+  mesh.faces.swap(nextFaces);
+  sel.Resize(mesh);
+  for (size_t i = 0; i < nextSel.size() && i < sel.faces.size(); ++i) sel.faces[i] = nextSel[i];
+  return true;
+}
+
+int FillAllHoles(Mesh& mesh) {
+  if (mesh.faces.empty()) return 0;
+  const Topology topo = BuildTopology(mesh);
+  std::unordered_map<int, int> next;
+  for (int ei = 0; ei < static_cast<int>(topo.edges.size()); ++ei) {
+    if (topo.edgeFaces[ei].size() != 1) continue;
+    const int f = topo.edgeFaces[ei][0];
+    const Face& face = mesh.faces[f];
+    const int a = topo.edges[ei].a;
+    const int b = topo.edges[ei].b;
+    bool forward = false;
+    for (size_t i = 0; i < face.v.size(); ++i) {
+      if (face.v[i] == a && face.v[(i + 1) % face.v.size()] == b) {
+        forward = true;
+        break;
+      }
+    }
+    const int from = forward ? b : a;
+    const int to = forward ? a : b;
+    const auto it = next.find(from);
+    if (it == next.end()) next.emplace(from, to);
+    else it->second = -1;
+  }
+  if (next.empty()) return 0;
+  int added = 0;
+  int guard = 0;
+  while (!next.empty() && guard < 4096) {
+    guard++;
+    const int start = next.begin()->first;
+    std::vector<int> loop;
+    int cur = start;
+    bool valid = true;
+    while (true) {
+      if (static_cast<int>(loop.size()) > static_cast<int>(mesh.positions.size()) + 1) {
+        valid = false;
+        break;
+      }
+      loop.push_back(cur);
+      const auto it = next.find(cur);
+      if (it == next.end() || it->second < 0) {
+        valid = false;
+        break;
+      }
+      cur = it->second;
+      if (cur == start) break;
+    }
+    if (cur != start) valid = false;
+    if (!valid || loop.size() < 3) {
+      for (int v : loop) next.erase(v);
+      if (next.count(start)) next.erase(start);
+      continue;
+    }
+    for (int v : loop) next.erase(v);
+    std::vector<int> sorted = loop;
+    std::sort(sorted.begin(), sorted.end());
+    bool duplicate = false;
+    for (const Face& existing : mesh.faces) {
+      if (existing.v.size() != sorted.size()) continue;
+      std::vector<int> other = existing.v;
+      std::sort(other.begin(), other.end());
+      if (other == sorted) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate) continue;
+    Face made;
+    made.v = std::move(loop);
+    mesh.faces.push_back(std::move(made));
+    added++;
+  }
+  return added;
+}
+
 bool SymmetrizeMesh(Mesh& mesh, int axis) {
   axis = ((axis % 3) + 3) % 3;
   if (mesh.Empty()) return false;

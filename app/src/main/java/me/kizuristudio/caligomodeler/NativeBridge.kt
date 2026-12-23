@@ -91,6 +91,9 @@ object NativeBridge {
     external fun symmetrizeMesh(handle: Long): Boolean
     external fun inflateSelection(handle: Long, distance: Float): Boolean
     external fun triangulateFaces(handle: Long): Boolean
+    external fun pokeFaces(handle: Long): Boolean
+    external fun fillHoles(handle: Long): Boolean
+    external fun separateSelection(handle: Long): Boolean
     external fun joinObjects(handle: Long): Boolean
     external fun separateLooseParts(handle: Long): Boolean
     external fun applyObjectTransform(handle: Long): Boolean

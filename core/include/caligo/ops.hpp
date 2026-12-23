@@ -48,6 +48,8 @@ bool BisectMesh(Mesh& mesh, Selection& sel, const Vec3& planePoint, const Vec3& 
 bool FillSelectedFace(Mesh& mesh, Selection& sel, SelectionMode mode, int* outFace = nullptr);
 bool InflateSelection(Mesh& mesh, Selection& sel, SelectionMode mode, float distance);
 bool TriangulateSelectedFaces(Mesh& mesh, Selection& sel);
+bool PokeSelectedFaces(Mesh& mesh, Selection& sel);
+int FillAllHoles(Mesh& mesh);
 bool SymmetrizeMesh(Mesh& mesh, int axis);
 
 // Any mesh mode.

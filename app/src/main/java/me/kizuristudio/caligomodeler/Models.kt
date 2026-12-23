@@ -20,6 +20,11 @@ const val MODIFIER_SOLIDIFY = 3
 const val MODIFIER_TRIANGULATE = 4
 const val MODIFIER_BEVEL = 5
 const val MODIFIER_BOOLEAN = 6
+const val MODIFIER_SIMPLE_DEFORM = 7
+const val MODIFIER_CAST = 8
+const val MODIFIER_DISPLACE = 9
+const val MODIFIER_WELD = 10
+const val MODIFIER_SMOOTH = 11
 
 const val PRIMITIVE_BOX = 0
 const val PRIMITIVE_SPHERE = 1
@@ -44,7 +49,7 @@ val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
 val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
-val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano")
+val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar")
 val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
 
 data class ModifierUi(

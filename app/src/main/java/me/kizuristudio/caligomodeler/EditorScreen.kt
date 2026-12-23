@@ -1023,10 +1023,13 @@ private fun MenuBar(
                 MenuAction("Dissolver", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 1, onClick = { close(); vm.dissolveSelection() })
                 MenuAction("Inflar ou encolher...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INFLATE) })
                 MenuAction("Triangular faces", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.triangulateFaces() })
+                MenuAction("Poke faces (leque)", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.pokeFaces() })
+                MenuAction("Preencher buracos", enabled = vm.scene.active >= 0, onClick = { close(); vm.fillHoles() })
                 MenuAction("Simetrizar em X", enabled = vm.scene.active >= 0, onClick = { close(); vm.symmetrize() })
                 MenuAction("Suavizar vértices", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.smoothSelection() })
                 MenuAction("Solidificar malha...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.SOLIDIFY) })
                 MenuAction("Fundir por distância...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.MERGE) })
+                MenuAction("Separar seleção", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.separateSelection() })
                 MenuAction("Apagar seleção", danger = true, enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.deleteSelection() })
                 MenuAction("Inverter normais", enabled = vm.scene.active >= 0, onClick = { close(); vm.flipNormals() })
                 MenuAction("Recalcular normais para fora", enabled = vm.scene.active >= 0, onClick = { close(); vm.recalculateNormals() })
@@ -1058,6 +1061,11 @@ private fun MenuBar(
                 MenuAction("Adicionar Triangular", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_TRIANGULATE) })
                 MenuAction("Adicionar Bisel", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_BEVEL) })
                 MenuAction("Adicionar Booleano", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_BOOLEAN) })
+                MenuAction("Adicionar Deformar simples", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SIMPLE_DEFORM) })
+                MenuAction("Adicionar Moldar em forma", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_CAST) })
+                MenuAction("Adicionar Deslocar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_DISPLACE) })
+                MenuAction("Adicionar Fundir", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_WELD) })
+                MenuAction("Adicionar Suavizar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SMOOTH) })
             }
         }
 
