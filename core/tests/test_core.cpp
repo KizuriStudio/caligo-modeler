@@ -1599,6 +1599,238 @@ void TestModelingUpdateTwo() {
   }
 }
 
+void TestSculpting() {
+  // Vertex normals.
+  {
+    const Mesh box = MakeBox();
+    const std::vector<Vec3> normals = ComputeVertexNormals(box);
+    Check(normals.size() == box.positions.size(), "vertex normals count");
+    const Vec3 center{0.0f, 0.5f, 0.0f};
+    for (int i = 0; i < box.VertexCount(); ++i) {
+      Check(Near(Length(normals[i]), 1.0f, 1.0e-3f), "vertex normals normalized");
+      Check(Dot(normals[i], box.positions[i] - center) > 0.0f, "box vertex normals outward");
+    }
+  }
+
+  // Draw and subtract on a grid.
+  {
+    Mesh grid = MakeGrid(2.0f, 2.0f, 8);
+    int centerVertex = -1;
+    for (int i = 0; i < grid.VertexCount(); ++i) {
+      const Vec3& p = grid.positions[i];
+      if (std::fabs(p.x) < 1.0e-3f && std::fabs(p.z) < 1.0e-3f) centerVertex = i;
+    }
+    Check(centerVertex >= 0, "grid center vertex exists");
+    const Vec3 center = grid.positions[centerVertex];
+    const float farBefore = grid.positions[0].y;
+    Check(ApplySculptBrush(grid, static_cast<int>(SculptBrush::Draw), center, {0.0f, 1.0f, 0.0f}, 0.5f, 1.0f, false),
+          "draw brush moves vertices");
+    Check(grid.positions[centerVertex].y > 0.02f, "draw raises center");
+    Check(Near(grid.positions[0].y, farBefore), "draw keeps far vertices");
+    const float afterDraw = grid.positions[centerVertex].y;
+    Check(ApplySculptBrush(grid, static_cast<int>(SculptBrush::Draw), center, {0.0f, 1.0f, 0.0f}, 0.5f, 1.0f, true),
+          "subtract draw moves vertices");
+    Check(grid.positions[centerVertex].y < afterDraw, "subtract lowers center");
+  }
+
+  // Inflate, smooth, flatten, pinch, twist, clay and grab.
+  {
+    Mesh box = MakeBox();
+    Check(ApplySculptBrush(box, static_cast<int>(SculptBrush::Inflate), {0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f},
+                           2.0f, 1.0f, false),
+          "inflate brush moves vertices");
+    const Aabb inflated = MeshBounds(box);
+    Check(inflated.max.x > 0.5f && inflated.min.x < -0.5f, "inflate grows box bounds");
+
+    Mesh smoothBox = MakeBox();
+    Check(ApplySculptBrush(smoothBox, static_cast<int>(SculptBrush::Smooth), {0.0f, 0.5f, 0.0f},
+                           {0.0f, 1.0f, 0.0f}, 2.0f, 1.0f, false),
+          "smooth brush runs");
+    const Aabb smoothed = MeshBounds(smoothBox);
+    Check(smoothed.max.x < 0.5f && smoothed.min.x > -0.5f && smoothed.max.y < 1.0f, "smooth relaxes box");
+
+    Mesh flatGrid = MakeGrid(2.0f, 2.0f, 4);
+    for (Vec3& p : flatGrid.positions) {
+      if (std::fabs(p.x) < 0.01f && std::fabs(p.z) < 0.01f) p.y = 0.4f;
+    }
+    Check(ApplySculptBrush(flatGrid, static_cast<int>(SculptBrush::Flatten), {0.0f, 0.0f, 0.0f},
+                           {0.0f, 1.0f, 0.0f}, 1.0f, 1.0f, false),
+          "flatten brush runs");
+    float maxY = 0.0f;
+    for (const Vec3& p : flatGrid.positions) maxY = std::max(maxY, p.y);
+    Check(maxY < 0.4f, "flatten lowers spike");
+
+    Mesh pinchGrid = MakeGrid(2.0f, 2.0f, 8);
+    float radiusBefore = 0.0f;
+    float radiusAfter = 0.0f;
+    Check(ApplySculptBrush(pinchGrid, static_cast<int>(SculptBrush::Pinch), {0.0f, 0.0f, 0.0f},
+                           {0.0f, 1.0f, 0.0f}, 1.0f, 1.0f, false),
+          "pinch brush runs");
+    for (const Vec3& p : pinchGrid.positions) {
+      const float rr = std::sqrt(p.x * p.x + p.z * p.z);
+      if (rr < 0.88f) radiusAfter = std::max(radiusAfter, rr);
+    }
+    const Mesh freshGrid = MakeGrid(2.0f, 2.0f, 8);
+    for (const Vec3& p : freshGrid.positions) {
+      const float rr = std::sqrt(p.x * p.x + p.z * p.z);
+      if (rr < 0.88f) radiusBefore = std::max(radiusBefore, rr);
+    }
+    Check(radiusAfter < radiusBefore, "pinch gathers vertices toward center");
+
+    Mesh twistBox = MakeBox();
+    const Vec3 beforeCorner = twistBox.positions[0];
+    Check(ApplySculptBrush(twistBox, static_cast<int>(SculptBrush::Twist), {0.0f, 0.5f, 0.0f},
+                           {0.0f, 1.0f, 0.0f}, 2.0f, 1.0f, false),
+          "twist brush runs");
+    Check(Length(twistBox.positions[0] - beforeCorner) > 0.05f, "twist rotates vertices");
+    Check(Near(twistBox.positions[0].y, beforeCorner.y), "twist keeps height");
+
+    Mesh clayGrid = MakeGrid(2.0f, 2.0f, 8);
+    int clayCenter = 0;
+    for (int i = 0; i < clayGrid.VertexCount(); ++i) {
+      if (std::fabs(clayGrid.positions[i].x) < 1.0e-3f && std::fabs(clayGrid.positions[i].z) < 1.0e-3f) clayCenter = i;
+    }
+    Check(ApplySculptBrush(clayGrid, static_cast<int>(SculptBrush::Clay), {0.0f, 0.0f, 0.0f},
+                           {0.0f, 1.0f, 0.0f}, 0.5f, 1.0f, false),
+          "clay brush runs");
+    Check(clayGrid.positions[clayCenter].y > 0.01f, "clay raises center");
+
+    Mesh grabBox = MakeBox();
+    Check(ApplySculptBrush(grabBox, static_cast<int>(SculptBrush::Grab), {0.0f, 1.0f, 0.0f},
+                           {0.0f, 1.0f, 0.0f}, 1.0f, 1.0f, false, {0.0f, 0.4f, 0.0f}),
+          "grab brush runs");
+    float topY = 0.0f;
+    float bottomY = 2.0f;
+    for (const Vec3& p : grabBox.positions) {
+      topY = std::max(topY, p.y);
+      bottomY = std::min(bottomY, p.y);
+    }
+    Check(topY > 1.05f && Near(bottomY, 0.0f), "grab pulls top and keeps bottom");
+  }
+
+  // Voxel remesh produces a closed, outward oriented surface.
+  {
+    const Mesh remeshed = VoxelRemeshMesh(MakeBox(1.0f, 1.0f, 1.0f), 0.25f);
+    Check(!remeshed.Empty(), "voxel remesh produces mesh");
+    Check(IsClosedManifold(remeshed), "voxel remesh closed manifold");
+    Check(remeshed.VertexCount() > 8 && remeshed.FaceCount() > 6, "voxel remesh adds detail");
+    const Aabb bounds = MeshBounds(remeshed);
+    Check(bounds.min.x < -0.35f && bounds.max.x > 0.35f && bounds.max.y > 0.85f && bounds.min.y < 0.15f,
+          "voxel remesh keeps shape bounds");
+    const Vec3 center{0.0f, 0.5f, 0.0f};
+    bool outward = true;
+    for (int f = 0; f < remeshed.FaceCount(); ++f) {
+      if (Dot(FaceNormal(remeshed, f), FaceCentroid(remeshed, f) - center) <= 0.0f) outward = false;
+    }
+    Check(outward, "voxel remesh faces point outward");
+    const Mesh sphereRemesh = VoxelRemeshMesh(MakeSphere(0.5f, 16, 8), 0.2f);
+    Check(!sphereRemesh.Empty() && IsClosedManifold(sphereRemesh), "voxel remesh sphere closed");
+  }
+
+  // Document sculpt stroke, symmetry and undo.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.state.objects[0].mesh = MakeGrid(2.0f, 2.0f, 16);
+    doc.state.active = 0;
+    doc.FrameAll();
+    doc.SetSculptMode(true);
+    Check(doc.SculptMode(), "sculpt mode toggles on");
+    Check(doc.SceneJson().find("\"sculpt\":true") != std::string::npos, "scene json reports sculpt mode");
+    Mesh& mesh = doc.state.objects[0].mesh;
+    int rightIndex = -1;
+    int leftIndex = -1;
+    for (int i = 0; i < mesh.VertexCount(); ++i) {
+      const Vec3& p = mesh.positions[i];
+      if (std::fabs(p.z) < 1.0e-4f && std::fabs(p.x - 0.5f) < 1.0e-3f) rightIndex = i;
+      if (std::fabs(p.z) < 1.0e-4f && std::fabs(p.x + 0.5f) < 1.0e-3f) leftIndex = i;
+    }
+    Check(rightIndex >= 0 && leftIndex >= 0, "grid has symmetric vertices");
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, mesh.positions[rightIndex], &sx, &sy);
+    const float radiusPx = 34.0f * 3.0f;
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), radiusPx, 1.0f, false, true),
+          "document sculpt stroke starts on surface");
+    Check(doc.SculptStroke(sx + 1.0f, sy, static_cast<int>(SculptBrush::Draw), radiusPx, 1.0f, false, true),
+          "document sculpt stroke continues");
+    const bool changed = doc.EndSculptStroke(true);
+    Check(changed, "document sculpt stroke changes mesh");
+    Check(mesh.positions[rightIndex].y > 0.005f, "sculpt raises touched right vertex");
+    Check(Near(mesh.positions[leftIndex].y, mesh.positions[rightIndex].y, 1.0e-3f),
+          "sculpt symmetry mirrors displacement");
+    Check(doc.UndoLabel() == "Esculpir", "sculpt undo label");
+    Check(doc.Undo(), "undo sculpt stroke");
+    Check(Near(doc.state.objects[0].mesh.positions[rightIndex].y, 0.0f) &&
+              Near(doc.state.objects[0].mesh.positions[leftIndex].y, 0.0f),
+          "undo restores sculpt vertices");
+    doc.SetSculptMode(false);
+    Check(!doc.SculptMode(), "sculpt mode toggles off");
+
+    doc.state.objects[0].mesh = MakeGrid(2.0f, 2.0f, 16);
+    doc.state.objects[0].position = {0.0f, 0.0f, 0.0f};
+    doc.FrameAll();
+    doc.SetSculptMode(true);
+    Mesh& grid = doc.state.objects[0].mesh;
+    for (int i = 0; i < grid.VertexCount(); ++i) {
+      const Vec3& p = grid.positions[i];
+      if (std::fabs(p.z) < 1.0e-4f && std::fabs(p.x - 0.5f) < 1.0e-3f) rightIndex = i;
+      if (std::fabs(p.z) < 1.0e-4f && std::fabs(p.x + 0.5f) < 1.0e-3f) leftIndex = i;
+    }
+    Project(doc, grid.positions[rightIndex], &sx, &sy);
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Grab), radiusPx, 1.0f, false, true),
+          "grab stroke starts");
+    Check(doc.SculptStroke(sx, sy - 24.0f, static_cast<int>(SculptBrush::Grab), radiusPx, 1.0f, false, true),
+          "grab stroke drags");
+    Check(doc.EndSculptStroke(true), "grab stroke commits");
+    Check(doc.state.objects[0].mesh.positions[rightIndex].z < -0.01f, "grab moves right vertex forward");
+    Check(doc.state.objects[0].mesh.positions[leftIndex].z < -0.01f, "grab keeps drag direction on mirrored side");
+    Check(doc.Undo() && Near(doc.state.objects[0].mesh.positions[rightIndex].z, 0.0f), "undo grab stroke");
+    doc.SetSculptMode(false);
+
+    // Remesh and subdivide document operations.
+    Document remeshDoc;
+    remeshDoc.SetSculptMode(true);
+    Check(remeshDoc.SculptRemesh(0.25f), "document sculpt remesh runs");
+    Check(remeshDoc.state.objects[0].mesh.FaceCount() > 6 && remeshDoc.UndoLabel() == "Remalhagem por voxels",
+          "document sculpt remesh commits");
+    Check(remeshDoc.Undo() && remeshDoc.state.objects[0].mesh.FaceCount() == 6, "undo sculpt remesh");
+    Check(remeshDoc.SculptSubdivide(), "document sculpt subdivide runs");
+    Check(remeshDoc.state.objects[0].mesh.FaceCount() == 24 &&
+              remeshDoc.UndoLabel() == "Subdividir para escultura",
+          "document sculpt subdivide commits");
+    Check(remeshDoc.Undo() && remeshDoc.state.objects[0].mesh.FaceCount() == 6, "undo sculpt subdivide");
+  }
+
+  // Overlay ring and clean lines in sculpt mode.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.SetSculptMode(true);
+    doc.BuildLines();
+    Check(doc.lineVertices.empty(), "sculpt mode hides wireframe lines");
+    doc.BuildPoints();
+    Check(doc.pointVertices.empty(), "sculpt mode hides vertex points");
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, {0.0f, 0.5f, 0.0f}, &sx, &sy);
+    doc.state.objects[0].mesh = MakeBox();
+    doc.FrameAll();
+    Project(doc, {0.0f, 1.0f, 0.0f}, &sx, &sy);
+    doc.state.objects[0].position = {0.0f, 0.0f, 0.0f};
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 60.0f, 0.5f, false, false),
+          "sculpt starts for overlay test");
+    doc.BuildOverlay();
+    Check(!doc.overlayVertices.empty(), "sculpt overlay ring is emitted");
+    doc.EndSculptStroke(false);
+    doc.SetSculptMode(false);
+    doc.BuildLines();
+    Check(!doc.lineVertices.empty(), "leaving sculpt mode restores wireframe");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1621,6 +1853,7 @@ int main() {
   TestHeavyMeshesAndErrors();
   TestModelingUpdate();
   TestModelingUpdateTwo();
+  TestSculpting();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

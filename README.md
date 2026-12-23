@@ -19,7 +19,7 @@ Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas pa
 Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 
 - Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha, Objeto, Cena e Ajuda.
-- Coluna de ferramentas à esquerda: Selecionar, Mover, Girar, Escalar, caixa de seleção e loop cut.
+- Coluna de ferramentas à esquerda: Esculpir, Selecionar, Mover, Girar, Escalar, caixa de seleção e loop cut.
 - Viewport central com seletor de modo e opções da ferramenta ativa.
 - Gizmo de navegação 3D no canto superior direito do viewport: eixos X vermelho, Y verde e Z azul (negativos apagados) que giram com a câmera; toque em uma esfera para alinhar a vista e arraste para orbitar.
 - Botões circulares abaixo do gizmo de navegação: aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva/ortográfica.
@@ -27,10 +27,11 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 1.1.0
+## Recursos da versão 1.2.0-dev
 
+- Novidades da 1.2.0-dev: modo Esculpir com os pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada; raio, força, direção Adicionar ou Subtrair e Simetria em X; anel do pincel no viewport; remalhagem por voxels com resolução ajustável; subdivisão Catmull-Clark para escultura; cada pincelada vira um passo de desfazer.
 - Novidades da 1.1.0: primitivas Círculo, Grade e Icossfera; Criar face, Inflar ou encolher, Triangular faces, Poke faces (leque), Preencher buracos, Separar seleção e Simetrizar em X; menu Objeto com aplicar transformação, redimensionar por dimensões exatas, origem no centro da geometria, apoiar na grade, juntar objetos visíveis e separar partes soltas; modificadores Deformar simples (torção e afunilamento), Moldar em forma, Deslocar, Fundir e Suavizar; dimensões da malha ativa exibidas no painel Objeto.
-- Manual completo integrado em Ajuda > Manual completo, com 14 capítulos para iniciantes: primeiros passos, tela, câmera, seleção, transformação, modelagem, modificadores, cores e materiais, luzes e câmera, importar e exportar, projetos e autosave, atualizações, mouse e caneta, tutorial do primeiro modelo passo a passo e solução de problemas.
+- Manual completo integrado em Ajuda > Manual completo, com 16 capítulos para iniciantes: primeiros passos, tela, câmera, seleção, transformação, modelagem, modificadores, escultura digital, cores e materiais, luzes e câmera, importar e exportar, projetos e autosave, atualizações, mouse e caneta, tutorial do primeiro modelo passo a passo e solução de problemas.
 - Exportar PNG limpo: renderização fora da tela, sem grade, gizmo, marcadores de luz, contornos de seleção ou pontos de edição. Opções de tamanho tela, 2x e 4K, fundo escuro ou transparente, vista atual ou câmera da cena, com antialiasing MSAA quando o aparelho suporta.
 - Atualizações pelo próprio aplicativo: consulta o manifesto `caligo-modeler/latest.json` do canal oficial da Kizuri Studio ao abrir e em Ajuda > Atualizações, baixa o APK com verificação SHA-256, confere pacote e assinatura de produção, pede a permissão de instalar aplicativos desconhecidos quando necessário e abre o instalador do Android via FileProvider. Projetos salvos e autosave são mantidos.
 - Distribuição estável atual (1.0.2), assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases` com manifesto separado por aplicativo. O workflow de release no repositório de releases compila, confere a assinatura com apksigner e publica o APK e o manifesto do aplicativo.
@@ -44,7 +45,10 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Avisos de erro de importação, leitura e gravação em português no núcleo C++, sem encerrar o aplicativo por falta de memória.
 
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
-- Modos de edição: Objeto, Vértice, Aresta e Face.
+- Modos de edição: Objeto, Vértice, Aresta e Face, além do modo Esculpir.
+- Escultura digital: pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada, com raio em pixels de tela, força, adicionar ou subtrair, simetria em X e histórico por pincelada.
+- Topologia para escultura: remalhagem por voxels com resolução de 24 a 128 e subdivisão Catmull-Clark da malha ativa.
+- Anel do pincel projetado no viewport durante a escultura.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
 - Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
 - Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
@@ -94,6 +98,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Luzes e câmera: use o menu Cena ou a aba Cena do painel para adicionar luzes, escolher o tipo, editar cor, intensidade, alcance, abertura, posição e direção, e controlar a câmera da cena.
 - Mouse ou caneta: a roda aproxima ou afasta; arrastar com o botão direito orbita; arrastar com o botão do meio desloca.
 - Outliner: toque e segure um objeto para abrir o menu de ações (selecionar, duplicar, ocultar, aplicar modificadores e apagar).
+- Esculpir: toque no botão Esculpir da coluna esquerda ou escolha Esculpir no seletor de modo. Ajuste pincel, raio, força, direção, simetria e topologia no painel Escultura. Arraste um dedo sobre a malha para esculpir; dois dedos giram, movem e aproximam a câmera.
 - Cortar com linha: toque em Cortar acima do viewport ou use Malha > Cortar com linha e arraste uma linha sobre o objeto ativo. As faces são divididas pelo plano que passa pela câmera e pela linha; a operação pode ser desfeita.
 
 ## Arquitetura

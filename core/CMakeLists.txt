@@ -10,6 +10,7 @@ add_library(caligo_core STATIC
   src/ops.cpp
   src/modifiers.cpp
   src/scene.cpp
+  src/sculpt.cpp
   src/io.cpp
 )
 target_include_directories(caligo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

@@ -94,6 +94,28 @@ object NativeBridge {
     external fun pokeFaces(handle: Long): Boolean
     external fun fillHoles(handle: Long): Boolean
     external fun separateSelection(handle: Long): Boolean
+    external fun setSculptMode(handle: Long, on: Boolean)
+    external fun sculptBegin(
+        handle: Long,
+        x: Float, y: Float,
+        brush: Int,
+        radiusPx: Float,
+        strength: Float,
+        subtract: Boolean,
+        symmetryX: Boolean
+    ): Boolean
+    external fun sculptStroke(
+        handle: Long,
+        x: Float, y: Float,
+        brush: Int,
+        radiusPx: Float,
+        strength: Float,
+        subtract: Boolean,
+        symmetryX: Boolean
+    ): Boolean
+    external fun sculptEnd(handle: Long, commit: Boolean): Boolean
+    external fun sculptRemesh(handle: Long, voxelSize: Float): Boolean
+    external fun sculptSubdivide(handle: Long): Boolean
     external fun joinObjects(handle: Long): Boolean
     external fun separateLooseParts(handle: Long): Boolean
     external fun applyObjectTransform(handle: Long): Boolean

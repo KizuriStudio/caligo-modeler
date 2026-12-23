@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "caligo/ops.hpp"
+#include "caligo/sculpt.hpp"
 
 namespace caligo {
 
@@ -141,6 +142,10 @@ class Document {
   uint64_t revision = 0;
   float viewportWidth = 1.0f;
   float viewportHeight = 1.0f;
+  bool sculptMode = false;
+  bool sculptCursorVisible = false;
+  Vec3 sculptCursorWorld{0.0f, 0.0f, 0.0f};
+  float sculptCursorRadius = 0.25f;
 
   Object* ActiveObject();
   const Object* ActiveObject() const;
@@ -257,6 +262,17 @@ class Document {
   bool DropToGround();
   bool SetObjectDimensions(float x, float y, float z);
 
+  // Sculpting.
+  bool SculptMode() const { return sculptMode; }
+  void SetSculptMode(bool on);
+  bool BeginSculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
+                         bool symmetryX);
+  bool SculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
+                    bool symmetryX);
+  bool EndSculptStroke(bool commit);
+  bool SculptRemesh(float voxelSize);
+  bool SculptSubdivide();
+
   // Transforms.
   bool BeginTransform(int kind, int axis);
   void DragTransform(float dxPixels, float dyPixels);
@@ -316,6 +332,23 @@ class Document {
   void FrameBox(const Vec3& minPoint, const Vec3& maxPoint);
   void TrimUndoStacks();
   void InvalidateStatsCache() const;
+  bool SculptPick(const Object& object, float x, float y, Vec3* localPoint, Vec3* worldPoint,
+                  Vec3* localNormal, float* worldPerPixel) const;
+  bool ApplySculptDab(bool first, float x, float y, int brush, float radiusPx, float strength, bool subtract,
+                      bool symmetryX);
+  void UpdateSculptGrab(float x, float y, bool symmetryX);
+  void ClearSculptStroke();
+  bool sculptStrokeActive = false;
+  bool sculptStrokeChanged = false;
+  DocumentState sculptBase;
+  bool sculptGrab = false;
+  Vec3 sculptGrabAnchor{0.0f, 0.0f, 0.0f};
+  Vec3 sculptGrabWorldAnchor{0.0f, 0.0f, 0.0f};
+  float sculptGrabRadius = 0.1f;
+  float sculptGrabWorldPerPixel = 0.001f;
+  float sculptGrabDownX = 0.0f;
+  float sculptGrabDownY = 0.0f;
+  std::vector<Vec3> sculptGrabBase;
   mutable bool statsCached = false;
   mutable uint64_t statsSig = 0;
   mutable int statsEdges = 0;

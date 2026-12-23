@@ -84,7 +84,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
         blocks = listOf(
             bullets(
                 "Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha, Objeto, Cena e Ajuda.",
-                "Coluna de ferramentas à esquerda do viewport: Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
+                "Coluna de ferramentas à esquerda do viewport: Esculpir, Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
                 "Viewport central: é a área 3D onde você vê, seleciona e manipula a cena. No topo ficam o seletor de modo e as opções da ferramenta ativa.",
                 "Canto superior direito do viewport: gizmo de navegação com os eixos X, Y e Z e botões redondos de aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva e ortográfica.",
                 "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena e Arquivo. Arraste a divisória para redimensionar ou recolher o painel.",
@@ -232,6 +232,45 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             ),
             note(
                 "Se um Booleano ficar sem efeito, escolha o objeto alvo no painel do modificador. Se o alvo for apagado, o modificador é desligado automaticamente."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Escultura digital",
+        summary = "Pincéis, simetria, remalhagem por voxels e subdivisão para formas orgânicas.",
+        blocks = listOf(
+            paragraph(
+                "O modo Esculpir serve para dar forma a criaturas, roupas, terrenos e detalhes orgânicos que não saem bem de primitivas e extrusões. Ligue o modo pelo botão Esculpir na coluna de ferramentas ou pelo seletor de modo acima do viewport."
+            ),
+            bullets(
+                "Desenhar: sobe ou afunda a superfície ao longo das normais.",
+                "Inflar: expande ou contrai a região ao redor do pincel.",
+                "Suavizar: aproxima os vértices da média dos vizinhos, alisando quinas e marcas.",
+                "Puxar: agarra a região sob o pincel e arrasta junto com o dedo, mantendo o resto da forma.",
+                "Achatar: comprime a região em direção ao plano do ponto tocado.",
+                "Pinçar: junta os vértices na direção do centro do pincel, criando vincos e cristas.",
+                "Torcer: gira a região ao redor da normal do ponto tocado.",
+                "Camada: constrói ou retira volume em relação ao plano da superfície, formando camadas e platôs."
+            ),
+            paragraph(
+                "No painel Escultura você escolhe o pincel, o raio em pixels de tela, a força e a direção Adicionar ou Subtrair. Com a Simetria em X ativa, cada pincelada é repetida do outro lado do plano X local do objeto."
+            ),
+            titledSteps(
+                "Fluxo recomendado para esculpir",
+                "Comece com uma primitiva ou malha simples e aplique transformações indesejadas antes de esculpir.",
+                "Toque em Remalhar por voxels com uma resolução moderada (entre 40 e 80) para obter uma malha uniforme em quads.",
+                "Ative a Simetria em X e bloqueie a forma geral com Desenhar, Camada e Puxar usando raio grande e força média.",
+                "Aumente a resolução com nova remalhagem ou com Subdividir malha e refine detalhes com raio menor.",
+                "Use Suavizar para limpar marcas fortes, Achatar para planos e Pinçar para vincos e dobras."
+            ),
+            paragraph(
+                "A escultura age na malha base do objeto ativo. Modificadores continuam visíveis e são recalculados por cima do resultado; se quiser esculpir o resultado deles, aplique os modificadores antes. Cada pincelada vira um passo no histórico: Desfazer volta a malha inteira para antes do traço."
+            ),
+            note(
+                "A remalhagem por voxels recria a superfície a partir de uma grade de distância. Resoluções altas geram mais detalhe, mais faces e mais memória; em objetos muito grandes prefira começar com resolução menor e subir aos poucos. A malha precisa estar fechada ou quase fechada para a remalhagem sair correta."
+            ),
+            paragraph(
+                "Durante a escultura, dois dedos giram, movem e aproximam a câmera sem risco de marcar a malha. Com mouse, o botão direito orbita e o botão do meio desloca; o botão esquerdo esculpe. O anel laranja no viewport mostra o raio e o ponto exato onde o pincel vai agir."
             )
         )
     ),

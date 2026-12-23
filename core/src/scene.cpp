@@ -267,6 +267,9 @@ void Document::NewDocument() {
   undoStack.clear();
   redoStack.clear();
   session = TransformSession{};
+  sculptMode = false;
+  sculptCursorVisible = false;
+  ClearSculptStroke();
   revision = 0;
   lastError.clear();
   InvalidateStatsCache();
@@ -2234,6 +2237,242 @@ bool Document::SetObjectDimensions(float x, float y, float z) {
   return true;
 }
 
+void Document::ClearSculptStroke() {
+  sculptStrokeActive = false;
+  sculptStrokeChanged = false;
+  sculptGrab = false;
+  sculptBase = DocumentState{};
+  sculptGrabBase.clear();
+  sculptGrabBase.shrink_to_fit();
+}
+
+void Document::SetSculptMode(bool on) {
+  if (sculptMode == on) return;
+  if (sculptStrokeActive) EndSculptStroke(true);
+  sculptMode = on;
+  sculptCursorVisible = false;
+}
+
+bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoint, Vec3* worldPoint,
+                          Vec3* localNormal, float* worldPerPixel) const {
+  Vec3 origin;
+  Vec3 dir;
+  if (!MakeRay(x, y, &origin, &dir)) return false;
+  const Quat inv{-object.rotation.x, -object.rotation.y, -object.rotation.z, object.rotation.w};
+  auto safeScale = [](float v) { return std::fabs(v) > 1.0e-5f ? v : (v < 0.0f ? -1.0e-5f : 1.0e-5f); };
+  const Vec3 scale{safeScale(object.scale.x), safeScale(object.scale.y), safeScale(object.scale.z)};
+  const Vec3 ro = QuatRotate(inv, origin - object.position);
+  const Vec3 rd = QuatRotate(inv, dir);
+  const Vec3 lo{ro.x / scale.x, ro.y / scale.y, ro.z / scale.z};
+  const Vec3 ld{rd.x / scale.x, rd.y / scale.y, rd.z / scale.z};
+  float bestT = std::numeric_limits<float>::infinity();
+  int bestFace = -1;
+  for (int f = 0; f < object.mesh.FaceCount(); ++f) {
+    const auto tris = TriangulateFace(object.mesh, f);
+    for (const auto& tri : tris) {
+      const Vec3& a = object.mesh.positions[tri[0]];
+      const Vec3& b = object.mesh.positions[tri[1]];
+      const Vec3& c = object.mesh.positions[tri[2]];
+      float t = 0.0f;
+      if (RayTriangle(lo, ld, a, b, c, &t) && t < bestT) {
+        bestT = t;
+        bestFace = f;
+      }
+    }
+  }
+  if (bestFace < 0) return false;
+  const Vec3 lp = lo + ld * bestT;
+  const Vec3 wp = WorldPoint(object, lp);
+  if (localPoint) *localPoint = lp;
+  if (worldPoint) *worldPoint = wp;
+  if (localNormal) *localNormal = Normalize(FaceNormal(object.mesh, bestFace));
+  if (worldPerPixel) {
+    const float depth = camera.ortho ? camera.distance : std::max(1.0e-3f, Dot(wp - camera.Eye(), camera.Forward()));
+    const float th = std::tan(camera.fovDeg * kPi / 360.0f);
+    *worldPerPixel = (2.0f * depth * th) / std::max(1.0f, viewportHeight);
+  }
+  return true;
+}
+
+bool Document::ApplySculptDab(bool first, float x, float y, int brush, float radiusPx, float strength,
+                              bool subtract, bool symmetryX) {
+  Object* obj = ActiveObject();
+  if (!obj || !obj->visible) return false;
+  Vec3 lp;
+  Vec3 wp;
+  Vec3 ln;
+  float wpp = 0.001f;
+  if (!SculptPick(*obj, x, y, &lp, &wp, &ln, &wpp)) {
+    if (first) sculptCursorVisible = false;
+    return false;
+  }
+  const float radiusWorld = std::max(0.002f, radiusPx * wpp);
+  const float avgScale = std::max(
+      1.0e-4f, (std::fabs(obj->scale.x) + std::fabs(obj->scale.y) + std::fabs(obj->scale.z)) / 3.0f);
+  const float radiusLocal = radiusWorld / avgScale;
+  sculptCursorVisible = true;
+  sculptCursorWorld = wp;
+  sculptCursorRadius = radiusWorld;
+
+  if (first) {
+    sculptBase = state;
+    sculptStrokeChanged = false;
+  }
+
+  if (brush == static_cast<int>(SculptBrush::Grab)) {
+    if (first) {
+      sculptGrab = true;
+      sculptGrabAnchor = lp;
+      sculptGrabWorldAnchor = wp;
+      sculptGrabRadius = radiusLocal;
+      sculptGrabWorldPerPixel = wpp;
+      sculptGrabDownX = x;
+      sculptGrabDownY = y;
+      sculptGrabBase = obj->mesh.positions;
+    }
+    UpdateSculptGrab(x, y, symmetryX);
+    return true;
+  }
+
+  bool moved = ApplySculptBrush(obj->mesh, brush, lp, ln, radiusLocal, strength, subtract);
+  if (symmetryX) {
+    const Vec3 mirroredCenter{-lp.x, lp.y, lp.z};
+    const Vec3 mirroredNormal{-ln.x, ln.y, ln.z};
+    if (ApplySculptBrush(obj->mesh, brush, mirroredCenter, mirroredNormal, radiusLocal, strength, subtract)) {
+      moved = true;
+    }
+  }
+  if (moved) {
+    sculptStrokeChanged = true;
+    ++revision;
+  }
+  return true;
+}
+
+void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
+  Object* obj = ActiveObject();
+  if (!obj || !sculptGrab) return;
+  if (sculptGrabBase.size() != obj->mesh.positions.size()) return;
+  const float dx = x - sculptGrabDownX;
+  const float dy = y - sculptGrabDownY;
+  if (std::fabs(dx) < 1.0e-5f && std::fabs(dy) < 1.0e-5f) {
+    obj->mesh.positions = sculptGrabBase;
+    return;
+  }
+  const Vec3 worldDelta =
+      camera.Right() * (dx * sculptGrabWorldPerPixel) + camera.Up() * (-dy * sculptGrabWorldPerPixel);
+  const Quat inv{-obj->rotation.x, -obj->rotation.y, -obj->rotation.z, obj->rotation.w};
+  auto safeScale = [](float v) { return std::fabs(v) > 1.0e-5f ? v : (v < 0.0f ? -1.0e-5f : 1.0e-5f); };
+  const Vec3 scale{safeScale(obj->scale.x), safeScale(obj->scale.y), safeScale(obj->scale.z)};
+  const Vec3 rd = QuatRotate(inv, worldDelta);
+  const Vec3 localDelta{rd.x / scale.x, rd.y / scale.y, rd.z / scale.z};
+  const Vec3 mirroredDelta{-localDelta.x, localDelta.y, localDelta.z};
+  const Vec3 mirrorAnchor{-sculptGrabAnchor.x, sculptGrabAnchor.y, sculptGrabAnchor.z};
+  const float r = sculptGrabRadius;
+  bool moved = false;
+  for (int v = 0; v < obj->mesh.VertexCount(); ++v) {
+    const Vec3& base = sculptGrabBase[v];
+    const float d = Length(base - sculptGrabAnchor);
+    const float d2 = symmetryX ? Length(base - mirrorAnchor) : r;
+    float w = 0.0f;
+    if (d < r) {
+      const float t = 1.0f - (d / r) * (d / r);
+      w = t * t;
+    }
+    float wm = 0.0f;
+    if (symmetryX && d2 < r) {
+      const float t = 1.0f - (d2 / r) * (d2 / r);
+      wm = t * t;
+    }
+    if (w > 0.0f || wm > 0.0f) {
+      obj->mesh.positions[v] = base + localDelta * w + mirroredDelta * wm;
+      moved = true;
+    } else {
+      obj->mesh.positions[v] = base;
+    }
+  }
+  if (moved) {
+    sculptStrokeChanged = true;
+    ++revision;
+  }
+  sculptCursorWorld = sculptGrabWorldAnchor + worldDelta;
+  sculptCursorVisible = true;
+}
+
+bool Document::BeginSculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
+                                 bool symmetryX) {
+  if (!sculptMode) return false;
+  if (sculptStrokeActive) EndSculptStroke(true);
+  sculptStrokeChanged = false;
+  if (!ApplySculptDab(true, x, y, brush, radiusPx, strength, subtract, symmetryX)) {
+    sculptStrokeActive = false;
+    return false;
+  }
+  sculptStrokeActive = true;
+  return true;
+}
+
+bool Document::SculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
+                            bool symmetryX) {
+  if (!sculptMode || !sculptStrokeActive) return false;
+  if (sculptGrab) {
+    UpdateSculptGrab(x, y, symmetryX);
+    return true;
+  }
+  return ApplySculptDab(false, x, y, brush, radiusPx, strength, subtract, symmetryX);
+}
+
+bool Document::EndSculptStroke(bool commit) {
+  const bool changed = sculptStrokeChanged;
+  if (sculptStrokeActive) {
+    if (commit && changed) {
+      PushUndo(sculptBase, "Esculpir");
+    } else if (!commit && changed) {
+      state = sculptBase;
+      ++revision;
+    }
+  }
+  ClearSculptStroke();
+  sculptCursorVisible = false;
+  if (changed) ++revision;
+  return changed;
+}
+
+bool Document::SculptRemesh(float voxelSize) {
+  if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.Empty()) return false;
+  const DocumentState before = state;
+  Mesh remeshed = VoxelRemeshMesh(obj->mesh, voxelSize);
+  if (remeshed.Empty()) {
+    lastError = "N\u00e3o foi poss\u00edvel remalhar por voxels";
+    return false;
+  }
+  obj->mesh = std::move(remeshed);
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  sculptCursorVisible = false;
+  return CommitOp(before, "Remalhagem por voxels", true);
+}
+
+bool Document::SculptSubdivide() {
+  if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.Empty()) return false;
+  if (obj->mesh.FaceCount() > 400000) {
+    lastError = "Malha grande demais para subdividir de uma vez";
+    return false;
+  }
+  const DocumentState before = state;
+  Mesh next = CatmullClark(obj->mesh, 1);
+  if (next.Empty() || next.FaceCount() <= obj->mesh.FaceCount()) return false;
+  obj->mesh = std::move(next);
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  sculptCursorVisible = false;
+  return CommitOp(before, "Subdividir para escultura", true);
+}
+
 bool Document::Subdivide() {
   Object* obj = ActiveObject();
   if (!obj || state.mode != SelectionMode::Face) return false;
@@ -2615,8 +2854,8 @@ void Document::BuildSurface() {
       const float lenSq = LengthSq(n);
       n = lenSq > 1.0e-12f ? n / std::sqrt(lenSq) : Vec3{0.0f, 0.0f, 0.0f};
     }
-    const bool tintFaces =
-        oi == state.active && state.mode == SelectionMode::Face && !object.HasEnabledModifiers();
+    const bool tintFaces = !sculptMode && oi == state.active && state.mode == SelectionMode::Face &&
+                           !object.HasEnabledModifiers();
     // Shared smooth vertices keep the render buffer close to the mesh vertex count
     // instead of emitting one vertex per corner, which keeps heavy imports small.
     std::vector<int> smoothPlain(vertCount, -1);
@@ -2716,6 +2955,7 @@ void Document::BuildSurface() {
 
 void Document::BuildLines() {
   lineVertices.clear();
+  if (sculptMode) return;
   const Object* obj = ActiveObject();
   if (!obj || !obj->visible) return;
   SyncSelectionCounts();
@@ -2823,6 +3063,7 @@ void Document::BuildLines() {
 
 void Document::BuildPoints() {
   pointVertices.clear();
+  if (sculptMode) return;
   const Object* obj = ActiveObject();
   if (!obj || !obj->visible || state.mode != SelectionMode::Vertex) return;
   SyncSelectionCounts();
@@ -2949,6 +3190,25 @@ void Document::BuildOverlay() {
   line(topRight, bottomRight, cr, cg, cb, ca);
   line(bottomRight, bottomLeft, cr, cg, cb, ca);
   line(bottomLeft, topLeft, cr, cg, cb, ca);
+  if (sculptMode && sculptCursorVisible && sculptCursorRadius > 1.0e-5f) {
+    const Vec3 toEye = Normalize(camera.Eye() - sculptCursorWorld);
+    const Vec3 center = sculptCursorWorld + toEye * (camera.distance * 0.0015f);
+    const Vec3 u = camera.Right();
+    const Vec3 v = camera.Up();
+    const int segments = 44;
+    const float radii[2] = {sculptCursorRadius, sculptCursorRadius * 0.035f};
+    const float alphas[2] = {0.95f, 0.55f};
+    for (int ring = 0; ring < 2; ++ring) {
+      const float rr = std::max(radii[ring], camera.distance * 0.0008f);
+      Vec3 prev = center + u * rr;
+      for (int k = 1; k <= segments; ++k) {
+        const float ang = 2.0f * kPi * static_cast<float>(k) / static_cast<float>(segments);
+        const Vec3 cur = center + (u * std::cos(ang) + v * std::sin(ang)) * rr;
+        line(prev, cur, 1.0f, 0.56f, 0.16f, alphas[ring]);
+        prev = cur;
+      }
+    }
+  }
 }
 
 std::string Document::SceneJson() const {
@@ -2958,6 +3218,7 @@ std::string Document::SceneJson() const {
   out << "\"revision\":" << revision << ",";
   out << "\"active\":" << state.active << ",";
   out << "\"mode\":" << static_cast<int>(state.mode) << ",";
+  out << "\"sculpt\":" << (sculptMode ? "true" : "false") << ",";
   out << "\"canUndo\":" << (CanUndo() ? "true" : "false") << ",";
   out << "\"canRedo\":" << (CanRedo() ? "true" : "false") << ",";
   out << "\"undoLabel\":\"" << JsonEscape(UndoLabel()) << "\",";
@@ -3102,6 +3363,9 @@ bool Document::SaveProject(const std::string& path) { return WriteProjectFile(*t
 
 bool Document::LoadProject(const std::string& path) {
   if (!ReadProjectFile(*this, path)) return false;
+  if (sculptStrokeActive) ClearSculptStroke();
+  sculptMode = false;
+  sculptCursorVisible = false;
   session.active = false;
   InvalidateStatsCache();
   lastError.clear();

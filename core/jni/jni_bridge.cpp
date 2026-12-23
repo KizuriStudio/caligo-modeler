@@ -438,6 +438,57 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_separ
   return Get(handle)->SeparateSelection() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSculptMode(JNIEnv*, jobject,
+                                                                                      jlong handle, jboolean on) {
+  Get(handle)->SetSculptMode(on == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptBegin(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jint brush, jfloat radiusPx, jfloat strength,
+    jboolean subtract, jboolean symmetryX) {
+  return Get(handle)->BeginSculptStroke(x, y, brush, radiusPx, strength, subtract == JNI_TRUE,
+                                        symmetryX == JNI_TRUE)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptStroke(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jint brush, jfloat radiusPx, jfloat strength,
+    jboolean subtract, jboolean symmetryX) {
+  return Get(handle)->SculptStroke(x, y, brush, radiusPx, strength, subtract == JNI_TRUE, symmetryX == JNI_TRUE)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptEnd(JNIEnv*, jobject,
+                                                                                     jlong handle,
+                                                                                     jboolean commit) {
+  return Get(handle)->EndSculptStroke(commit == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptRemesh(JNIEnv*, jobject,
+                                                                                        jlong handle,
+                                                                                        jfloat voxelSize) {
+  Document* doc = Get(handle);
+  try {
+    return doc->SculptRemesh(voxelSize) ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::bad_alloc&) {
+    doc->lastError = "Mem\u00f3ria insuficiente para remalhar a malha";
+    return JNI_FALSE;
+  }
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptSubdivide(JNIEnv*, jobject,
+                                                                                           jlong handle) {
+  Document* doc = Get(handle);
+  try {
+    return doc->SculptSubdivide() ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::bad_alloc&) {
+    doc->lastError = "Mem\u00f3ria insuficiente para subdividir a malha";
+    return JNI_FALSE;
+  }
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_joinObjects(JNIEnv*, jobject,
                                                                                        jlong handle) {
   return Get(handle)->JoinVisibleObjects() ? JNI_TRUE : JNI_FALSE;

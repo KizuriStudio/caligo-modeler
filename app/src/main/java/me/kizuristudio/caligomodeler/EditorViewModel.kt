@@ -40,6 +40,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var tool by mutableIntStateOf(TOOL_SELECT)
         private set
+    var sculptMode by mutableStateOf(false)
+        private set
+    var sculptBrush by mutableIntStateOf(SCULPT_DRAW)
+        private set
+    var sculptRadiusDp by mutableFloatStateOf(36f)
+        private set
+    var sculptStrength by mutableFloatStateOf(0.5f)
+        private set
+    var sculptSubtract by mutableStateOf(false)
+        private set
+    var sculptSymmetryX by mutableStateOf(true)
+        private set
+    var sculptRemeshResolution by mutableIntStateOf(64)
+        private set
     var axis by mutableIntStateOf(0)
         private set
     var marqueeArmed by mutableStateOf(false)
@@ -112,6 +126,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var cameraDistance = 4f
     private var dragKind = 0
     private var dragAxis = 0
+    private var sculptStroke = false
     private var savedRevision = 0
     private val autosaveHandler = Handler(Looper.getMainLooper())
     private val autosaveTask = Runnable { writeAutosave() }
@@ -227,7 +242,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun refreshSceneOnly() {
-        scene = parseSceneJson(NativeBridge.getSceneJson(handle))
+        val parsed = parseSceneJson(NativeBridge.getSceneJson(handle))
+        scene = parsed
+        if (parsed.sculpt != sculptMode) {
+            sculptMode = parsed.sculpt
+            if (!parsed.sculpt) sculptStroke = false
+        }
         revision = scene.revision
         val nowDirty = revision != savedRevision
         dirty = nowDirty
@@ -529,10 +549,114 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setMode(mode: Int) {
-        if (scene.mode == mode) return
+        if (scene.mode == mode && !sculptMode) return
+        if (sculptMode) {
+            endSculpt(true)
+            NativeBridge.setSculptMode(handle, false)
+            sculptMode = false
+        }
         loopArmed = false
         NativeBridge.setSelectionMode(handle, mode)
         refresh()
+    }
+
+    // ---- Sculpting ---------------------------------------------------------
+
+    fun changeSculptMode(on: Boolean) {
+        if (sculptMode == on) return
+        if (!on) endSculpt(true)
+        NativeBridge.setSculptMode(handle, on)
+        sculptMode = on
+        sculptStroke = false
+        if (on) {
+            tool = TOOL_SELECT
+            marqueeArmed = false
+            loopArmed = false
+            bisectArmed = false
+        }
+        refresh()
+        publish()
+        showMessage(if (on) "Esculpir: arraste na malha e use o painel Escultura" else "Modo Esculpir desligado")
+    }
+
+    fun toggleSculptMode() {
+        changeSculptMode(!sculptMode)
+    }
+
+    fun chooseSculptBrush(value: Int) {
+        sculptBrush = value.coerceIn(0, SCULPT_BRUSH_NAMES.size - 1)
+    }
+
+    fun changeSculptRadiusDp(value: Float) {
+        sculptRadiusDp = value.coerceIn(6f, 180f)
+    }
+
+    fun changeSculptStrength(value: Float) {
+        sculptStrength = value.coerceIn(0.02f, 1f)
+    }
+
+    fun changeSculptSubtract(value: Boolean) {
+        sculptSubtract = value
+    }
+
+    fun changeSculptSymmetryX(value: Boolean) {
+        sculptSymmetryX = value
+    }
+
+    fun changeSculptRemeshResolution(value: Int) {
+        sculptRemeshResolution = value.coerceIn(16, 144)
+    }
+
+    fun beginSculpt(x: Float, y: Float): Boolean {
+        if (!sculptMode || scene.active < 0) return false
+        val ok = NativeBridge.sculptBegin(
+            handle, x, y, sculptBrush, sculptRadiusDp * density, sculptStrength, sculptSubtract, sculptSymmetryX
+        )
+        sculptStroke = ok
+        rebuildGeometry()
+        rebuildView()
+        return ok
+    }
+
+    fun sculptDrag(x: Float, y: Float): Boolean {
+        if (!sculptMode || !sculptStroke) return false
+        val ok = NativeBridge.sculptStroke(
+            handle, x, y, sculptBrush, sculptRadiusDp * density, sculptStrength, sculptSubtract, sculptSymmetryX
+        )
+        rebuildGeometry()
+        rebuildView()
+        return ok
+    }
+
+    fun endSculpt(commit: Boolean) {
+        if (!sculptStroke) {
+            if (sculptMode) {
+                rebuildGeometry()
+                rebuildView()
+            }
+            return
+        }
+        sculptStroke = false
+        NativeBridge.sculptEnd(handle, commit)
+        refresh()
+    }
+
+    fun remeshSculpt() {
+        val maxDim = scene.dims.maxOrNull()?.takeIf { it > 1.0e-4f } ?: 1f
+        val voxel = (maxDim / sculptRemeshResolution.toFloat()).coerceAtLeast(1.0e-4f)
+        report(
+            NativeBridge.sculptRemesh(handle, voxel),
+            "Malha remalhada por voxels: resolução $sculptRemeshResolution",
+            "Não foi possível remalhar a malha"
+        )
+    }
+
+    fun subdivideSculpt() {
+        report(
+            NativeBridge.sculptSubdivide(handle),
+            "Malha subdividida para escultura",
+            "Não foi possível subdividir a malha"
+        )
     }
 
     fun selectAll() {

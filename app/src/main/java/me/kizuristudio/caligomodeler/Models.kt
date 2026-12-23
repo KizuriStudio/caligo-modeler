@@ -13,6 +13,15 @@ const val MODE_VERTEX = 1
 const val MODE_EDGE = 2
 const val MODE_FACE = 3
 
+const val SCULPT_DRAW = 0
+const val SCULPT_INFLATE = 1
+const val SCULPT_SMOOTH = 2
+const val SCULPT_GRAB = 3
+const val SCULPT_FLATTEN = 4
+const val SCULPT_PINCH = 5
+const val SCULPT_TWIST = 6
+const val SCULPT_CLAY = 7
+
 const val MODIFIER_MIRROR = 0
 const val MODIFIER_ARRAY = 1
 const val MODIFIER_SUBDIVISION = 2
@@ -47,6 +56,7 @@ const val IMPORT_GLTF = 3
 
 val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
 val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
+val SCULPT_BRUSH_NAMES = listOf("Desenhar", "Inflar", "Suavizar", "Puxar", "Achatar", "Pinçar", "Torcer", "Camada")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar")
@@ -108,6 +118,7 @@ data class SceneUi(
     val name: String = "Sem título",
     val active: Int = -1,
     val mode: Int = MODE_OBJECT,
+    val sculpt: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val undoLabel: String = "",
@@ -339,6 +350,7 @@ fun parseSceneJson(json: String): SceneUi {
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
             mode = root.optInt("mode", MODE_OBJECT),
+            sculpt = root.optBoolean("sculpt", false),
             canUndo = root.optBoolean("canUndo", false),
             canRedo = root.optBoolean("canRedo", false),
             undoLabel = root.optString("undoLabel", ""),

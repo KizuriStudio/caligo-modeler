@@ -200,7 +200,14 @@ fun EditorScreen(vm: EditorViewModel) {
                                 .padding(8.dp)
                         )
 
-                        if (vm.bisectArmed) {
+                        if (vm.sculptMode) {
+                            ViewHint(
+                                text = "Esculpir: arraste na malha · dois dedos giram, movem e aproximam",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
+                        } else if (vm.bisectArmed) {
                             ViewHint(
                                 text = "Cortar: arraste uma linha sobre a malha",
                                 modifier = Modifier
@@ -265,13 +272,16 @@ fun EditorScreen(vm: EditorViewModel) {
                             )
                         }
 
-                        val selectionText = if (vm.scene.mode == MODE_OBJECT) {
+                        val modeText = if (vm.sculptMode) "Esculpir" else MODE_NAMES.getOrElse(vm.scene.mode) { "" }
+                        val selectionText = if (vm.sculptMode) {
+                            "Pincel ${SCULPT_BRUSH_NAMES.getOrElse(vm.sculptBrush) { "" }}"
+                        } else if (vm.scene.mode == MODE_OBJECT) {
                             if (vm.scene.active >= 0) "1 objeto ativo" else "Nenhum objeto"
                         } else {
                             "${vm.scene.selected} selecionados"
                         }
                         Text(
-                            text = "${vm.viewLabel} · ${MODE_NAMES.getOrElse(vm.scene.mode) { "" }} · $selectionText" + if (vm.snapEnabled) " · Snap" else "",
+                            text = "${vm.viewLabel} · $modeText · $selectionText" + if (vm.snapEnabled) " · Snap" else "",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
                             color = Kz.PaperDim,
                             modifier = Modifier
@@ -1214,12 +1224,28 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        ToolButton(
+            kind = KIconKind.Pencil,
+            label = "Esculpir",
+            active = vm.sculptMode,
+            onClick = { vm.toggleSculptMode() },
+            size = 30
+        )
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(24.dp)
+                .height(1.dp)
+                .background(Kz.Border)
+        )
+        Spacer(Modifier.height(2.dp))
         for (index in 0..3) {
             ToolButton(
                 kind = icons[index],
                 label = TOOL_NAMES[index],
-                active = vm.tool == index,
-                onClick = { vm.chooseTool(index) },
+                active = !vm.sculptMode && vm.tool == index,
+                enabled = !vm.sculptMode,
+                onClick = { if (!vm.sculptMode) vm.chooseTool(index) },
                 size = 30
             )
         }
@@ -1234,16 +1260,17 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
         ToolButton(
             kind = KIconKind.Marquee,
             label = "Seleção em caixa",
-            active = vm.marqueeArmed,
-            onClick = { vm.toggleMarquee() },
+            active = !vm.sculptMode && vm.marqueeArmed,
+            enabled = !vm.sculptMode,
+            onClick = { if (!vm.sculptMode) vm.toggleMarquee() },
             size = 30
         )
         ToolButton(
             kind = KIconKind.Loop,
             label = "Loop cut",
-            active = vm.loopArmed,
-            enabled = vm.scene.mode != MODE_OBJECT,
-            onClick = { vm.toggleLoop() },
+            active = !vm.sculptMode && vm.loopArmed,
+            enabled = !vm.sculptMode && vm.scene.mode != MODE_OBJECT,
+            onClick = { if (!vm.sculptMode) vm.toggleLoop() },
             size = 30
         )
     }
@@ -1366,7 +1393,7 @@ private fun ModeDropdown(vm: EditorViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" },
+                text = if (vm.sculptMode) "Esculpir" else MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" },
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = Kz.Paper
             )
@@ -1381,13 +1408,21 @@ private fun ModeDropdown(vm: EditorViewModel) {
             for (mode in 0..3) {
                 MenuAction(
                     text = MODE_NAMES[mode],
-                    hint = if (mode == vm.scene.mode) "ativo" else null,
+                    hint = if (!vm.sculptMode && mode == vm.scene.mode) "ativo" else null,
                     onClick = {
                         modeMenu = false
                         vm.setMode(mode)
                     }
                 )
             }
+            MenuAction(
+                text = "Esculpir",
+                hint = if (vm.sculptMode) "ativo" else null,
+                onClick = {
+                    modeMenu = false
+                    vm.changeSculptMode(true)
+                }
+            )
         }
     }
 }
@@ -1408,39 +1443,52 @@ private fun ToolOptions(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        HeaderToggle("Cortar", vm.bisectArmed, onClick = { vm.toggleBisect() })
-        if (vm.tool == TOOL_SELECT) {
-            HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
-            val selLabel = listOf("Substituir", "Somar", "Subtrair")[vm.selectionOp.coerceIn(0, 2)]
-            if (vm.scene.mode != MODE_OBJECT) {
-                HeaderToggle(selLabel, vm.selectionOp != 0, onClick = { vm.cycleSelectionOp() })
-            }
-            if (vm.scene.mode != MODE_OBJECT) {
-                HeaderToggle("Loop cut", vm.loopArmed, onClick = { vm.toggleLoop() })
-                HeaderToggle(
-                    text = "T ${formatDecimal(vm.loopT, 2)}",
-                    active = vm.loopArmed || vm.scene.mode == MODE_EDGE,
-                    onClick = { onOpenOp(ValueOp.LOOPCUT) }
-                )
-                HeaderToggle("Prop.", vm.proportionalEnabled, onClick = { vm.toggleProportional() })
-                if (vm.proportionalEnabled) {
+        if (vm.sculptMode) {
+            HeaderToggle(
+                text = SCULPT_BRUSH_NAMES.getOrElse(vm.sculptBrush) { "Pincel" },
+                active = true,
+                onClick = {}
+            )
+            HeaderToggle("Adicionar", !vm.sculptSubtract, onClick = { vm.changeSculptSubtract(false) })
+            HeaderToggle("Subtrair", vm.sculptSubtract, onClick = { vm.changeSculptSubtract(true) })
+            HeaderToggle("Simetria X", vm.sculptSymmetryX, onClick = { vm.changeSculptSymmetryX(!vm.sculptSymmetryX) })
+            HeaderToggle("Remalhar", false, onClick = { vm.remeshSculpt() })
+            HeaderToggle("Subdividir", false, onClick = { vm.subdivideSculpt() })
+        } else {
+            HeaderToggle("Cortar", vm.bisectArmed, onClick = { vm.toggleBisect() })
+            if (vm.tool == TOOL_SELECT) {
+                HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
+                val selLabel = listOf("Substituir", "Somar", "Subtrair")[vm.selectionOp.coerceIn(0, 2)]
+                if (vm.scene.mode != MODE_OBJECT) {
+                    HeaderToggle(selLabel, vm.selectionOp != 0, onClick = { vm.cycleSelectionOp() })
+                }
+                if (vm.scene.mode != MODE_OBJECT) {
+                    HeaderToggle("Loop cut", vm.loopArmed, onClick = { vm.toggleLoop() })
                     HeaderToggle(
-                        text = "R ${formatDecimal(vm.proportionalRadius, 2)}",
-                        active = false,
-                        onClick = { onOpenOp(ValueOp.PROPORTIONAL) }
+                        text = "T ${formatDecimal(vm.loopT, 2)}",
+                        active = vm.loopArmed || vm.scene.mode == MODE_EDGE,
+                        onClick = { onOpenOp(ValueOp.LOOPCUT) }
+                    )
+                    HeaderToggle("Prop.", vm.proportionalEnabled, onClick = { vm.toggleProportional() })
+                    if (vm.proportionalEnabled) {
+                        HeaderToggle(
+                            text = "R ${formatDecimal(vm.proportionalRadius, 2)}",
+                            active = false,
+                            onClick = { onOpenOp(ValueOp.PROPORTIONAL) }
+                        )
+                    }
+                }
+            } else {
+                for (axisIndex in 0..3) {
+                    HeaderToggle(
+                        text = AXIS_NAMES[axisIndex],
+                        active = vm.axis == axisIndex,
+                        onClick = { vm.chooseAxis(axisIndex) }
                     )
                 }
+                HeaderToggle("Valor", false, onClick = onOpenKeypad)
+                HeaderToggle("Snap", vm.snapEnabled, onClick = { vm.toggleSnap() })
             }
-        } else {
-            for (axisIndex in 0..3) {
-                HeaderToggle(
-                    text = AXIS_NAMES[axisIndex],
-                    active = vm.axis == axisIndex,
-                    onClick = { vm.chooseAxis(axisIndex) }
-                )
-            }
-            HeaderToggle("Valor", false, onClick = onOpenKeypad)
-            HeaderToggle("Snap", vm.snapEnabled, onClick = { vm.toggleSnap() })
         }
     }
 }

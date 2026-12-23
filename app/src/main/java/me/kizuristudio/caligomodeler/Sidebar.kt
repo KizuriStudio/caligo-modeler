@@ -270,37 +270,170 @@ fun PropertiesPanel(
 ) {
     var tab by remember { mutableStateOf(PropTab.OBJECT) }
     Column(modifier = modifier.background(Kz.Panel)) {
-        PanelHeader(title = "Propriedades")
+        PanelHeader(title = if (vm.sculptMode) "Escultura" else "Propriedades")
         HDivider(color = Kz.Border)
-        Row(modifier = Modifier.weight(1f)) {
-            Column(
-                modifier = Modifier
-                    .width(32.dp)
-                    .background(Kz.InkLift)
-                    .padding(top = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                PropTabButton(KIconKind.Sliders, "Objeto", tab == PropTab.OBJECT) { tab = PropTab.OBJECT }
-                PropTabButton(KIconKind.Layers, "Modificadores", tab == PropTab.MODIFIERS) { tab = PropTab.MODIFIERS }
-                PropTabButton(KIconKind.Target, "Cena e luzes", tab == PropTab.SCENE) { tab = PropTab.SCENE }
-                PropTabButton(KIconKind.Folder, "Arquivo", tab == PropTab.FILE) { tab = PropTab.FILE }
-            }
+        if (vm.sculptMode) {
             Column(
                 modifier = Modifier
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
                     .padding(8.dp)
             ) {
-                when (tab) {
-                    PropTab.OBJECT -> ObjectProperties(vm)
-                    PropTab.MODIFIERS -> ModifierProperties(vm)
-                    PropTab.SCENE -> SceneProperties(vm)
-                    PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates, onExportPng)
+                SculptProperties(vm)
+            }
+        } else {
+            Row(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .width(32.dp)
+                        .background(Kz.InkLift)
+                        .padding(top = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    PropTabButton(KIconKind.Sliders, "Objeto", tab == PropTab.OBJECT) { tab = PropTab.OBJECT }
+                    PropTabButton(KIconKind.Layers, "Modificadores", tab == PropTab.MODIFIERS) { tab = PropTab.MODIFIERS }
+                    PropTabButton(KIconKind.Target, "Cena e luzes", tab == PropTab.SCENE) { tab = PropTab.SCENE }
+                    PropTabButton(KIconKind.Folder, "Arquivo", tab == PropTab.FILE) { tab = PropTab.FILE }
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(8.dp)
+                ) {
+                    when (tab) {
+                        PropTab.OBJECT -> ObjectProperties(vm)
+                        PropTab.MODIFIERS -> ModifierProperties(vm)
+                        PropTab.SCENE -> SceneProperties(vm)
+                        PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates, onExportPng)
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SculptProperties(vm: EditorViewModel) {
+    val active = vm.scene.objects.getOrNull(vm.scene.active)
+    if (active == null) {
+        Text(
+            text = "Nenhum objeto pronto para esculpir. Selecione uma malha na cena ou adicione uma primitiva.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        return
+    }
+    FieldLabel("Pincel")
+    Spacer(Modifier.height(4.dp))
+    for (row in 0 until 4) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (col in 0..1) {
+                val index = row * 2 + col
+                FlatButton(
+                    text = SCULPT_BRUSH_NAMES[index],
+                    onClick = { vm.chooseSculptBrush(index) },
+                    active = vm.sculptBrush == index,
+                    modifier = Modifier.weight(1f),
+                    height = 24
+                )
+            }
+        }
+        if (row < 3) Spacer(Modifier.height(4.dp))
+    }
+    Spacer(Modifier.height(10.dp))
+    var radius by remember(vm.sculptRadiusDp) { mutableFloatStateOf(vm.sculptRadiusDp) }
+    LabeledSlider(
+        label = "Raio",
+        value = radius,
+        valueRange = 6f..180f,
+        display = { "${it.roundToInt()}" },
+        onValueChange = { radius = it },
+        onCommit = { vm.changeSculptRadiusDp(radius) }
+    )
+    var strength by remember(vm.sculptStrength) { mutableFloatStateOf(vm.sculptStrength) }
+    LabeledSlider(
+        label = "Força",
+        value = strength,
+        valueRange = 0.02f..1f,
+        display = { formatDecimal(it, 2) },
+        onValueChange = { strength = it },
+        onCommit = { vm.changeSculptStrength(strength) }
+    )
+    Spacer(Modifier.height(8.dp))
+    FieldLabel("Direção")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Adicionar",
+            onClick = { vm.changeSculptSubtract(false) },
+            active = !vm.sculptSubtract,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Subtrair",
+            onClick = { vm.changeSculptSubtract(true) },
+            active = vm.sculptSubtract,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = if (vm.sculptSymmetryX) "Simetria em X ativa" else "Simetria em X desligada",
+        onClick = { vm.changeSculptSymmetryX(!vm.sculptSymmetryX) },
+        active = vm.sculptSymmetryX,
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Topologia para escultura")
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = "Remalhar por voxels",
+        onClick = { vm.remeshSculpt() },
+        primary = true,
+        modifier = Modifier.fillMaxWidth(),
+        height = 26
+    )
+    Spacer(Modifier.height(4.dp))
+    var resolution by remember(vm.sculptRemeshResolution) { mutableIntStateOf(vm.sculptRemeshResolution) }
+    LabeledSlider(
+        label = "Resolução",
+        value = resolution.toFloat(),
+        valueRange = 24f..128f,
+        display = { "${it.roundToInt()}" },
+        onValueChange = { resolution = it.roundToInt() },
+        onCommit = { vm.changeSculptRemeshResolution(resolution) }
+    )
+    Text(
+        text = "A remalhagem por voxels refaz a malha em quads regulares, permitindo esculpir detalhes sem se prender à topologia original. Resoluções maiores geram mais detalhe e levam mais tempo.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+    Spacer(Modifier.height(6.dp))
+    FlatButton(
+        text = "Subdividir malha (Catmull-Clark)",
+        onClick = { vm.subdivideSculpt() },
+        modifier = Modifier.fillMaxWidth(),
+        height = 26
+    )
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "A subdivisão arredonda e multiplica as faces por quatro, dando mais vértices para esculpir. A escultura age na malha base do objeto; os modificadores continuam visíveis.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "Arraste um dedo sobre a malha para esculpir. Dois dedos giram, movem e aproximam a câmera. Cada pincelada vira um passo no desfazer.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.PaperDim
+    )
 }
 
 @Composable
