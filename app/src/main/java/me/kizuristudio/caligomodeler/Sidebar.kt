@@ -1948,7 +1948,7 @@ fun AboutDialog(onDismiss: () -> Unit, onUpdates: (() -> Unit)? = null) {
                 Column(
                     modifier = Modifier
                         .padding(14.dp)
-                        .heightIn(max = 300.dp)
+                        .heightIn(max = 240.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(

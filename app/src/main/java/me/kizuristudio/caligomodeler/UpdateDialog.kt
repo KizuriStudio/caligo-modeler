@@ -81,7 +81,7 @@ fun UpdateDialog(vm: EditorViewModel, onDismiss: () -> Unit) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 330.dp)
+                        .heightIn(max = 240.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp)
                 ) {
