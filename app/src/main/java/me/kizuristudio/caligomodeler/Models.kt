@@ -118,9 +118,9 @@ object GizmoSpec {
     const val SCALE_CUBE_CENTER = 0.86f
     const val SCALE_CUBE_HALF = 0.055f
     const val CENTER_RADIUS = 0.08f
-    const val CENTER_HALF = 0.06f
+    const val CENTER_HALF = 0.10f
     const val HIT_RADIUS_DP = 18f
-    const val CENTER_HIT_DP = 14f
+    const val CENTER_HIT_DP = 18f
     fun length(cameraDistance: Float): Float = kotlin.math.max(0.12f, cameraDistance * 0.13f)
 }
 

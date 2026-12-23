@@ -117,6 +117,36 @@ void Align4(std::vector<uint8_t>& out) {
 
 }  // namespace
 
+// Centers imported geometry on X/Z, rests it on the grid and scales it to fit a 2 unit box.
+void NormalizeImportedObjects(const std::vector<Object*>& objects, float targetSize = 2.0f) {
+  bool any = false;
+  Vec3 mn{0.0f, 0.0f, 0.0f};
+  Vec3 mx{0.0f, 0.0f, 0.0f};
+  for (const Object* o : objects) {
+    for (const Vec3& p : o->mesh.positions) {
+      if (!any) {
+        mn = p;
+        mx = p;
+        any = true;
+      } else {
+        mn = MinVec(mn, p);
+        mx = MaxVec(mx, p);
+      }
+    }
+  }
+  if (!any) return;
+  const Vec3 size = mx - mn;
+  const float maxDim = std::max(size.x, std::max(size.y, size.z));
+  if (maxDim < 1.0e-6f) return;
+  const float scale = targetSize / maxDim;
+  const Vec3 offset{(mn.x + mx.x) * 0.5f, mn.y, (mn.z + mx.z) * 0.5f};
+  for (Object* o : objects) {
+    for (Vec3& p : o->mesh.positions) {
+      p = Vec3{(p.x - offset.x) * scale, (p.y - offset.y) * scale, (p.z - offset.z) * scale};
+    }
+  }
+}
+
 bool WriteProjectFile(const Document& doc, const std::string& path) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) return false;
@@ -629,6 +659,7 @@ bool ImportOBJFile(Document& doc, const std::string& path) {
       if (face.v.size() >= 3) ensureGroup().faces.push_back(std::move(face));
     }
   }
+  const size_t firstNew = doc.state.objects.size();
   int added = 0;
   for (Group& group : groups) {
     if (group.faces.empty()) continue;
@@ -644,6 +675,9 @@ bool ImportOBJFile(Document& doc, const std::string& path) {
     added++;
   }
   if (added == 0) return false;
+  std::vector<Object*> addedObjects;
+  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) addedObjects.push_back(&doc.state.objects[i]);
+  NormalizeImportedObjects(addedObjects);
   doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
   doc.state.sel.Resize(doc.state.objects.back().mesh);
   return true;
@@ -705,6 +739,7 @@ bool ImportSTLFile(Document& doc, const std::string& path) {
   object.name = UniqueObjectName(doc.state.objects, BaseName(path));
   object.mesh = std::move(mesh);
   doc.state.objects.push_back(std::move(object));
+  NormalizeImportedObjects({&doc.state.objects.back()});
   doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
   doc.state.sel.Resize(doc.state.objects.back().mesh);
   return true;

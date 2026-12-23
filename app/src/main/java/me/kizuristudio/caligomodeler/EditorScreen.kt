@@ -80,6 +80,7 @@ enum class ValueOp { EXTRUDE, INSET, BEVEL, LOOPCUT, SOLIDIFY, MERGE, PROPORTION
 fun EditorScreen(vm: EditorViewModel) {
     var marquee by remember { mutableStateOf<MarqueeRect?>(null) }
     var showAbout by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
     var opDialog by remember { mutableStateOf<ValueOp?>(null) }
     var transformDialog by remember { mutableStateOf(false) }
@@ -132,6 +133,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 onNewProject = { confirmNew = true },
                 onImport = { importLauncher.launch(arrayOf("*/*")) },
                 onAbout = { showAbout = true },
+                onHelp = { showHelp = true },
                 onOpenOp = { opDialog = it }
             )
             HDivider()
@@ -305,6 +307,7 @@ fun EditorScreen(vm: EditorViewModel) {
                                 vm = vm,
                                 onImport = { importLauncher.launch(arrayOf("*/*")) },
                                 onAbout = { showAbout = true },
+                                onHelp = { showHelp = true },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f - safeSplit)
@@ -321,10 +324,14 @@ fun EditorScreen(vm: EditorViewModel) {
     if (showAbout) {
         AboutDialog(onDismiss = { showAbout = false })
     }
+    if (showHelp) {
+        HelpDialog(onDismiss = { showHelp = false })
+    }
     if (confirmNew) {
         KzAlert(
             title = "Novo projeto",
-            text = "O projeto atual será fechado e as alterações não salvas serão perdidas. Continuar?",
+            text = if (vm.dirty) "O projeto atual tem alterações não salvas. Criar um novo projeto e descartar essas alterações?"
+            else "Criar um novo projeto vazio?",
             confirmLabel = "Criar novo",
             onConfirm = {
                 confirmNew = false
@@ -466,6 +473,7 @@ private fun MenuBar(
     onNewProject: () -> Unit,
     onImport: () -> Unit,
     onAbout: () -> Unit,
+    onHelp: () -> Unit,
     onOpenOp: (ValueOp) -> Unit
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
@@ -624,8 +632,21 @@ private fun MenuBar(
             }
         }
 
+        // Ajuda
+        Box {
+            MenuTextButton("Ajuda", onClick = { openMenu = "ajuda" }, active = openMenu == "ajuda")
+            DropdownMenu(
+                expanded = openMenu == "ajuda",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction("Guia rápido", onClick = { close(); onHelp() })
+                MenuAction("Sobre o Caligo Modeler", onClick = { close(); onAbout() })
+            }
+        }
+
         Text(
-            text = vm.scene.name,
+            text = if (vm.dirty) "${vm.scene.name} \u2022" else vm.scene.name,
             style = MaterialTheme.typography.labelSmall,
             color = Kz.Muted,
             maxLines = 1,
@@ -1406,7 +1427,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.5.0-dev",
+            text = "Caligo Modeler 0.6.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

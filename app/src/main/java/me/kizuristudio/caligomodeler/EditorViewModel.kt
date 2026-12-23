@@ -5,6 +5,8 @@ import android.content.ContentValues
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import androidx.compose.runtime.getValue
@@ -66,6 +68,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var liveTransform by mutableStateOf<String?>(null)
         private set
+    var dirty by mutableStateOf(false)
+        private set
     var proportionalEnabled by mutableStateOf(false)
         private set
     var proportionalRadius by mutableFloatStateOf(1.0f)
@@ -84,14 +88,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var cameraDistance = 4f
     private var dragKind = 0
     private var dragAxis = 0
+    private var savedRevision = 0
+    private val autosaveHandler = Handler(Looper.getMainLooper())
+    private val autosaveTask = Runnable { writeAutosave() }
 
     init {
+        val auto = autosaveFile()
+        if (auto.exists() && auto.length() > 0L && NativeBridge.loadProject(handle, auto.absolutePath)) {
+            currentFile = null
+            savedRevision = -1
+        }
         refresh()
         refreshProjects()
+        if (dirty) showMessage("Sessão anterior recuperada do autosave")
     }
 
     override fun onCleared() {
+        autosaveHandler.removeCallbacks(autosaveTask)
         if (handle != 0L) {
+            if (dirty) NativeBridge.saveProject(handle, autosaveFile().absolutePath)
             NativeBridge.destroy(handle)
             handle = 0L
         }
@@ -143,6 +158,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun refreshSceneOnly() {
         scene = parseSceneJson(NativeBridge.getSceneJson(handle))
         revision = scene.revision
+        val nowDirty = revision != savedRevision
+        dirty = nowDirty
+        autosaveHandler.removeCallbacks(autosaveTask)
+        if (nowDirty) autosaveHandler.postDelayed(autosaveTask, 1500)
+    }
+
+    private fun autosaveFile(): File = File(getApplication<Application>().filesDir, "autosave.caligo")
+
+    private fun writeAutosave() {
+        if (!dirty || handle == 0L) return
+        NativeBridge.saveProject(handle, autosaveFile().absolutePath)
+    }
+
+    private fun clearAutosave() {
+        autosaveHandler.removeCallbacks(autosaveTask)
+        val auto = autosaveFile()
+        if (auto.exists()) auto.delete()
+    }
+
+    private fun markSaved() {
+        savedRevision = revision
+        dirty = false
+        clearAutosave()
     }
 
     private fun refresh() {
@@ -445,6 +483,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return -1
         }
 
+        if (hypot(px - center[0], py - center[1]) < centerZone) return 0
         var best = -1
         var bestDist = hitRadius
         val startF = if (tool == TOOL_MOVE) 0.20f else 0.18f
@@ -472,7 +511,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
         }
         if (best >= 0) return best
-        if (hypot(px - center[0], py - center[1]) < centerZone) return 0
         return -1
     }
 
@@ -597,7 +635,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val name = if (axisValue in 1..3) axisName else "Câmera"
                 "$name ${formatSigned(value, 1)}°"
             }
-            else -> "$axisName ${formatDecimal(value, 2)}x"
+            else -> {
+                if (axisValue in 1..3) "$axisName ${formatDecimal(value, 2)}x"
+                else "Uniforme ${formatDecimal(value, 2)}x"
+            }
         }
     }
 
@@ -902,6 +943,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         loopArmed = false
         marqueeArmed = false
         refresh()
+        markSaved()
         showMessage("Novo projeto")
     }
 
@@ -943,6 +985,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val ok = NativeBridge.saveProject(handle, file.absolutePath)
         if (ok) {
             currentFile = fileName
+            markSaved()
             refreshProjects()
             showMessage("Projeto salvo: $fileName")
         } else {
@@ -957,6 +1000,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             loopArmed = false
             marqueeArmed = false
             refresh()
+            markSaved()
             showMessage("Projeto aberto: ${info.title}")
         } else {
             showMessage("Arquivo inválido ou corrompido")

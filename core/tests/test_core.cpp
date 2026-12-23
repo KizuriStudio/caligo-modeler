@@ -352,12 +352,37 @@ void TestIO() {
   Check(importedObj.ImportModel(base + ".obj", 0), "import obj");
   Check(importedObj.state.objects.size() >= 1, "obj imported object");
   Check(importedObj.state.objects.back().mesh.FaceCount() > 0, "obj imported faces");
+  {
+    Vec3 mn = importedObj.state.objects.back().mesh.positions[0];
+    Vec3 mx = mn;
+    for (const Vec3& p : importedObj.state.objects.back().mesh.positions) {
+      mn = MinVec(mn, p);
+      mx = MaxVec(mx, p);
+    }
+    const Vec3 size = mx - mn;
+    const float maxDim = std::max(size.x, std::max(size.y, size.z));
+    Check(std::fabs(maxDim - 2.0f) < 1.0e-3f, "obj import normalized to 2 units");
+    Check(std::fabs(mn.y) < 1.0e-3f, "obj import rests on the grid");
+    Check(std::fabs((mn.x + mx.x) * 0.5f) < 1.0e-3f && std::fabs((mn.z + mx.z) * 0.5f) < 1.0e-3f,
+          "obj import centered on xz");
+  }
 
   Document importedStl;
   importedStl.viewportWidth = 800.0f;
   importedStl.viewportHeight = 600.0f;
   Check(importedStl.ImportModel(base + ".stl", 1), "import stl");
   Check(importedStl.state.objects.back().mesh.FaceCount() > 0, "stl imported faces");
+  {
+    Vec3 mn = importedStl.state.objects.back().mesh.positions[0];
+    Vec3 mx = mn;
+    for (const Vec3& p : importedStl.state.objects.back().mesh.positions) {
+      mn = MinVec(mn, p);
+      mx = MaxVec(mx, p);
+    }
+    const Vec3 size = mx - mn;
+    const float maxDim = std::max(size.x, std::max(size.y, size.z));
+    Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "stl import normalized to 2 units");
+  }
 }
 
 void TestRenderDataAndJson() {

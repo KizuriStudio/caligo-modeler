@@ -25,15 +25,18 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.5
+## Recursos da versão 0.6
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
-- Transformação: mover, girar e escalar com alças 3D, trava de eixo, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
+- Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
 - Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
 - Operações de malha: extrudar, inserir face, bisel, subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, suavizar vértices, solidificar malha e fundir por distância.
 - Edição proporcional com raio ajustável: mover, girar e escalar puxam os vértices vizinhos com queda suave.
+- Importação OBJ/STL com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades.
+- Autosave e recuperação de sessão: alterações não salvas são gravadas após 1,5 s de pausa e recuperadas na próxima abertura; o título mostra um marcador quando há alterações pendentes.
+- Guia rápido integrado no menu Ajuda e na aba Arquivo do painel.
 - Sombreamento por objeto: Plano, Automático (limite de 40 graus) ou Suave.
 - Pilha de modificadores: reordenar com setas, ativar/desativar, remover e aplicar todos à malha.
 - Seleção: modo substituir, somar ou subtrair, seleção encadeada, expandir, encolher, loop de arestas e anel de arestas.
@@ -55,6 +58,8 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Caixa armada: arraste com um dedo para marcar uma região.
 - Loop cut: toque em uma aresta para inserir o corte; o campo T define a posição.
 - Valor exato: use o botão Valor na faixa de opções para digitar o deslocamento, ângulo ou fator de escala.
+- Escala uniforme: na ferramenta Escalar, arraste o cubo branco central do gizmo para aumentar ou reduzir todos os eixos juntos. O valor aparece como Uniforme no viewport.
+- Importar modelo: o OBJ ou STL importado é centralizado em X/Z, apoiado em Y = 0 e escalado para 2 unidades no maior lado, evitando modelos gigantes fora de vista.
 - Snap: nas ferramentas Mover, Girar e Escalar, toque em Snap para arredondar o arraste para a grade, o ângulo ou o fator; o valor atual aparece no centro inferior do viewport.
 - Campos de transformação: no painel Propriedades, aba Objeto, toque em um campo de Posição, Rotação ou Escala, digite o valor e confirme no teclado.
 - Modo de seleção: no modo Selecionar com edição de malha, o botão Substituir/Somar/Subtrair alterna como cada toque ou caixa altera a seleção. Os comandos de seleção encadeada, expandir, encolher, loop e anel ficam no menu Editar.

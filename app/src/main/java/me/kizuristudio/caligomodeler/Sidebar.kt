@@ -207,6 +207,7 @@ fun PropertiesPanel(
     vm: EditorViewModel,
     onImport: () -> Unit,
     onAbout: () -> Unit,
+    onHelp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tab by remember { mutableStateOf(PropTab.OBJECT) }
@@ -235,7 +236,7 @@ fun PropertiesPanel(
                 when (tab) {
                     PropTab.OBJECT -> ObjectProperties(vm)
                     PropTab.MODIFIERS -> ModifierProperties(vm)
-                    PropTab.FILE -> FileProperties(vm, onImport, onAbout)
+                    PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp)
                 }
             }
         }
@@ -763,10 +764,11 @@ private fun ModifierParamSlider(
 }
 
 @Composable
-private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: () -> Unit) {
+private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: () -> Unit, onHelp: () -> Unit) {
     var nameText by remember(vm.scene.name) { mutableStateOf(vm.scene.name) }
     var confirmNew by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<ProjectInfo?>(null) }
+    var pendingOpen by remember { mutableStateOf<ProjectInfo?>(null) }
 
     FieldLabel("Nome do projeto")
     Spacer(Modifier.height(3.dp))
@@ -866,7 +868,9 @@ private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: (
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(if (isCurrent) Kz.PanelHigher else Kz.PanelHigh, FlatShape)
-                    .clickable { vm.openProject(info) }
+                    .clickable {
+                        if (vm.dirty && !isCurrent) pendingOpen = info else vm.openProject(info)
+                    }
                     .padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -897,12 +901,20 @@ private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: (
     }
 
     Spacer(Modifier.height(10.dp))
-    FlatButton(
-        text = "Sobre o Caligo Modeler",
-        onClick = onAbout,
-        icon = KIconKind.Info,
-        modifier = Modifier.fillMaxWidth()
-    )
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Guia rápido",
+            onClick = onHelp,
+            icon = KIconKind.Info,
+            modifier = Modifier.weight(1f)
+        )
+        FlatButton(
+            text = "Sobre",
+            onClick = onAbout,
+            icon = KIconKind.Info,
+            modifier = Modifier.weight(1f)
+        )
+    }
     Spacer(Modifier.height(6.dp))
 
     if (confirmNew) {
@@ -915,6 +927,19 @@ private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: (
                 vm.newDocument()
             },
             onDismiss = { confirmNew = false }
+        )
+    }
+    pendingOpen?.let { info ->
+        KzAlert(
+            title = "Abrir projeto",
+            text = "O projeto atual tem alterações não salvas. Abrir \"${info.title}\" e descartar essas alterações?",
+            confirmLabel = "Abrir",
+            danger = true,
+            onConfirm = {
+                vm.openProject(info)
+                pendingOpen = null
+            },
+            onDismiss = { pendingOpen = null }
         )
     }
     deleteCandidate?.let { info ->
@@ -1271,6 +1296,124 @@ private fun KeypadKey(
 }
 
 @Composable
+@Composable
+private fun HelpBlock(title: String, lines: List<String>) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = Kz.Ember
+    )
+    Spacer(Modifier.height(3.dp))
+    for (line in lines) {
+        Row(
+            modifier = Modifier.padding(bottom = 2.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Text(
+                text = "\u2022",
+                style = MaterialTheme.typography.bodySmall,
+                color = Kz.Muted,
+                modifier = Modifier.width(10.dp)
+            )
+            Text(
+                text = line,
+                style = MaterialTheme.typography.bodySmall,
+                color = Kz.PaperDim,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+    Spacer(Modifier.height(9.dp))
+}
+
+@Composable
+fun HelpDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(460.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Guia rápido", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(
+                    modifier = Modifier
+                        .padding(14.dp)
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    HelpBlock(
+                        "Navegar na cena",
+                        listOf(
+                            "Arraste com um dedo fora do gizmo para orbitar a câmera.",
+                            "Use dois dedos para deslocar e pinçar para aproximar ou afastar.",
+                            "No canto superior direito, os botões redondos controlam zoom, enquadramento e a troca entre perspectiva e ortográfica.",
+                            "No gizmo de eixos, toque em uma bolinha X, Y ou Z para ver a cena de frente, de lado, de cima ou de baixo; arraste no gizmo para orbitar."
+                        )
+                    )
+                    HelpBlock(
+                        "Selecionar",
+                        listOf(
+                            "Escolha o modo Objeto, Vértice, Aresta ou Face no seletor acima do viewport.",
+                            "Com a ferramenta Selecionar, toque em um elemento para selecioná-lo.",
+                            "Ative Caixa para arrastar um retângulo de seleção.",
+                            "O botão Substituir/Somar/Subtrair define se cada toque troca, adiciona ou remove da seleção.",
+                            "No menu Editar ficam Selecionar tudo, Limpar, Inverter, encadeado, expandir, encolher, loop e anel de arestas."
+                        )
+                    )
+                    HelpBlock(
+                        "Transformar",
+                        listOf(
+                            "Escolha Mover, Girar ou Escalar na coluna à esquerda.",
+                            "Arraste uma alça colorida do gizmo para trabalhar em um eixo só.",
+                            "O cubo branco no centro do Escalar aumenta ou reduz tudo proporcionalmente, em todos os eixos.",
+                            "O círculo central do Mover desloca no plano da tela e o anel externo do Girar gira livre.",
+                            "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport.",
+                            "Valor abre a entrada numérica exata. No painel Objeto, os campos de Posição, Rotação e Escala também podem ser digitados."
+                        )
+                    )
+                    HelpBlock(
+                        "Modelar",
+                        listOf(
+                            "O menu Adicionar cria cubo, esfera, cilindro, cone, toro e plano.",
+                            "O menu Malha reúne Extrudar, Inserir face, Bisel, Subdividir, Loop cut, Mesclar, Dissolver, Suavizar vértices, Solidificar malha, Fundir por distância, Apagar e Inverter normais.",
+                            "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave; o botão R ajusta o raio.",
+                            "O menu Objeto adiciona modificadores (Espelho, Array, Subdivisão, Solidificar, Triangular). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha."
+                        )
+                    )
+                    HelpBlock(
+                        "Arquivos e segurança",
+                        listOf(
+                            "Arquivo > Salvar guarda o projeto no aparelho e ele aparece na aba Arquivo do painel.",
+                            "Importar OBJ/STL centraliza o modelo, apoia na grade e ajusta o tamanho para cerca de 2 unidades.",
+                            "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler.",
+                            "Alterações não salvas são gravadas automaticamente. Se o aplicativo fechar, a sessão é recuperada na próxima abertura."
+                        )
+                    )
+                }
+                HDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FlatButton(text = "Fechar", onClick = onDismiss)
+                }
+            }
+        }
+    }
+}
+
 fun AboutDialog(onDismiss: () -> Unit) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -1296,7 +1439,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.5.0-dev",
+                        text = "Caligo Modeler 0.6.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )
