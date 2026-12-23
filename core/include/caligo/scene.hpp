@@ -262,6 +262,10 @@ class Document {
   bool LoadProject(const std::string& path);
   bool ExportModel(const std::string& path, int format);
   bool ImportModel(const std::string& path, int format);
+  std::string lastError;
+  std::string LastError() const { return lastError; }
+  size_t EstimateStateBytes() const;
+  static size_t EstimateMemoryBytes(const DocumentState& st);
 
   // Render data.
   void BuildSurface();
@@ -292,6 +296,12 @@ class Document {
   bool ProjectPoint(const Vec3& world, float* sx, float* sy, float* depth) const;
   bool MakeRay(float x, float y, Vec3* origin, Vec3* dir) const;
   void FrameBox(const Vec3& minPoint, const Vec3& maxPoint);
+  void TrimUndoStacks();
+  void InvalidateStatsCache() const;
+  mutable bool statsCached = false;
+  mutable uint64_t statsSig = 0;
+  mutable int statsEdges = 0;
+  mutable int statsTris = 0;
 };
 
 }  // namespace caligo

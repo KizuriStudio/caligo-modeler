@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <new>
 #include <queue>
 #include <sstream>
 #include <unordered_set>
@@ -218,6 +219,36 @@ Camera DefaultSceneCamera() {
 
 Document::Document() { NewDocument(); }
 
+namespace {
+
+int CountEdgesFast(const Mesh& mesh) {
+  const int nf = mesh.FaceCount();
+  if (nf <= 0) return 0;
+  if (nf <= 150000) return static_cast<int>(BuildTopology(mesh).edges.size());
+  // Counting exact edges on a mesh with hundreds of thousands of faces needs a multi million
+  // entry sort, so large meshes report the closed triangle estimate instead.
+  if (nf > 200000) return nf * 3 / 2;
+  size_t total = 0;
+  for (const Face& f : mesh.faces) total += f.v.size();
+  std::vector<uint64_t> keys;
+  keys.reserve(total);
+  const int nv = mesh.VertexCount();
+  for (const Face& f : mesh.faces) {
+    const int n = static_cast<int>(f.v.size());
+    for (int i = 0; i < n; ++i) {
+      const int a = f.v[i];
+      const int b = f.v[(i + 1) % n];
+      if (a == b || a < 0 || b < 0 || a >= nv || b >= nv) continue;
+      keys.push_back(EdgeKey(a, b));
+    }
+  }
+  std::sort(keys.begin(), keys.end());
+  keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+  return static_cast<int>(keys.size());
+}
+
+}  // namespace
+
 void Document::NewDocument() {
   state = DocumentState{};
   Object cube;
@@ -237,6 +268,8 @@ void Document::NewDocument() {
   redoStack.clear();
   session = TransformSession{};
   revision = 0;
+  lastError.clear();
+  InvalidateStatsCache();
   FrameAll();
 }
 
@@ -263,10 +296,49 @@ bool Document::ActiveVisible() const {
   return obj && obj->visible;
 }
 
+size_t Document::EstimateMemoryBytes(const DocumentState& st) {
+  size_t bytes = st.objects.capacity() * sizeof(Object);
+  for (const Object& o : st.objects) {
+    bytes += o.mesh.positions.capacity() * sizeof(Vec3) + 64;
+    bytes += o.mesh.faces.capacity() * sizeof(Face);
+    for (const Face& f : o.mesh.faces) bytes += f.v.capacity() * sizeof(int) + 16;
+    bytes += o.modifiers.capacity() * sizeof(Modifier);
+  }
+  bytes += st.sel.verts.capacity() + st.sel.faces.capacity() + st.sel.edges.size() * 32 + 96;
+  bytes += st.lights.capacity() * sizeof(Light);
+  return bytes;
+}
+
+size_t Document::EstimateStateBytes() const { return EstimateMemoryBytes(state); }
+
+void Document::InvalidateStatsCache() const {
+  statsCached = false;
+  statsSig = 0;
+}
+
+void Document::TrimUndoStacks() {
+  // Keep the history bounded in both step count and memory so heavy meshes do not
+  // accumulate copies until the process runs out of memory.
+  constexpr size_t kMaxUndoBytes = 160ull * 1024ull * 1024ull;
+  constexpr size_t kMaxStackEntries = 64;
+  size_t total = 0;
+  for (const UndoEntry& entry : undoStack) total += EstimateMemoryBytes(entry.state);
+  while (undoStack.size() > 1 && (undoStack.size() > kMaxStackEntries || total > kMaxUndoBytes)) {
+    total -= EstimateMemoryBytes(undoStack.front().state);
+    undoStack.erase(undoStack.begin());
+  }
+  total = 0;
+  for (const UndoEntry& entry : redoStack) total += EstimateMemoryBytes(entry.state);
+  while (redoStack.size() > 1 && (redoStack.size() > kMaxStackEntries || total > kMaxUndoBytes)) {
+    total -= EstimateMemoryBytes(redoStack.front().state);
+    redoStack.erase(redoStack.begin());
+  }
+}
+
 void Document::PushUndo(const DocumentState& before, const std::string& label) {
   undoStack.push_back({before, label});
-  if (undoStack.size() > 64) undoStack.erase(undoStack.begin());
   redoStack.clear();
+  TrimUndoStacks();
   ++revision;
 }
 
@@ -275,7 +347,7 @@ bool Document::Undo() {
   UndoEntry entry = std::move(undoStack.back());
   undoStack.pop_back();
   redoStack.push_back({state, entry.label});
-  if (redoStack.size() > 64) redoStack.erase(redoStack.begin());
+  TrimUndoStacks();
   state = std::move(entry.state);
   session.active = false;
   ++revision;
@@ -287,7 +359,7 @@ bool Document::Redo() {
   UndoEntry entry = std::move(redoStack.back());
   redoStack.pop_back();
   undoStack.push_back({state, entry.label});
-  if (undoStack.size() > 64) undoStack.erase(undoStack.begin());
+  TrimUndoStacks();
   state = std::move(entry.state);
   session.active = false;
   ++revision;
@@ -2103,7 +2175,15 @@ Vec3 Document::SelectionCenterWorld(bool* visible) const { return SelectionPivot
 
 int Document::CountTriangles(const Mesh& mesh) const {
   int tris = 0;
-  for (int f = 0; f < mesh.FaceCount(); ++f) tris += static_cast<int>(TriangulateFace(mesh, f).size());
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const int n = static_cast<int>(mesh.faces[f].v.size());
+    if (n < 3) continue;
+    if (n <= 4) {
+      tris += n - 2;
+      continue;
+    }
+    tris += static_cast<int>(TriangulateFace(mesh, f).size());
+  }
   return tris;
 }
 
@@ -2112,63 +2192,141 @@ void Document::BuildSurface() {
   surfaceIndices.clear();
   const float cosLimit = std::cos(40.0f * kPi / 180.0f);
   const Vec3 accent{1.0f, 0.45f, 0.12f};
+  size_t totalCorners = 0;
+  size_t totalTris = 0;
+  for (const Object& object : state.objects) {
+    if (!object.visible) continue;
+    for (const Face& face : object.mesh.faces) {
+      const size_t n = face.v.size();
+      if (n < 3) continue;
+      totalCorners += n;
+      totalTris += n - 2;
+    }
+  }
+  // Vertices are not over-reserved: shared smooth vertices use far fewer entries than corners,
+  // so the vector grows to the real size instead of reserving for the flat worst case.
+  surfaceIndices.reserve(totalTris * 3);
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& object = state.objects[oi];
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object, &state.objects);
-    if (eval.faces.empty()) continue;
-    const float objectCosLimit =
-        object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit);
-    const Topology topo = BuildTopology(eval);
-    std::vector<Vec3> faceNormals(eval.FaceCount());
-    for (int f = 0; f < eval.FaceCount(); ++f) faceNormals[f] = FaceNormal(eval, f);
+    Mesh evalStorage;
+    const Mesh* evalPtr = &object.mesh;
+    if (object.HasEnabledModifiers()) {
+      evalStorage = EvaluateObject(object, &state.objects);
+      evalPtr = &evalStorage;
+    }
+    const Mesh& eval = *evalPtr;
+    const int faceCount = eval.FaceCount();
+    const int vertCount = eval.VertexCount();
+    if (faceCount == 0 || vertCount == 0) continue;
+    const float objectCosLimit = object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit);
+    const bool smoothAllowed = object.shading != 0;
+    std::vector<Vec3> faceNormals(faceCount);
+    std::vector<Vec3> vertexNormals(vertCount, Vec3{0.0f, 0.0f, 0.0f});
+    for (int f = 0; f < faceCount; ++f) {
+      faceNormals[f] = FaceNormal(eval, f);
+      for (int v : eval.faces[f].v) {
+        if (v >= 0 && v < vertCount) vertexNormals[v] += faceNormals[f];
+      }
+    }
+    for (Vec3& n : vertexNormals) {
+      const float lenSq = LengthSq(n);
+      n = lenSq > 1.0e-12f ? n / std::sqrt(lenSq) : Vec3{0.0f, 0.0f, 0.0f};
+    }
     const bool tintFaces =
         oi == state.active && state.mode == SelectionMode::Face && !object.HasEnabledModifiers();
-    for (int f = 0; f < eval.FaceCount(); ++f) {
+    // Shared smooth vertices keep the render buffer close to the mesh vertex count
+    // instead of emitting one vertex per corner, which keeps heavy imports small.
+    std::vector<int> smoothPlain(vertCount, -1);
+    std::vector<int> smoothSelected(vertCount, -1);
+    auto emitVertex = [&](const Vec3& localPos, const Vec3& localNormal, const Vec3& color) -> int {
+      const int index = static_cast<int>(surfaceVertices.size() / 11);
+      const Vec3 wp = WorldPoint(object, localPos);
+      const Vec3 wn = WorldNormal(object, localNormal);
+      surfaceVertices.push_back(wp.x);
+      surfaceVertices.push_back(wp.y);
+      surfaceVertices.push_back(wp.z);
+      surfaceVertices.push_back(wn.x);
+      surfaceVertices.push_back(wn.y);
+      surfaceVertices.push_back(wn.z);
+      surfaceVertices.push_back(color.x);
+      surfaceVertices.push_back(color.y);
+      surfaceVertices.push_back(color.z);
+      surfaceVertices.push_back(object.material.roughness);
+      surfaceVertices.push_back(object.material.metalness);
+      return index;
+    };
+    for (int f = 0; f < faceCount; ++f) {
       const Face& face = eval.faces[f];
       const int n = static_cast<int>(face.v.size());
       if (n < 3) continue;
-      Vec3 color = object.material.color;
-      if (tintFaces && f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f]) {
-        color = Lerp(color, accent, 0.55f);
-      }
+      const bool faceSelected =
+          tintFaces && f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f] != 0;
+      const Vec3 color = faceSelected ? Lerp(object.material.color, accent, 0.55f) : object.material.color;
+      const Vec3& fn = faceNormals[f];
       const int baseVertex = static_cast<int>(surfaceVertices.size() / 11);
+      std::vector<int> localCorner(n);
       for (int i = 0; i < n; ++i) {
         const int v = face.v[i];
-        Vec3 normalSum{0.0f, 0.0f, 0.0f};
-        for (int g : topo.vertexFaces[v]) {
-          if (Dot(faceNormals[f], faceNormals[g]) >= objectCosLimit) normalSum += faceNormals[g];
-        }
-        const Vec3 localNormal = LengthSq(normalSum) > 1.0e-10f ? Normalize(normalSum) : faceNormals[f];
-        const Vec3 wp = WorldPoint(object, eval.positions[v]);
-        const Vec3 wn = WorldNormal(object, localNormal);
-        surfaceVertices.push_back(wp.x);
-        surfaceVertices.push_back(wp.y);
-        surfaceVertices.push_back(wp.z);
-        surfaceVertices.push_back(wn.x);
-        surfaceVertices.push_back(wn.y);
-        surfaceVertices.push_back(wn.z);
-        surfaceVertices.push_back(color.x);
-        surfaceVertices.push_back(color.y);
-        surfaceVertices.push_back(color.z);
-        surfaceVertices.push_back(object.material.roughness);
-        surfaceVertices.push_back(object.material.metalness);
-      }
-      const auto tris = TriangulateFace(eval, f);
-      for (const auto& tri : tris) {
-        int corner[3] = {-1, -1, -1};
-        for (int k = 0; k < 3; ++k) {
-          for (int i = 0; i < n; ++i) {
-            if (face.v[i] == tri[k]) {
-              corner[k] = i;
-              break;
-            }
+        int surfaceIndex = -1;
+        if (smoothAllowed && v >= 0 && v < vertCount) {
+          const Vec3& vn = vertexNormals[v];
+          if (LengthSq(vn) > 0.5f && Dot(fn, vn) >= objectCosLimit) {
+            int& slot = faceSelected ? smoothSelected[v] : smoothPlain[v];
+            if (slot < 0) slot = emitVertex(eval.positions[v], vn, color);
+            surfaceIndex = slot;
           }
         }
-        if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) continue;
-        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + corner[0]));
-        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + corner[1]));
-        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + corner[2]));
+        if (surfaceIndex < 0) surfaceIndex = emitVertex(eval.positions[v], fn, color);
+        localCorner[i] = surfaceIndex - baseVertex;
+      }
+      auto pushTri = [&](int a, int b, int c) {
+        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[a]));
+        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[b]));
+        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[c]));
+      };
+      if (n == 3) {
+        pushTri(0, 1, 2);
+      } else if (n == 4) {
+        bool convex = true;
+        for (int i = 0; i < 4 && convex; ++i) {
+          const Vec3& a = eval.positions[face.v[i]];
+          const Vec3& b = eval.positions[face.v[(i + 1) % 4]];
+          const Vec3& c = eval.positions[face.v[(i + 2) % 4]];
+          if (Dot(Cross(b - a, c - b), fn) <= 0.0f) convex = false;
+        }
+        if (convex) {
+          pushTri(0, 1, 2);
+          pushTri(0, 2, 3);
+        } else {
+          for (const auto& tri : TriangulateFace(eval, f)) {
+            int corner[3] = {-1, -1, -1};
+            for (int k = 0; k < 3; ++k) {
+              for (int i = 0; i < n; ++i) {
+                if (face.v[i] == tri[k]) {
+                  corner[k] = i;
+                  break;
+                }
+              }
+            }
+            if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) continue;
+            pushTri(corner[0], corner[1], corner[2]);
+          }
+        }
+      } else {
+        for (const auto& tri : TriangulateFace(eval, f)) {
+          int corner[3] = {-1, -1, -1};
+          for (int k = 0; k < 3; ++k) {
+            for (int i = 0; i < n; ++i) {
+              if (face.v[i] == tri[k]) {
+                corner[k] = i;
+                break;
+              }
+            }
+          }
+          if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) continue;
+          pushTri(corner[0], corner[1], corner[2]);
+        }
       }
     }
   }
@@ -2189,9 +2347,19 @@ void Document::BuildLines() {
     lineVertices.push_back(color[2]);
     lineVertices.push_back(color[3]);
   };
+  const int meshFaces = obj->mesh.FaceCount();
+  const int meshVerts = obj->mesh.VertexCount();
+  const bool heavy = meshFaces > 120000;
   if (state.mode == SelectionMode::Object) {
-    const Mesh eval = EvaluateObject(*obj, &state.objects);
-    if (eval.faces.empty()) return;
+    if (heavy) return;
+    Mesh evalStorage;
+    const Mesh* evalPtr = &obj->mesh;
+    if (obj->HasEnabledModifiers()) {
+      evalStorage = EvaluateObject(*obj, &state.objects);
+      evalPtr = &evalStorage;
+    }
+    const Mesh& eval = *evalPtr;
+    if (eval.faces.empty() || eval.FaceCount() > 120000) return;
     const Topology topo = BuildTopology(eval);
     const Vec3 eye = camera.Eye();
     for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
@@ -2215,6 +2383,38 @@ void Document::BuildLines() {
       if (!silhouette) continue;
       pushWorld(WorldPoint(*obj, eval.positions[edge.a]), accent);
       pushWorld(WorldPoint(*obj, eval.positions[edge.b]), accent);
+    }
+    return;
+  }
+  if (heavy) {
+    // On very dense meshes only the selected elements get overlay lines, which keeps
+    // selection feedback while avoiding millions of wire vertices.
+    constexpr size_t kMaxOverlayLineVerts = 600000;
+    auto room = [&]() { return lineVertices.size() < kMaxOverlayLineVerts * 7; };
+    if (state.mode == SelectionMode::Edge) {
+      for (uint64_t key : state.sel.edges) {
+        if (!room()) break;
+        const int a = static_cast<int>(key >> 32);
+        const int b = static_cast<int>(key & 0xFFFFFFFFu);
+        if (a < 0 || b < 0 || a >= meshVerts || b >= meshVerts) continue;
+        pushWorld(WorldPoint(*obj, obj->mesh.positions[a]), accent);
+        pushWorld(WorldPoint(*obj, obj->mesh.positions[b]), accent);
+      }
+    } else if (state.mode == SelectionMode::Face) {
+      const float soft[4] = {1.0f, 0.45f, 0.12f, 0.85f};
+      const int limit = std::min(meshFaces, static_cast<int>(state.sel.faces.size()));
+      for (int f = 0; f < limit && room(); ++f) {
+        if (!state.sel.faces[f]) continue;
+        const Face& face = obj->mesh.faces[f];
+        const int n = static_cast<int>(face.v.size());
+        for (int i = 0; i < n && room(); ++i) {
+          const int a = face.v[i];
+          const int b = face.v[(i + 1) % n];
+          if (a < 0 || b < 0 || a >= meshVerts || b >= meshVerts) continue;
+          pushWorld(WorldPoint(*obj, obj->mesh.positions[a]), soft);
+          pushWorld(WorldPoint(*obj, obj->mesh.positions[b]), soft);
+        }
+      }
     }
     return;
   }
@@ -2244,9 +2444,8 @@ void Document::BuildPoints() {
   const Object* obj = ActiveObject();
   if (!obj || !obj->visible || state.mode != SelectionMode::Vertex) return;
   SyncSelectionCounts();
-  for (int v = 0; v < obj->mesh.VertexCount(); ++v) {
+  auto pushPoint = [&](int v, bool selected) {
     const Vec3 wp = WorldPoint(*obj, obj->mesh.positions[v]);
-    const bool selected = state.sel.verts[v] != 0;
     pointVertices.push_back(wp.x);
     pointVertices.push_back(wp.y);
     pointVertices.push_back(wp.z);
@@ -2263,7 +2462,17 @@ void Document::BuildPoints() {
       pointVertices.push_back(0.95f);
       pointVertices.push_back(5.0f);
     }
+  };
+  const int count = obj->mesh.VertexCount();
+  if (count > 60000) {
+    constexpr size_t kMaxHeavyPoints = 40000;
+    const int limit = std::min(count, static_cast<int>(state.sel.verts.size()));
+    for (int v = 0; v < limit && pointVertices.size() < kMaxHeavyPoints * 8; ++v) {
+      if (state.sel.verts[v]) pushPoint(v, true);
+    }
+    return;
   }
+  for (int v = 0; v < count; ++v) pushPoint(v, state.sel.verts[v] != 0);
 }
 
 void Document::BuildOverlay() {
@@ -2465,13 +2674,29 @@ std::string Document::SceneJson() const {
   int faces = 0;
   int tris = 0;
   if (obj) {
-    const Topology topo = BuildTopology(obj->mesh);
     verts = obj->mesh.VertexCount();
-    edges = static_cast<int>(topo.edges.size());
     faces = obj->mesh.FaceCount();
-    tris = CountTriangles(obj->mesh);
+    uint64_t sig = revision * 1099511628211ull + static_cast<uint64_t>(state.objects.size()) * 131ull +
+                   static_cast<uint64_t>(state.active + 2) * 977ull;
+    for (const Object& o : state.objects) {
+      sig = sig * 1315423911ull + static_cast<uint64_t>(o.mesh.positions.size()) * 73856093ull +
+            static_cast<uint64_t>(o.mesh.faces.size()) * 19349663ull;
+      for (const Face& f : o.mesh.faces) sig += static_cast<uint64_t>(f.v.size());
+    }
+    if (!statsCached || statsSig != sig) {
+      statsSig = sig;
+      statsCached = true;
+      statsEdges = CountEdgesFast(obj->mesh);
+      statsTris = CountTriangles(obj->mesh);
+    }
+    edges = statsEdges;
+    tris = statsTris;
   }
-  out << "\"verts\":" << verts << ",\"edges\":" << edges << ",\"faces\":" << faces << ",\"tris\":" << tris;
+  const size_t mem = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
+                     surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
+                     pointVertices.capacity() * sizeof(float);
+  out << "\"verts\":" << verts << ",\"edges\":" << edges << ",\"faces\":" << faces << ",\"tris\":" << tris
+      << ",\"mem\":" << static_cast<unsigned long long>(mem);
   out << "}}";
   return out.str();
 }
@@ -2481,6 +2706,8 @@ bool Document::SaveProject(const std::string& path) { return WriteProjectFile(*t
 bool Document::LoadProject(const std::string& path) {
   if (!ReadProjectFile(*this, path)) return false;
   session.active = false;
+  InvalidateStatsCache();
+  lastError.clear();
   return true;
 }
 
@@ -2494,17 +2721,27 @@ bool Document::ExportModel(const std::string& path, int format) {
 }
 
 bool Document::ImportModel(const std::string& path, int format) {
-  const DocumentState before = state;
+  lastError.clear();
+  DocumentState before = state;
   bool ok = false;
-  if (format == 0) ok = ImportOBJFile(*this, path);
-  else if (format == 1) ok = ImportSTLFile(*this, path);
-  else if (format == 2) ok = ImportGLBFile(*this, path);
-  else if (format == 3) ok = ImportGLTFFile(*this, path);
+  try {
+    if (format == 0) ok = ImportOBJFile(*this, path);
+    else if (format == 1) ok = ImportSTLFile(*this, path);
+    else if (format == 2) ok = ImportGLBFile(*this, path);
+    else if (format == 3) ok = ImportGLTFFile(*this, path);
+  } catch (const std::bad_alloc&) {
+    ok = false;
+    lastError = "Memória insuficiente para importar este modelo";
+  } catch (const std::exception&) {
+    ok = false;
+    if (lastError.empty()) lastError = "Falha inesperada ao ler o arquivo";
+  }
   if (ok) {
     PushUndo(before, "Importar modelo");
     FrameAll();
   } else {
-    state = before;
+    state = std::move(before);
+    if (lastError.empty()) lastError = "Não foi possível ler o arquivo. Use OBJ, STL, GLB ou GLTF";
   }
   return ok;
 }

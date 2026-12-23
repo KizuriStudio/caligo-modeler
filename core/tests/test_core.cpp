@@ -910,6 +910,86 @@ void TestGltfImport() {
   }
 }
 
+void TestHeavyMeshesAndErrors() {
+  // Smooth shading shares one surface vertex per mesh vertex.
+  {
+    Document doc;
+    doc.state.objects[0].mesh = MakeSphere(0.5f, 32, 16);
+    doc.state.objects[0].shading = 2;
+    doc.BuildSurface();
+    Check(doc.surfaceVertices.size() / 11 == static_cast<size_t>(doc.state.objects[0].mesh.VertexCount()),
+          "smooth surface shares mesh vertices");
+    Check(doc.surfaceIndices.size() % 3 == 0 && !doc.surfaceIndices.empty(), "smooth surface has indices");
+    doc.state.objects[0].shading = 0;
+    doc.BuildSurface();
+    Check(doc.surfaceVertices.size() > static_cast<size_t>(doc.state.objects[0].mesh.VertexCount()) * 2,
+          "flat surface expands to one vertex per corner");
+  }
+  // Auto smooth keeps cube faces flat and tint keeps the same count.
+  {
+    Document doc;
+    doc.BuildSurface();
+    Check(doc.surfaceVertices.size() / 11 == 24, "auto smooth cube has 24 surface vertices");
+    Check(doc.surfaceIndices.size() == 36, "auto smooth cube has 12 triangles");
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    doc.BuildSurface();
+    Check(doc.surfaceVertices.size() / 11 == 24, "selected face tint keeps flat cube count");
+    doc.state.objects[0].shading = 2;
+    doc.BuildSurface();
+    const size_t tinted = doc.surfaceVertices.size() / 11;
+    Check(tinted == 8 + 4, "face tint duplicates smooth vertices only for the selected face");
+    doc.state.sel.faces[4] = 0;
+    doc.BuildSurface();
+    Check(doc.surfaceVertices.size() / 11 == 8, "smooth cube uses eight shared vertices");
+  }
+  // Large grid mesh: surface stays compact and overlays are dropped or limited.
+  {
+    Document doc;
+    Mesh grid;
+    const int n = 350;
+    grid.positions.reserve(static_cast<size_t>(n + 1) * (n + 1));
+    for (int z = 0; z <= n; ++z) {
+      for (int x = 0; x <= n; ++x) grid.positions.push_back({x * 0.01f, 0.0f, z * 0.01f});
+    }
+    grid.faces.reserve(static_cast<size_t>(n) * n);
+    for (int z = 0; z < n; ++z) {
+      for (int x = 0; x < n; ++x) {
+        const int a = z * (n + 1) + x;
+        grid.faces.push_back(Face{{a, a + n + 1, a + n + 2, a + 1}});
+      }
+    }
+    doc.state.objects[0].mesh = std::move(grid);
+    doc.SetMode(SelectionMode::Face);
+    doc.BuildSurface();
+    Check(doc.surfaceVertices.size() / 11 <= static_cast<size_t>(n + 1) * (n + 1),
+          "large grid surface stays indexed");
+    Check(doc.surfaceIndices.size() == static_cast<size_t>(n) * n * 6, "large grid triangulates every quad");
+    doc.BuildLines();
+    Check(doc.lineVertices.empty(), "large mesh hides unselected wire overlay");
+    doc.state.sel.faces[0] = 1;
+    doc.BuildLines();
+    Check(doc.lineVertices.size() == 4 * 2 * 7, "large mesh draws selected face outline");
+    doc.SetMode(SelectionMode::Vertex);
+    doc.ClearSelection();
+    doc.BuildPoints();
+    Check(doc.pointVertices.empty(), "large mesh hides vertex points without selection");
+    doc.state.sel.verts[3] = 1;
+    doc.BuildPoints();
+    Check(doc.pointVertices.size() == 8, "large mesh draws selected vertex point");
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"mem\":") != std::string::npos, "scene json reports memory estimate");
+    Check(doc.EstimateStateBytes() > 100000, "memory estimate grows with mesh size");
+  }
+  // Import failure reports a readable error instead of throwing.
+  {
+    Document doc;
+    Check(!doc.ImportModel("/tmp/caligo_missing_file_xyz.glb", 2), "missing glb import fails");
+    Check(!doc.LastError().empty(), "failed import sets last error");
+    Check(doc.state.objects.size() == 1, "failed import leaves scene untouched");
+  }
+}
+
 void TestPartialBevel() {
   auto volume = [](const Mesh& mesh) {
     float total = 0.0f;
@@ -1185,6 +1265,7 @@ int main() {
   TestBooleanBridgeAndClip();
   TestBisect();
   TestPartialBevel();
+  TestHeavyMeshesAndErrors();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

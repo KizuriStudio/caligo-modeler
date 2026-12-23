@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,6 +83,7 @@ enum class ValueOp {
 
 @Composable
 fun EditorScreen(vm: EditorViewModel) {
+    var showSplash by remember { mutableStateOf(true) }
     var marquee by remember { mutableStateOf<MarqueeRect?>(null) }
     var showAbout by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
@@ -342,6 +344,20 @@ fun EditorScreen(vm: EditorViewModel) {
             }
             HDivider()
             StatusBar(vm = vm)
+        }
+
+        val importing = vm.importState
+        if (importing != null) {
+            ImportOverlay(text = importing)
+        }
+
+        if (showSplash) {
+            StartupSplash(
+                onFinished = {
+                    showSplash = false
+                    vm.consumeStartupMessage()?.let { vm.showMessage(it) }
+                }
+            )
         }
     }
 
@@ -1715,10 +1731,87 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.10.0-dev",
+            text = "Caligo Modeler 0.11.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1
         )
+    }
+}
+
+@Composable
+private fun ImportOverlay(text: String) {
+    var phase by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        val start = withFrameNanos { it }
+        while (true) {
+            val now = withFrameNanos { it }
+            val elapsed = (now - start) / 1_000_000_000f
+            phase = (elapsed % 1.15f) / 1.15f
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Kz.Ink.copy(alpha = 0.88f))
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        event.changes.forEach { it.consume() }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .width(280.dp)
+                .background(Kz.Panel, FlatShape)
+                .border(1.dp, Kz.BorderStrong, FlatShape)
+                .padding(horizontal = 18.dp, vertical = 16.dp)
+        ) {
+            Text(
+                text = "IMPORTANDO MODELO",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = PlexMono,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = Kz.Ember,
+                letterSpacing = 1.5.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Kz.Paper,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+            ) {
+                drawRect(color = Kz.BorderStrong)
+                val segment = size.width * 0.34f
+                val x = (size.width - segment) * phase
+                drawRect(
+                    color = Kz.Ember,
+                    topLeft = Offset(x, 0f),
+                    size = Size(segment, size.height)
+                )
+            }
+            Spacer(modifier = Modifier.height(9.dp))
+            Text(
+                text = "Modelos grandes podem levar alguns segundos. O aplicativo continua respondendo.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }

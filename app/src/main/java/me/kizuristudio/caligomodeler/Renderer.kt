@@ -466,53 +466,41 @@ void main() {
         surfaceIndexCount = 0
         lineVertexCount = 0
         pointVertexCount = 0
+        overlayVertexCount = 0
 
-        if (packet.surfaceVerts.isNotEmpty() && packet.surfaceIndices.isNotEmpty()) {
+        val surfaceVerts = packet.surfaceVerts
+        val surfaceIndices = packet.surfaceIndices
+        if (surfaceVerts.remaining() > 0 && surfaceIndices.remaining() > 0) {
+            val vb = surfaceVerts.duplicate()
+            vb.position(0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
-            GLES30.glBufferData(
-                GLES30.GL_ARRAY_BUFFER,
-                packet.surfaceVerts.size * 4,
-                floatBuffer(packet.surfaceVerts),
-                GLES30.GL_STATIC_DRAW
-            )
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, vb.remaining(), vb, GLES30.GL_STATIC_DRAW)
+            val ib = surfaceIndices.duplicate()
+            ib.position(0)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
-            GLES30.glBufferData(
-                GLES30.GL_ELEMENT_ARRAY_BUFFER,
-                packet.surfaceIndices.size * 4,
-                intBuffer(packet.surfaceIndices),
-                GLES30.GL_STATIC_DRAW
-            )
-            surfaceIndexCount = packet.surfaceIndices.size
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, ib.remaining(), ib, GLES30.GL_STATIC_DRAW)
+            surfaceIndexCount = surfaceIndices.remaining() / 4
         }
-        if (packet.lines.isNotEmpty()) {
+        if (packet.lines.remaining() > 0) {
+            val lb = packet.lines.duplicate()
+            lb.position(0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lineVbo)
-            GLES30.glBufferData(
-                GLES30.GL_ARRAY_BUFFER,
-                packet.lines.size * 4,
-                floatBuffer(packet.lines),
-                GLES30.GL_DYNAMIC_DRAW
-            )
-            lineVertexCount = packet.lines.size / 7
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, lb.remaining(), lb, GLES30.GL_DYNAMIC_DRAW)
+            lineVertexCount = packet.lines.remaining() / (7 * 4)
         }
-        if (packet.points.isNotEmpty()) {
+        if (packet.points.remaining() > 0) {
+            val pb = packet.points.duplicate()
+            pb.position(0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, pointVbo)
-            GLES30.glBufferData(
-                GLES30.GL_ARRAY_BUFFER,
-                packet.points.size * 4,
-                floatBuffer(packet.points),
-                GLES30.GL_DYNAMIC_DRAW
-            )
-            pointVertexCount = packet.points.size / 8
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, pb.remaining(), pb, GLES30.GL_DYNAMIC_DRAW)
+            pointVertexCount = packet.points.remaining() / (8 * 4)
         }
-        if (packet.overlay.isNotEmpty()) {
+        if (packet.overlay.remaining() > 0) {
+            val ob = packet.overlay.duplicate()
+            ob.position(0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, overlayVbo)
-            GLES30.glBufferData(
-                GLES30.GL_ARRAY_BUFFER,
-                packet.overlay.size * 4,
-                floatBuffer(packet.overlay),
-                GLES30.GL_DYNAMIC_DRAW
-            )
-            overlayVertexCount = packet.overlay.size / 7
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, ob.remaining(), ob, GLES30.GL_DYNAMIC_DRAW)
+            overlayVertexCount = packet.overlay.remaining() / (7 * 4)
         }
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -811,12 +799,6 @@ void main() {
     private fun floatBuffer(data: FloatArray, count: Int = data.size) =
         ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().apply {
             put(data, 0, count)
-            position(0)
-        }
-
-    private fun intBuffer(data: IntArray): java.nio.IntBuffer =
-        ByteBuffer.allocateDirect(data.size * 4).order(ByteOrder.nativeOrder()).asIntBuffer().apply {
-            put(data)
             position(0)
         }
 

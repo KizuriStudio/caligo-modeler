@@ -1863,10 +1863,12 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         listOf(
                             "Arquivo > Salvar guarda o projeto no aparelho e ele aparece na aba Arquivo do painel.",
                             "Importar modelo aceita OBJ, STL, GLB e GLTF (com buffers embutidos). O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
+                            "A importação roda em segundo plano com aviso de progresso. Arquivos acima de 384 MB, malhas com mais de 2 milhões de vértices ou 1,5 milhão de triângulos são recusados com um aviso claro, sem fechar o aplicativo.",
                             "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
                             "Exportar PNG do viewport grava uma imagem da cena em Downloads/CaligoModeler, sem o gizmo.",
                             "O menu Editar mostra os últimos passos do histórico para voltar ou avançar vários de uma vez.",
-                            "Alterações não salvas são gravadas automaticamente. Se o aplicativo fechar, a sessão é recuperada na próxima abertura."
+                            "Alterações não salvas são gravadas automaticamente. Se o aplicativo fechar, a sessão é recuperada na próxima abertura.",
+                            "Em cenas muito pesadas o autosave automático é pausado para não travar o aparelho; salve o projeto manualmente em Arquivo > Salvar. Autosaves enormes ou corrompidos são descartados na abertura."
                         )
                     )
                     HelpBlock(
@@ -1921,7 +1923,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.10.0-dev",
+                        text = "Caligo Modeler 0.11.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )

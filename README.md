@@ -25,7 +25,16 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.10
+## Recursos da versão 0.11
+
+- Animação de abertura própria do Caligo Modeler: grade em perspectiva, cubo wireframe montado aresta por aresta com vértices, anéis de gizmo e assinatura Kizuri Studio. Toca em toda abertura do aplicativo, não pode ser pulada por toque ou botão voltar e respeita a escala de animação do sistema (0 mostra o quadro final por um instante).
+- Importação de modelos em segundo plano com aviso de progresso em tela cheia, sem congelar a interface.
+- Limites seguros de importação: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo e mantém a cena atual, sem fechar.
+- Leitura de GLB e GLTF com streaming de blocos direto do disco e leitura direta de acessores, reduzindo cópias na memória; limite de buffers e JSON validado antes de alocar.
+- Renderização de malhas densas com superfície indexada e vértices suavizados compartilhados; em malhas muito densas, linhas de wireframe, silhuetas e pontos são limitados à seleção para manter a navegação fluida.
+- Buffers de renderização entregues em ByteBuffers diretos entre o núcleo C++ e o OpenGL, sem cópias intermediárias em arrays Java.
+- Autosave protegido: pausado em cenas pesadas e durante importações, limite de 96 MB na recuperação e descarte de autosaves grandes ou corrompidos para o aplicativo nunca travar na tela inicial. Pilha de desfazer limitada em quantidade e memória.
+- Avisos de erro de importação, leitura e gravação em português no núcleo C++, sem encerrar o aplicativo por falta de memória.
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.

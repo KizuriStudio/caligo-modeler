@@ -1,5 +1,8 @@
 #include <jni.h>
 
+#include <cstring>
+#include <exception>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -13,18 +16,29 @@ Document* Get(jlong handle) { return reinterpret_cast<Document*>(static_cast<uin
 
 jlong Put(Document* doc) { return static_cast<jlong>(reinterpret_cast<uintptr_t>(doc)); }
 
-jfloatArray ToFloats(JNIEnv* env, const std::vector<float>& values) {
-  jfloatArray arr = env->NewFloatArray(static_cast<jsize>(values.size()));
-  if (arr && !values.empty()) env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(values.size()), values.data());
-  return arr;
+jobject MakeDirectBuffer(JNIEnv* env, const void* data, size_t bytes) {
+  jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
+  if (!bufferClass) return nullptr;
+  jmethodID allocate = env->GetStaticMethodID(bufferClass, "allocateDirect", "(I)Ljava/nio/ByteBuffer;");
+  if (!allocate) return nullptr;
+  jobject buffer = env->CallStaticObjectMethod(bufferClass, allocate, static_cast<jint>(bytes));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return nullptr;
+  }
+  if (buffer && bytes > 0 && data) {
+    void* dst = env->GetDirectBufferAddress(buffer);
+    if (dst) std::memcpy(dst, data, bytes);
+  }
+  return buffer;
 }
 
-jintArray ToInts(JNIEnv* env, const std::vector<uint32_t>& values) {
-  jintArray arr = env->NewIntArray(static_cast<jsize>(values.size()));
-  if (arr && !values.empty()) {
-    env->SetIntArrayRegion(arr, 0, static_cast<jsize>(values.size()), reinterpret_cast<const jint*>(values.data()));
-  }
-  return arr;
+template <typename T>
+jobject TakeDirectBuffer(JNIEnv* env, std::vector<T>& values) {
+  const size_t bytes = values.size() * sizeof(T);
+  jobject buffer = MakeDirectBuffer(env, values.empty() ? nullptr : values.data(), bytes);
+  std::vector<T>().swap(values);
+  return buffer;
 }
 
 std::string ToStd(JNIEnv* env, jstring value) {
@@ -523,37 +537,40 @@ JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getSce
   return env->NewStringUTF(json.c_str());
 }
 
-JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildSurface(JNIEnv* env, jobject,
-                                                                                           jlong handle) {
+JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildRenderBuffers(JNIEnv* env, jobject,
+                                                                                                    jlong handle) {
   Document* doc = Get(handle);
-  doc->BuildSurface();
-  return ToFloats(env, doc->surfaceVertices);
+  jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
+  if (!bufferClass) return nullptr;
+  jobjectArray result = env->NewObjectArray(5, bufferClass, nullptr);
+  if (!result) return nullptr;
+  try {
+    doc->BuildSurface();
+    env->SetObjectArrayElement(result, 0, TakeDirectBuffer(env, doc->surfaceVertices));
+    env->SetObjectArrayElement(result, 1, TakeDirectBuffer(env, doc->surfaceIndices));
+    doc->BuildLines();
+    env->SetObjectArrayElement(result, 2, TakeDirectBuffer(env, doc->lineVertices));
+    doc->BuildPoints();
+    env->SetObjectArrayElement(result, 3, TakeDirectBuffer(env, doc->pointVertices));
+    doc->BuildOverlay();
+    env->SetObjectArrayElement(result, 4, TakeDirectBuffer(env, doc->overlayVertices));
+  } catch (const std::bad_alloc&) {
+    doc->lastError = "Mem\u00f3ria insuficiente para preparar a cena";
+    return nullptr;
+  } catch (const std::exception&) {
+    doc->lastError = "Falha ao preparar os dados da cena";
+    return nullptr;
+  } catch (...) {
+    doc->lastError = "Falha ao preparar os dados da cena";
+    return nullptr;
+  }
+  return result;
 }
 
-JNIEXPORT jintArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildSurfaceIndices(JNIEnv* env, jobject,
-                                                                                                 jlong handle) {
-  return ToInts(env, Get(handle)->surfaceIndices);
-}
-
-JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildLines(JNIEnv* env, jobject,
-                                                                                         jlong handle) {
-  Document* doc = Get(handle);
-  doc->BuildLines();
-  return ToFloats(env, doc->lineVertices);
-}
-
-JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildPoints(JNIEnv* env, jobject,
-                                                                                          jlong handle) {
-  Document* doc = Get(handle);
-  doc->BuildPoints();
-  return ToFloats(env, doc->pointVertices);
-}
-
-JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildOverlay(JNIEnv* env, jobject,
-                                                                                            jlong handle) {
-  Document* doc = Get(handle);
-  doc->BuildOverlay();
-  return ToFloats(env, doc->overlayVertices);
+JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getLastError(JNIEnv* env, jobject,
+                                                                                        jlong handle) {
+  const std::string& error = Get(handle)->LastError();
+  return env->NewStringUTF(error.c_str());
 }
 
 JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getPivot(JNIEnv* env, jobject,
@@ -570,12 +587,21 @@ JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_ge
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_saveProject(JNIEnv* env, jobject,
                                                                                        jlong handle, jstring path) {
-  return Get(handle)->SaveProject(ToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+  try {
+    return Get(handle)->SaveProject(ToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::bad_alloc&) {
+    return JNI_FALSE;
+  }
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_loadProject(JNIEnv* env, jobject,
                                                                                        jlong handle, jstring path) {
-  return Get(handle)->LoadProject(ToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+  try {
+    return Get(handle)->LoadProject(ToStd(env, path)) ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::bad_alloc&) {
+    Get(handle)->lastError = "Mem\u00f3ria insuficiente para abrir o projeto";
+    return JNI_FALSE;
+  }
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_exportModel(JNIEnv* env, jobject,
@@ -587,7 +613,15 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_expor
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_importModel(JNIEnv* env, jobject,
                                                                                         jlong handle, jstring path,
                                                                                         jint format) {
-  return Get(handle)->ImportModel(ToStd(env, path), format) ? JNI_TRUE : JNI_FALSE;
+  try {
+    return Get(handle)->ImportModel(ToStd(env, path), format) ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::bad_alloc&) {
+    Get(handle)->lastError = "Mem\u00f3ria insuficiente para importar este modelo";
+    return JNI_FALSE;
+  } catch (...) {
+    Get(handle)->lastError = "Falha inesperada ao importar o modelo";
+    return JNI_FALSE;
+  }
 }
 
 }  // extern "C"

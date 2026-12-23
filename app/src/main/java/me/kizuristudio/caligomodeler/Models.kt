@@ -1,6 +1,7 @@
 package me.kizuristudio.caligomodeler
 
 import org.json.JSONObject
+import java.nio.ByteBuffer
 
 const val TOOL_SELECT = 0
 const val TOOL_MOVE = 1
@@ -64,8 +65,11 @@ data class StatsUi(
     val verts: Int = 0,
     val edges: Int = 0,
     val faces: Int = 0,
-    val tris: Int = 0
+    val tris: Int = 0,
+    val mem: Long = 0L
 )
+
+val EMPTY_BUFFER: ByteBuffer = ByteBuffer.allocateDirect(0)
 
 data class LightUi(
     val name: String = "Luz",
@@ -109,11 +113,11 @@ data class SceneUi(
 
 data class RenderPacket(
     val geometryVersion: Int = 0,
-    val surfaceVerts: FloatArray = FloatArray(0),
-    val surfaceIndices: IntArray = IntArray(0),
-    val lines: FloatArray = FloatArray(0),
-    val points: FloatArray = FloatArray(0),
-    val overlay: FloatArray = FloatArray(0),
+    val surfaceVerts: ByteBuffer = EMPTY_BUFFER,
+    val surfaceIndices: ByteBuffer = EMPTY_BUFFER,
+    val lines: ByteBuffer = EMPTY_BUFFER,
+    val points: ByteBuffer = EMPTY_BUFFER,
+    val overlay: ByteBuffer = EMPTY_BUFFER,
     val lights: List<LightUi> = emptyList(),
     val view: FloatArray = identityMatrix(),
     val proj: FloatArray = identityMatrix(),
@@ -229,7 +233,8 @@ fun parseSceneJson(json: String): SceneUi {
             verts = statsJson?.optInt("verts", 0) ?: 0,
             edges = statsJson?.optInt("edges", 0) ?: 0,
             faces = statsJson?.optInt("faces", 0) ?: 0,
-            tris = statsJson?.optInt("tris", 0) ?: 0
+            tris = statsJson?.optInt("tris", 0) ?: 0,
+            mem = statsJson?.optLong("mem", 0L) ?: 0L
         )
         val undoStack = ArrayList<String>()
         root.optJSONArray("undoStack")?.let { arr ->

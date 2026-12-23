@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import java.io.File
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -79,13 +80,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var revision by mutableIntStateOf(0)
         private set
+    var importState by mutableStateOf<String?>(null)
+        private set
+    var heavyScene by mutableStateOf(false)
+        private set
 
     private var geometryVersion = 0
-    private var surfaceVerts = FloatArray(0)
-    private var surfaceIndices = IntArray(0)
-    private var lines = FloatArray(0)
-    private var points = FloatArray(0)
-    private var overlayLines = FloatArray(0)
+    private var surfaceVerts: ByteBuffer = EMPTY_BUFFER
+    private var surfaceIndices: ByteBuffer = EMPTY_BUFFER
+    private var lines: ByteBuffer = EMPTY_BUFFER
+    private var points: ByteBuffer = EMPTY_BUFFER
+    private var overlayLines: ByteBuffer = EMPTY_BUFFER
+    private var startupMessage: String? = null
+    private var importRunning = false
+    private var pendingViewportW = 0
+    private var pendingViewportH = 0
     private var attachedRenderer: CaligoRenderer? = null
     private var viewM = RenderPacket.identityMatrix()
     private var projM = RenderPacket.identityMatrix()
@@ -99,21 +108,51 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     init {
         val auto = autosaveFile()
-        if (auto.exists() && auto.length() > 0L && NativeBridge.loadProject(handle, auto.absolutePath)) {
-            currentFile = null
-            savedRevision = -1
+        if (auto.exists() && auto.length() > 0L) {
+            if (auto.length() > MAX_AUTOSAVE_BYTES) {
+                // A huge autosave would take too long to load and risk running out of memory on open.
+                auto.delete()
+                startupMessage = "O autosave anterior era grande demais e foi descartado"
+            } else {
+                val loaded = try {
+                    NativeBridge.loadProject(handle, auto.absolutePath)
+                } catch (e: Throwable) {
+                    false
+                }
+                if (loaded) {
+                    currentFile = null
+                    savedRevision = -1
+                } else {
+                    auto.delete()
+                }
+            }
         }
         refresh()
         refreshProjects()
-        if (dirty) showMessage("Sessão anterior recuperada do autosave")
+        if (dirty) startupMessage = "Sessão anterior recuperada do autosave"
+    }
+
+    fun consumeStartupMessage(): String? {
+        val message = startupMessage
+        startupMessage = null
+        return message
     }
 
     override fun onCleared() {
         autosaveHandler.removeCallbacks(autosaveTask)
         if (handle != 0L) {
-            if (dirty) NativeBridge.saveProject(handle, autosaveFile().absolutePath)
-            NativeBridge.destroy(handle)
-            handle = 0L
+            // While a background import is running the native document belongs to that thread.
+            if (!importRunning) {
+                if (dirty && !heavyScene) {
+                    try {
+                        NativeBridge.saveProject(handle, autosaveFile().absolutePath)
+                    } catch (e: Throwable) {
+                        // Closing must never crash because autosave failed.
+                    }
+                }
+                NativeBridge.destroy(handle)
+                handle = 0L
+            }
         }
         super.onCleared()
     }
@@ -125,11 +164,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     // ---- Render packet -----------------------------------------------------
 
     private fun rebuildGeometry() {
-        surfaceVerts = NativeBridge.buildSurface(handle)
-        surfaceIndices = NativeBridge.buildSurfaceIndices(handle)
-        lines = NativeBridge.buildLines(handle)
-        points = NativeBridge.buildPoints(handle)
-        overlayLines = NativeBridge.buildOverlay(handle)
+        val buffers = try {
+            NativeBridge.buildRenderBuffers(handle)
+        } catch (e: Throwable) {
+            null
+        }
+        if (buffers != null && buffers.size >= 5) {
+            surfaceVerts = buffers[0] ?: EMPTY_BUFFER
+            surfaceIndices = buffers[1] ?: EMPTY_BUFFER
+            lines = buffers[2] ?: EMPTY_BUFFER
+            points = buffers[3] ?: EMPTY_BUFFER
+            overlayLines = buffers[4] ?: EMPTY_BUFFER
+        } else {
+            surfaceVerts = EMPTY_BUFFER
+            surfaceIndices = EMPTY_BUFFER
+            lines = EMPTY_BUFFER
+            points = EMPTY_BUFFER
+            overlayLines = EMPTY_BUFFER
+            showMessage("Memória insuficiente para exibir a cena inteira")
+        }
         geometryVersion++
     }
 
@@ -168,15 +221,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         revision = scene.revision
         val nowDirty = revision != savedRevision
         dirty = nowDirty
+        heavyScene = scene.stats.tris > 300000 || scene.stats.mem > 64L * 1024L * 1024L
         autosaveHandler.removeCallbacks(autosaveTask)
-        if (nowDirty) autosaveHandler.postDelayed(autosaveTask, 1500)
+        if (nowDirty && !heavyScene) autosaveHandler.postDelayed(autosaveTask, 1500)
     }
 
     private fun autosaveFile(): File = File(getApplication<Application>().filesDir, "autosave.caligo")
 
     private fun writeAutosave() {
-        if (!dirty || handle == 0L) return
-        NativeBridge.saveProject(handle, autosaveFile().absolutePath)
+        if (!dirty || handle == 0L || heavyScene || importRunning) return
+        try {
+            NativeBridge.saveProject(handle, autosaveFile().absolutePath)
+        } catch (e: Throwable) {
+            // Autosave is best effort; keep editing even if the write fails.
+        }
     }
 
     private fun clearAutosave() {
@@ -251,6 +309,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (width <= 1 || height <= 1) return
         viewportW = width
         viewportH = height
+        if (importRunning) {
+            pendingViewportW = width
+            pendingViewportH = height
+            return
+        }
         NativeBridge.setViewport(handle, width, height)
         rebuildView()
     }
@@ -1310,6 +1373,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun importFromUri(uri: Uri) {
+        if (importRunning) {
+            showMessage("Aguarde a importação atual terminar")
+            return
+        }
         val app = getApplication<Application>()
         val resolver = app.contentResolver
         var displayName = "importado"
@@ -1343,22 +1410,90 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val baseName = sanitizeName(displayName.substringBeforeLast('.')).ifEmpty { "importado" }
         val tmp = File(app.cacheDir, "$baseName.$ext")
-        try {
-            resolver.openInputStream(uri)?.use { input ->
-                tmp.outputStream().use { output -> input.copyTo(output) }
-            } ?: throw IllegalStateException("não foi possível ler o arquivo")
-            val ok = NativeBridge.importModel(handle, tmp.absolutePath, format)
-            if (ok) {
-                refresh()
-                showMessage("Modelo importado: $displayName")
-            } else {
-                showMessage("Não foi possível importar $displayName")
+        val docHandle = handle
+        importRunning = true
+        importState = "Lendo $displayName"
+        autosaveHandler.removeCallbacks(autosaveTask)
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread {
+            var ok = false
+            var error: String? = null
+            try {
+                var copied = 0L
+                var nextReport = 0L
+                resolver.openInputStream(uri)?.use { input ->
+                    tmp.outputStream().use { output ->
+                        val buffer = ByteArray(256 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            copied += read
+                            if (copied > MAX_IMPORT_BYTES) {
+                                throw IllegalStateException("Arquivo grande demais (limite de 384 MB)")
+                            }
+                            output.write(buffer, 0, read)
+                            if (copied >= nextReport) {
+                                nextReport = copied + 8L * 1024L * 1024L
+                                val mb = copied / (1024L * 1024L)
+                                mainHandler.post {
+                                    if (importRunning) importState = "Lendo $displayName: $mb MB"
+                                }
+                            }
+                        }
+                    }
+                } ?: throw IllegalStateException("Não foi possível ler o arquivo")
+                mainHandler.post {
+                    if (importRunning) importState = "Convertendo malha de $displayName"
+                }
+                ok = NativeBridge.importModel(docHandle, tmp.absolutePath, format)
+                if (!ok) {
+                    error = NativeBridge.getLastError(docHandle).takeIf { it.isNotBlank() }
+                }
+            } catch (e: OutOfMemoryError) {
+                error = "Memória insuficiente para importar este modelo"
+            } catch (e: Exception) {
+                error = e.message ?: "erro desconhecido"
+            } finally {
+                tmp.delete()
             }
-        } catch (e: Exception) {
-            showMessage("Falha ao importar: ${e.message ?: "erro desconhecido"}")
-        } finally {
-            tmp.delete()
-        }
+            val finalOk = ok
+            val finalError = error
+            mainHandler.post {
+                if (handle == 0L || handle != docHandle) {
+                    importRunning = false
+                    importState = null
+                    return@post
+                }
+                if (finalOk) {
+                    try {
+                        importState = "Atualizando a cena"
+                        importRunning = false
+                        if (pendingViewportW > 1 && pendingViewportH > 1) {
+                            NativeBridge.setViewport(handle, pendingViewportW, pendingViewportH)
+                            pendingViewportW = 0
+                            pendingViewportH = 0
+                        }
+                        refresh()
+                    } catch (e: Throwable) {
+                        showMessage("Modelo importado, mas a cena não pôde ser exibida")
+                    } finally {
+                        importRunning = false
+                        importState = null
+                    }
+                    showMessage("Modelo importado: $displayName")
+                } else {
+                    importRunning = false
+                    importState = null
+                    if (pendingViewportW > 1 && pendingViewportH > 1) {
+                        NativeBridge.setViewport(handle, pendingViewportW, pendingViewportH)
+                        pendingViewportW = 0
+                        pendingViewportH = 0
+                        rebuildView()
+                    }
+                    showMessage("Importação falhou: ${finalError ?: "arquivo inválido"}")
+                }
+            }
+        }.start()
     }
 
     fun onboardingDone(): Boolean {
@@ -1376,6 +1511,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
+        private const val MAX_IMPORT_BYTES = 384L * 1024L * 1024L
+        private const val MAX_AUTOSAVE_BYTES = 96L * 1024L * 1024L
+
         fun formatValue(value: Float): String {
             val rounded = Math.round(value * 100f) / 100f
             return if (abs(rounded - rounded.toInt()) < 0.0001f) rounded.toInt().toString() else rounded.toString()

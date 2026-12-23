@@ -13,8 +13,8 @@ android {
         applicationId = "me.kizuristudio.caligomodeler"
         minSdk = 26
         targetSdk = 34
-        versionCode = 10
-        versionName = "0.10.0-dev"
+        versionCode = 11
+        versionName = "0.11.0-dev"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }

@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <memory>
+#include <new>
 #include <sstream>
 #include <unordered_map>
 #include <vector>
@@ -1142,45 +1144,131 @@ bool DecodeDataUri(const std::string& uri, std::vector<uint8_t>& out) {
   return true;
 }
 
+constexpr size_t kMaxImportFileBytes = 384ull * 1024ull * 1024ull;
+constexpr size_t kMaxBufferBytes = 384ull * 1024ull * 1024ull;
+constexpr size_t kMaxJsonBytes = 64ull * 1024ull * 1024ull;
+
 struct GltfContext {
   JValue root;
-  std::vector<std::vector<uint8_t>> buffers;
+  std::vector<std::shared_ptr<std::vector<uint8_t>>> buffers;
 };
 
-bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx) {
-  std::vector<uint8_t> bytes;
-  if (!ReadWholeFile(path, bytes)) return false;
+bool ReadWholeFileLimited(const std::string& path, size_t maxBytes, std::vector<uint8_t>& out) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  in.seekg(0, std::ios::end);
+  const std::streamoff size = in.tellg();
+  if (size < 0 || static_cast<size_t>(size) > maxBytes) return false;
+  in.seekg(0, std::ios::beg);
+  out.resize(static_cast<size_t>(size));
+  if (size > 0) in.read(reinterpret_cast<char*>(out.data()), size);
+  return static_cast<bool>(in) || size == 0;
+}
+
+bool ReadTextFileLimited(const std::string& path, size_t maxBytes, std::string& out) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  in.seekg(0, std::ios::end);
+  const std::streamoff size = in.tellg();
+  if (size < 0 || static_cast<size_t>(size) > maxBytes) return false;
+  in.seekg(0, std::ios::beg);
+  out.resize(static_cast<size_t>(size));
+  if (size > 0) in.read(out.data(), size);
+  return static_cast<bool>(in) || size == 0;
+}
+
+uint32_t ReadLe32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
+         (static_cast<uint32_t>(p[3]) << 24);
+}
+
+// Streams the GLB header and chunks straight from disk so a large binary buffer is
+// never duplicated in memory during loading.
+bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std::string* error) {
   std::string jsonText;
-  std::vector<uint8_t> glbBin;
+  std::shared_ptr<std::vector<uint8_t>> glbBin;
   if (binary) {
-    if (bytes.size() < 20 || std::memcmp(bytes.data(), "glTF", 4) != 0) return false;
-    size_t offset = 12;
-    while (offset + 8 <= bytes.size()) {
-      const uint8_t* h = bytes.data() + offset;
-      const uint32_t chunkLen = static_cast<uint32_t>(h[0]) | (static_cast<uint32_t>(h[1]) << 8) |
-                                (static_cast<uint32_t>(h[2]) << 16) | (static_cast<uint32_t>(h[3]) << 24);
-      const uint32_t chunkType = static_cast<uint32_t>(h[4]) | (static_cast<uint32_t>(h[5]) << 8) |
-                                 (static_cast<uint32_t>(h[6]) << 16) | (static_cast<uint32_t>(h[7]) << 24);
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+      if (error) *error = "Não foi possível abrir o arquivo";
+      return false;
+    }
+    in.seekg(0, std::ios::end);
+    const std::streamoff total = in.tellg();
+    if (total < 20) {
+      if (error) *error = "Arquivo GLB inválido ou incompleto";
+      return false;
+    }
+    if (static_cast<size_t>(total) > kMaxImportFileBytes) {
+      if (error) *error = "Arquivo grande demais (limite de 384 MB)";
+      return false;
+    }
+    in.seekg(0, std::ios::beg);
+    uint8_t header[12] = {};
+    if (!in.read(reinterpret_cast<char*>(header), 12) || std::memcmp(header, "glTF", 4) != 0) {
+      if (error) *error = "Arquivo GLB inválido";
+      return false;
+    }
+    const uint64_t declaredLen = ReadLe32(header + 8);
+    const uint64_t fileLen = static_cast<uint64_t>(total);
+    const uint64_t limit = declaredLen > 0 && declaredLen <= fileLen ? declaredLen : fileLen;
+    uint64_t offset = 12;
+    while (offset + 8 <= limit) {
+      uint8_t ch[8] = {};
+      in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+      if (!in.read(reinterpret_cast<char*>(ch), 8)) break;
+      const uint32_t chunkLen = ReadLe32(ch);
+      const uint32_t chunkType = ReadLe32(ch + 4);
       offset += 8;
-      if (offset + chunkLen > bytes.size()) return false;
+      if (offset + chunkLen > limit) {
+        if (error) *error = "Arquivo GLB corrompido";
+        return false;
+      }
       if (chunkType == 0x4E4F534Au && jsonText.empty()) {
-        jsonText.assign(reinterpret_cast<const char*>(bytes.data() + offset), chunkLen);
-      } else if (chunkType == 0x004E4942u && glbBin.empty()) {
-        glbBin.assign(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
-                      bytes.begin() + static_cast<std::ptrdiff_t>(offset + chunkLen));
+        if (chunkLen > kMaxJsonBytes) {
+          if (error) *error = "Estrutura do GLB grande demais";
+          return false;
+        }
+        jsonText.resize(chunkLen);
+        if (chunkLen > 0 && !in.read(jsonText.data(), static_cast<std::streamsize>(chunkLen))) {
+          if (error) *error = "Falha ao ler a estrutura do GLB";
+          return false;
+        }
+      } else if (chunkType == 0x004E4942u && !glbBin) {
+        if (chunkLen > kMaxBufferBytes) {
+          if (error) *error = "Arquivo grande demais (limite de 384 MB)";
+          return false;
+        }
+        glbBin = std::make_shared<std::vector<uint8_t>>(chunkLen);
+        if (chunkLen > 0 && !in.read(reinterpret_cast<char*>(glbBin->data()), static_cast<std::streamsize>(chunkLen))) {
+          if (error) *error = "Falha ao ler os dados do GLB";
+          return false;
+        }
       }
       offset += chunkLen;
     }
-    if (jsonText.empty()) return false;
+    if (jsonText.empty()) {
+      if (error) *error = "Arquivo GLB sem estrutura JSON";
+      return false;
+    }
   } else {
-    jsonText.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (!ReadTextFileLimited(path, kMaxJsonBytes, jsonText)) {
+      if (error) *error = "Não foi possível ler o arquivo GLTF";
+      return false;
+    }
     if (!jsonText.empty() && static_cast<unsigned char>(jsonText[0]) == 0xEF) {
       if (jsonText.size() >= 3) jsonText.erase(0, 3);
     }
   }
   JParser parser(jsonText);
-  if (!parser.Parse(ctx.root) || ctx.root.kind != JValue::Kind::Object) return false;
-  if (ctx.root.Get("asset") == nullptr) return false;
+  if (!parser.Parse(ctx.root) || ctx.root.kind != JValue::Kind::Object) {
+    if (error) *error = "JSON do GLTF inválido";
+    return false;
+  }
+  if (ctx.root.Get("asset") == nullptr) {
+    if (error) *error = "Arquivo sem cabeçalho glTF";
+    return false;
+  }
   const std::string baseDir = DirName(path);
   const JValue* buffers = ctx.root.Get("buffers");
   if (buffers && buffers->kind == JValue::Kind::Array) {
@@ -1189,20 +1277,39 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx) {
       const JValue& b = buffers->array[i];
       const JValue* uri = b.Get("uri");
       if (uri && uri->kind == JValue::Kind::String && !uri->string.empty()) {
+        auto data = std::make_shared<std::vector<uint8_t>>();
         if (uri->string.rfind("data:", 0) == 0) {
-          if (!DecodeDataUri(uri->string, ctx.buffers[i])) return false;
+          if (uri->string.size() > kMaxBufferBytes * 2) {
+            if (error) *error = "Dados embutidos grandes demais";
+            return false;
+          }
+          if (!DecodeDataUri(uri->string, *data)) {
+            if (error) *error = "Dados embutidos inválidos";
+            return false;
+          }
         } else {
           const std::string rel = UrlDecode(uri->string);
           const std::string full = (rel.size() > 1 && rel[1] == ':') || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))
                                        ? rel
                                        : baseDir + "/" + rel;
-          if (!ReadWholeFile(full, ctx.buffers[i])) return false;
+          if (!ReadWholeFileLimited(full, kMaxBufferBytes, *data)) {
+            if (error) *error = "Não foi possível ler um buffer externo do GLTF";
+            return false;
+          }
         }
+        ctx.buffers[i] = std::move(data);
       } else {
+        if (!glbBin) {
+          if (error) *error = "Buffer do GLB ausente";
+          return false;
+        }
         ctx.buffers[i] = glbBin;
       }
       const double declared = b.Get("byteLength") ? b.Get("byteLength")->Num(-1.0) : -1.0;
-      if (declared > 0.0 && ctx.buffers[i].size() < static_cast<size_t>(declared)) return false;
+      if (declared > 0.0 && ctx.buffers[i]->size() < static_cast<size_t>(declared)) {
+        if (error) *error = "Buffer menor que o declarado no glTF";
+        return false;
+      }
     }
   }
   return true;
@@ -1265,8 +1372,20 @@ int TypeComponents(const std::string& type) {
   return 0;
 }
 
-bool AccessorData(const GltfContext& ctx, int accessorIndex, bool wantIndices, std::vector<double>* out,
-                  int* outComponents) {
+struct AccessorView {
+  const uint8_t* data = nullptr;
+  int64_t start = 0;
+  int64_t stride = 0;
+  int count = 0;
+  int components = 0;
+  int compSize = 0;
+  int componentType = 0;
+  bool normalized = false;
+
+  const uint8_t* Element(int i) const { return data + start + static_cast<int64_t>(i) * stride; }
+};
+
+bool ResolveAccessor(const GltfContext& ctx, int accessorIndex, int wantComponents, AccessorView* out) {
   const JValue* accessors = ctx.root.Get("accessors");
   const JValue* views = ctx.root.Get("bufferViews");
   if (!accessors || !views || accessorIndex < 0 || accessorIndex >= static_cast<int>(accessors->array.size()))
@@ -1276,35 +1395,58 @@ bool AccessorData(const GltfContext& ctx, int accessorIndex, bool wantIndices, s
   if (viewIndex < 0 || viewIndex >= static_cast<int>(views->array.size())) return false;
   const JValue& view = views->array[viewIndex];
   const int bufferIndex = view.Get("buffer") ? view.Get("buffer")->Int(-1) : -1;
-  if (bufferIndex < 0 || bufferIndex >= static_cast<int>(ctx.buffers.size())) return false;
-  const std::vector<uint8_t>& buffer = ctx.buffers[bufferIndex];
+  if (bufferIndex < 0 || bufferIndex >= static_cast<int>(ctx.buffers.size()) || !ctx.buffers[bufferIndex]) return false;
+  const std::vector<uint8_t>& buffer = *ctx.buffers[bufferIndex];
   const int componentType = acc.Get("componentType") ? acc.Get("componentType")->Int(0) : 0;
   const int compSize = ComponentSize(componentType);
   if (compSize <= 0) return false;
   const int components = TypeComponents(acc.Get("type") ? acc.Get("type")->Str() : std::string());
-  if (components <= 0) return false;
-  if (wantIndices && components != 1) return false;
+  if (components <= 0 || (wantComponents > 0 && components != wantComponents)) return false;
   const int count = acc.Get("count") ? acc.Get("count")->Int(0) : 0;
-  if (count < 0 || count > 5000000) return false;
-  const bool normalized = acc.Get("normalized") ? acc.Get("normalized")->Bool(false) : false;
+  if (count <= 0 || count > 12000000) return false;
   const int64_t viewOffset = view.Get("byteOffset") ? static_cast<int64_t>(view.Get("byteOffset")->Num(0.0)) : 0;
   const int64_t accOffset = acc.Get("byteOffset") ? static_cast<int64_t>(acc.Get("byteOffset")->Num(0.0)) : 0;
   int64_t stride = view.Get("byteStride") ? static_cast<int64_t>(view.Get("byteStride")->Num(0.0)) : 0;
-  if (stride <= 0) stride = static_cast<int64_t>(components) * compSize;
+  const int64_t elementBytes = static_cast<int64_t>(components) * compSize;
+  if (stride <= 0) stride = elementBytes;
+  if (stride < elementBytes) return false;
   const int64_t start = viewOffset + accOffset;
-  if (start < 0 || (count > 0 && start + static_cast<int64_t>(count - 1) * stride + components * compSize >
-                                          static_cast<int64_t>(buffer.size()))) {
+  if (start < 0 || start + static_cast<int64_t>(count - 1) * stride + elementBytes > static_cast<int64_t>(buffer.size())) {
     return false;
   }
-  out->assign(static_cast<size_t>(count) * static_cast<size_t>(components), 0.0);
-  for (int i = 0; i < count; ++i) {
-    const uint8_t* base = buffer.data() + start + static_cast<int64_t>(i) * stride;
-    for (int c = 0; c < components; ++c) {
-      (*out)[static_cast<size_t>(i) * components + c] = ReadComponent(base + c * compSize, componentType, normalized);
-    }
-  }
-  if (outComponents) *outComponents = components;
+  out->data = buffer.data();
+  out->start = start;
+  out->stride = stride;
+  out->count = count;
+  out->components = components;
+  out->compSize = compSize;
+  out->componentType = componentType;
+  out->normalized = acc.Get("normalized") ? acc.Get("normalized")->Bool(false) : false;
   return true;
+}
+
+float ReadAccessorFloat(const AccessorView& view, int i, int c) {
+  return static_cast<float>(ReadComponent(view.Element(i) + c * view.compSize, view.componentType, view.normalized));
+}
+
+bool ReadAccessorIndex(const AccessorView& view, int i, uint32_t* out) {
+  const uint8_t* p = view.Element(i);
+  switch (view.componentType) {
+    case 5121: *out = static_cast<uint32_t>(*p); return true;
+    case 5123: {
+      uint16_t v = 0;
+      std::memcpy(&v, p, 2);
+      *out = v;
+      return true;
+    }
+    case 5125: {
+      uint32_t v = 0;
+      std::memcpy(&v, p, 4);
+      *out = v;
+      return true;
+    }
+    default: return false;
+  }
 }
 
 Mat4 NodeLocalMatrix(const JValue& node) {
@@ -1367,61 +1509,121 @@ Material ParseGltfMaterial(const JValue& m) {
   return mat;
 }
 
-bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Mat4& world, Mesh& out) {
+struct ImportBudget {
+  size_t vertices = 0;
+  size_t triangles = 0;
+  size_t maxVertices = 2000000;
+  size_t maxTriangles = 1500000;
+};
+
+bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Mat4& world, Mesh& out,
+                            ImportBudget& budget, bool* tooHeavy) {
   const JValue* attrs = prim.Get("attributes");
   if (!attrs) return false;
   const JValue* posNode = attrs->Get("POSITION");
   if (!posNode) return false;
-  std::vector<double> posData;
-  int posComps = 0;
-  if (!AccessorData(ctx, posNode->Int(-1), false, &posData, &posComps) || posComps != 3) return false;
-  const size_t vertexCount = posData.size() / 3;
+  AccessorView posView;
+  if (!ResolveAccessor(ctx, posNode->Int(-1), 3, &posView)) return false;
+  const size_t vertexCount = static_cast<size_t>(posView.count);
   if (vertexCount == 0) return false;
-  out.positions.reserve(vertexCount);
-  for (size_t i = 0; i < vertexCount; ++i) {
-    const Vec4 p = Mat4MulVec4(world, {static_cast<float>(posData[i * 3]), static_cast<float>(posData[i * 3 + 1]),
-                                       static_cast<float>(posData[i * 3 + 2]), 1.0f});
-    out.positions.push_back({p.x, p.y, p.z});
-  }
-  std::vector<uint32_t> indices;
-  if (const JValue* idxNode = prim.Get("indices")) {
-    std::vector<double> idxData;
-    int idxComps = 0;
-    if (!AccessorData(ctx, idxNode->Int(-1), true, &idxData, &idxComps)) return false;
-    indices.reserve(idxData.size());
-    for (double d : idxData) {
-      if (d < 0.0 || d >= static_cast<double>(vertexCount)) return false;
-      indices.push_back(static_cast<uint32_t>(d + 0.5));
-    }
-  } else {
-    indices.reserve(vertexCount);
-    for (size_t i = 0; i < vertexCount; ++i) indices.push_back(static_cast<uint32_t>(i));
+  if (budget.vertices + vertexCount > budget.maxVertices) {
+    *tooHeavy = true;
+    return false;
   }
   const int mode = prim.Get("mode") ? prim.Get("mode")->Int(4) : 4;
   if (mode != 4 && mode != 5 && mode != 6) return false;
+  AccessorView idxView;
+  const JValue* idxNode = prim.Get("indices");
+  const bool indexed = idxNode != nullptr;
+  if (indexed) {
+    if (!ResolveAccessor(ctx, idxNode->Int(-1), 1, &idxView)) return false;
+    if (idxView.componentType != 5121 && idxView.componentType != 5123 && idxView.componentType != 5125) return false;
+  }
+  const size_t indexCount = indexed ? static_cast<size_t>(idxView.count) : vertexCount;
+  const size_t triCount = mode == 4 ? indexCount / 3 : (indexCount >= 3 ? indexCount - 2 : 0);
+  if (budget.triangles + triCount > budget.maxTriangles) {
+    *tooHeavy = true;
+    return false;
+  }
+  budget.vertices += vertexCount;
+  budget.triangles += triCount;
+  out.positions.resize(vertexCount);
+  for (int i = 0; i < posView.count; ++i) {
+    const Vec3 lp{ReadAccessorFloat(posView, i, 0), ReadAccessorFloat(posView, i, 1), ReadAccessorFloat(posView, i, 2)};
+    const Vec4 p = Mat4MulVec4(world, {lp.x, lp.y, lp.z, 1.0f});
+    out.positions[static_cast<size_t>(i)] = {p.x, p.y, p.z};
+  }
+  out.faces.reserve(triCount);
+  bool badIndex = false;
+  auto indexAt = [&](size_t i, uint32_t* value) -> bool {
+    if (indexed) return ReadAccessorIndex(idxView, static_cast<int>(i), value);
+    *value = static_cast<uint32_t>(i);
+    return true;
+  };
   auto addTri = [&](uint32_t a, uint32_t b, uint32_t c) {
+    if (badIndex) return;
     if (a == b || b == c || a == c) return;
+    if (a >= vertexCount || b >= vertexCount || c >= vertexCount) {
+      badIndex = true;
+      return;
+    }
     out.faces.push_back(Face{{static_cast<int>(a), static_cast<int>(b), static_cast<int>(c)}});
   };
   if (mode == 4) {
-    for (size_t i = 0; i + 2 < indices.size(); i += 3) addTri(indices[i], indices[i + 1], indices[i + 2]);
+    for (size_t i = 0; i + 2 < indexCount && !badIndex; i += 3) {
+      uint32_t a = 0, b = 0, c = 0;
+      if (!indexAt(i, &a) || !indexAt(i + 1, &b) || !indexAt(i + 2, &c)) {
+        badIndex = true;
+        break;
+      }
+      addTri(a, b, c);
+    }
   } else if (mode == 5) {
-    for (size_t i = 0; i + 2 < indices.size(); ++i) {
-      if (i % 2 == 0) addTri(indices[i], indices[i + 1], indices[i + 2]);
-      else addTri(indices[i], indices[i + 2], indices[i + 1]);
+    uint32_t prev2 = 0;
+    uint32_t prev1 = 0;
+    for (size_t i = 0; i < indexCount && !badIndex; ++i) {
+      uint32_t cur = 0;
+      if (!indexAt(i, &cur)) {
+        badIndex = true;
+        break;
+      }
+      if (i >= 2) {
+        if ((i & 1u) == 0) addTri(prev2, prev1, cur);
+        else addTri(prev2, cur, prev1);
+      }
+      prev2 = prev1;
+      prev1 = cur;
     }
   } else {
-    for (size_t i = 1; i + 1 < indices.size(); ++i) addTri(indices[0], indices[i], indices[i + 1]);
+    uint32_t root = 0;
+    uint32_t prev = 0;
+    for (size_t i = 0; i < indexCount && !badIndex; ++i) {
+      uint32_t cur = 0;
+      if (!indexAt(i, &cur)) {
+        badIndex = true;
+        break;
+      }
+      if (i == 0) {
+        root = cur;
+        continue;
+      }
+      if (i >= 2) addTri(root, prev, cur);
+      prev = cur;
+    }
   }
-  WeldVertices(out, 1.0e-5f);
-  CompactMesh(out);
+  if (badIndex || out.faces.empty()) return false;
+  // Welding is only worth its temporary memory on small meshes; glTF meshes are already indexed.
+  if (out.positions.size() <= 100000) {
+    WeldVertices(out, 1.0e-5f);
+    CompactMesh(out);
+  }
   return !out.faces.empty();
 }
 
 void TraverseGltfNode(const GltfContext& ctx, int nodeIndex, const Mat4& parent, int depth,
                       std::vector<Material>& materials, std::vector<std::pair<Mesh, std::string>>& pending,
-                      std::vector<std::pair<Mesh, int>>& pendingMat) {
-  if (depth > 64) return;
+                      std::vector<std::pair<Mesh, int>>& pendingMat, ImportBudget& budget, bool* tooHeavy) {
+  if (depth > 64 || *tooHeavy) return;
   const JValue* nodes = ctx.root.Get("nodes");
   if (!nodes || nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) return;
   const JValue& node = nodes->array[nodeIndex];
@@ -1440,10 +1642,10 @@ void TraverseGltfNode(const GltfContext& ctx, int nodeIndex, const Mat4& parent,
       if (meshName.empty()) meshName = "Importado";
       const JValue* prims = meshJ.Get("primitives");
       if (prims && prims->kind == JValue::Kind::Array) {
-        for (size_t pi = 0; pi < prims->array.size(); ++pi) {
+        for (size_t pi = 0; pi < prims->array.size() && !*tooHeavy; ++pi) {
           const JValue& prim = prims->array[pi];
           Mesh mesh;
-          if (!BuildMeshFromPrimitive(ctx, prim, world, mesh)) continue;
+          if (!BuildMeshFromPrimitive(ctx, prim, world, mesh, budget, tooHeavy)) continue;
           int matIndex = prim.Get("material") ? prim.Get("material")->Int(-1) : -1;
           if (matIndex < 0 || matIndex >= static_cast<int>(materials.size())) matIndex = -1;
           std::string name = meshName;
@@ -1454,21 +1656,29 @@ void TraverseGltfNode(const GltfContext& ctx, int nodeIndex, const Mat4& parent,
       }
     }
   }
-  if (const JValue* children = node.Get("children")) {
-    if (children->kind == JValue::Kind::Array) {
-      for (const JValue& child : children->array) TraverseGltfNode(ctx, child.Int(-1), world, depth + 1, materials,
-                                                                   pending, pendingMat);
+  if (const JValue* children = node.Get("children"); !*tooHeavy) {
+    if (children && children->kind == JValue::Kind::Array) {
+      for (const JValue& child : children->array) {
+        TraverseGltfNode(ctx, child.Int(-1), world, depth + 1, materials, pending, pendingMat, budget, tooHeavy);
+        if (*tooHeavy) return;
+      }
     }
   }
 }
 
 bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   GltfContext ctx;
-  if (!LoadGltfContext(path, binary, ctx)) return false;
+  std::string error;
+  if (!LoadGltfContext(path, binary, ctx, &error)) {
+    doc.lastError = error.empty() ? std::string("Não foi possível ler o arquivo GLB/GLTF") : error;
+    return false;
+  }
 
-  // Verify meshes exist.
   const JValue* meshesJson = ctx.root.Get("meshes");
-  if (!meshesJson || meshesJson->kind != JValue::Kind::Array || meshesJson->array.empty()) return false;
+  if (!meshesJson || meshesJson->kind != JValue::Kind::Array || meshesJson->array.empty()) {
+    doc.lastError = "O arquivo não contém malhas";
+    return false;
+  }
 
   std::vector<Material> materials;
   if (const JValue* mats = ctx.root.Get("materials")) {
@@ -1477,6 +1687,8 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     }
   }
 
+  ImportBudget budget;
+  bool tooHeavy = false;
   std::vector<std::pair<Mesh, std::string>> pending;
   std::vector<std::pair<Mesh, int>> pendingMat;
   Mat4 identity = Mat4Identity();
@@ -1487,25 +1699,32 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     if (sceneIndex < 0 || sceneIndex >= static_cast<int>(scenes->array.size())) sceneIndex = 0;
     const JValue* sceneNodes = scenes->array[sceneIndex].Get("nodes");
     if (sceneNodes && sceneNodes->kind == JValue::Kind::Array) {
-      for (const JValue& n : sceneNodes->array) TraverseGltfNode(ctx, n.Int(-1), identity, 0, materials, pending, pendingMat);
+      for (const JValue& n : sceneNodes->array) {
+        TraverseGltfNode(ctx, n.Int(-1), identity, 0, materials, pending, pendingMat, budget, &tooHeavy);
+        if (tooHeavy) break;
+      }
     }
   } else if (nodes && nodes->kind == JValue::Kind::Array) {
-    for (int i = 0; i < static_cast<int>(nodes->array.size()); ++i) {
+    for (int i = 0; i < static_cast<int>(nodes->array.size()) && !tooHeavy; ++i) {
       if (nodes->array[i].Get("children") == nullptr) {
-        TraverseGltfNode(ctx, i, identity, 0, materials, pending, pendingMat);
+        TraverseGltfNode(ctx, i, identity, 0, materials, pending, pendingMat, budget, &tooHeavy);
       }
     }
   }
+  if (tooHeavy) {
+    doc.lastError = "Modelo muito pesado: limite de 1,5 milhão de triângulos e 2 milhões de vértices";
+    return false;
+  }
   // Fallback: meshes without node references.
   if (pending.empty()) {
-    for (size_t mi = 0; mi < meshesJson->array.size(); ++mi) {
+    for (size_t mi = 0; mi < meshesJson->array.size() && !tooHeavy; ++mi) {
       const JValue& meshJ = meshesJson->array[mi];
       const JValue* prims = meshJ.Get("primitives");
       if (!prims || prims->kind != JValue::Kind::Array) continue;
       std::string meshName = meshJ.Get("name") ? meshJ.Get("name")->Str() : std::string("Importado");
-      for (size_t pi = 0; pi < prims->array.size(); ++pi) {
+      for (size_t pi = 0; pi < prims->array.size() && !tooHeavy; ++pi) {
         Mesh mesh;
-        if (!BuildMeshFromPrimitive(ctx, prims->array[pi], identity, mesh)) continue;
+        if (!BuildMeshFromPrimitive(ctx, prims->array[pi], identity, mesh, budget, &tooHeavy)) continue;
         int matIndex = prims->array[pi].Get("material") ? prims->array[pi].Get("material")->Int(-1) : -1;
         if (matIndex < 0 || matIndex >= static_cast<int>(materials.size())) matIndex = -1;
         pending.emplace_back(std::move(mesh), meshName);
@@ -1513,7 +1732,14 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       }
     }
   }
-  if (pending.empty()) return false;
+  if (tooHeavy) {
+    doc.lastError = "Modelo muito pesado: limite de 1,5 milhão de triângulos e 2 milhões de vértices";
+    return false;
+  }
+  if (pending.empty()) {
+    doc.lastError = "Nenhuma malha compatível foi encontrada no arquivo";
+    return false;
+  }
 
   const size_t firstNew = doc.state.objects.size();
   for (size_t i = 0; i < pending.size(); ++i) {

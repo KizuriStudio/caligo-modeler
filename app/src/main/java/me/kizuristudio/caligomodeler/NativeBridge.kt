@@ -1,5 +1,7 @@
 package me.kizuristudio.caligomodeler
 
+import java.nio.ByteBuffer
+
 object NativeBridge {
     init {
         System.loadLibrary("caligo_modeler")
@@ -105,11 +107,8 @@ object NativeBridge {
     external fun setModifierEnabled(handle: Long, index: Int, enabled: Boolean): Boolean
 
     external fun getSceneJson(handle: Long): String
-    external fun buildSurface(handle: Long): FloatArray
-    external fun buildSurfaceIndices(handle: Long): IntArray
-    external fun buildLines(handle: Long): FloatArray
-    external fun buildPoints(handle: Long): FloatArray
-    external fun buildOverlay(handle: Long): FloatArray
+    external fun buildRenderBuffers(handle: Long): Array<ByteBuffer?>?
+    external fun getLastError(handle: Long): String
     external fun getPivot(handle: Long): FloatArray
 
     external fun saveProject(handle: Long, path: String): Boolean
