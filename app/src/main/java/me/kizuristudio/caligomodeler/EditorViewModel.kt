@@ -2,6 +2,7 @@ package me.kizuristudio.caligomodeler
 
 import android.app.Application
 import android.content.ContentValues
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -82,6 +83,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var surfaceIndices = IntArray(0)
     private var lines = FloatArray(0)
     private var points = FloatArray(0)
+    private var overlayLines = FloatArray(0)
+    private var attachedRenderer: CaligoRenderer? = null
     private var viewM = RenderPacket.identityMatrix()
     private var projM = RenderPacket.identityMatrix()
     private var pivotA = floatArrayOf(0f, 0f, 0f, 0f)
@@ -124,6 +127,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         surfaceIndices = NativeBridge.buildSurfaceIndices(handle)
         lines = NativeBridge.buildLines(handle)
         points = NativeBridge.buildPoints(handle)
+        overlayLines = NativeBridge.buildOverlay(handle)
         geometryVersion++
     }
 
@@ -144,6 +148,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             surfaceIndices = surfaceIndices,
             lines = lines,
             points = points,
+            overlay = overlayLines,
+            lights = scene.lights,
             view = viewM,
             proj = projM,
             pivot = pivotA,
@@ -195,6 +201,46 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissSnackbar() {
         snackbar = null
+    }
+
+    // ---- Viewport capture --------------------------------------------------
+
+    fun attachRenderer(renderer: CaligoRenderer) {
+        attachedRenderer = renderer
+    }
+
+    fun detachRenderer(renderer: CaligoRenderer) {
+        if (attachedRenderer === renderer) attachedRenderer = null
+    }
+
+    fun exportViewportPng() {
+        val renderer = attachedRenderer
+        if (renderer == null) {
+            showMessage("Viewport ainda não está pronto")
+            return
+        }
+        renderer.onCaptured = { bitmap -> saveViewportPng(bitmap) }
+        renderer.requestCapture()
+    }
+
+    private fun saveViewportPng(bitmap: Bitmap) {
+        val app = getApplication<Application>()
+        val tmp = File(app.cacheDir, "caligo_view_${System.currentTimeMillis()}.png")
+        val message = try {
+            tmp.outputStream().use { out ->
+                if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                    throw IllegalStateException("falha ao codificar PNG")
+                }
+            }
+            val baseName = sanitizeName(scene.name).ifEmpty { "viewport" }
+            val display = "$baseName.png"
+            publishDownload(tmp, display, "image/png")
+        } catch (e: Exception) {
+            "Falha ao exportar imagem: ${e.message ?: "erro desconhecido"}"
+        } finally {
+            tmp.delete()
+        }
+        showMessage(message)
     }
 
     // ---- Viewport ----------------------------------------------------------
@@ -266,6 +312,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun frameSelection() {
         NativeBridge.frameSelection(handle)
         rebuildView()
+    }
+
+    fun copyViewToSceneCamera() {
+        NativeBridge.copyViewToSceneCamera(handle)
+        refresh()
+        showMessage("Vista atual salva como câmera da cena")
+    }
+
+    fun useSceneCamera() {
+        NativeBridge.useSceneCamera(handle)
+        viewLabel = "Câmera da cena"
+        rebuildView()
+    }
+
+    fun applySceneCamera(
+        fov: Float,
+        ortho: Boolean,
+        distance: Float? = null,
+        yaw: Float? = null,
+        pitch: Float? = null
+    ) {
+        val c = scene.sceneCamera
+        NativeBridge.setSceneCamera(
+            handle,
+            c.target[0], c.target[1], c.target[2],
+            yaw ?: c.yaw,
+            pitch ?: c.pitch,
+            (distance ?: c.distance).coerceIn(0.2f, 200f),
+            fov.coerceIn(15f, 110f),
+            ortho
+        )
+        refresh()
     }
 
     // ---- Tool and mode -----------------------------------------------------
@@ -719,6 +797,47 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun bevelWithSegments(width: Float, segments: Int): Boolean {
+        return report(
+            NativeBridge.bevelSegments(handle, width, segments.coerceIn(1, 8)),
+            "Bisel de ${formatValue(width)} com ${segments.coerceIn(1, 8)} segmento(s)",
+            "Selecione a malha para aplicar o bisel"
+        )
+    }
+
+    fun extrudeIndividual(distance: Float): Boolean {
+        return report(
+            NativeBridge.extrudeIndividual(handle, distance),
+            "Extrusão individual de ${formatValue(distance)}",
+            "Selecione faces para extrudar individualmente"
+        )
+    }
+
+    fun insetRegion(amount: Float): Boolean {
+        return report(
+            NativeBridge.insetRegion(handle, amount),
+            "Região inserida em ${formatValue(amount)}",
+            "Selecione faces para inserir a região"
+        )
+    }
+
+    fun spin(axis: Int, angleDeg: Float, steps: Int): Boolean {
+        val axisName = AXIS_NAMES.getOrElse(axis + 1) { "Y" }
+        return report(
+            NativeBridge.spinSelection(handle, axis, angleDeg, steps.coerceIn(1, 96)),
+            "Perfil girado ${formatValue(angleDeg)}° em $axisName",
+            "Selecione faces para girar o perfil"
+        )
+    }
+
+    fun recalculateNormals(): Boolean {
+        return report(
+            NativeBridge.recalculateNormals(handle),
+            "Normais recalculadas para fora",
+            "As normais já estão corretas"
+        )
+    }
+
     fun subdivide(): Boolean {
         return report(
             NativeBridge.subdivide(handle),
@@ -836,6 +955,82 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             refresh()
             if (label.isNotEmpty()) showMessage("Refeito: $label")
         }
+    }
+
+    fun undoSteps(count: Int) {
+        var done = 0
+        for (i in 0 until count) {
+            if (NativeBridge.undo(handle)) done++ else break
+        }
+        if (done > 0) {
+            refresh()
+            showMessage("Desfeitas $done ação(ões)")
+        }
+    }
+
+    fun redoSteps(count: Int) {
+        var done = 0
+        for (i in 0 until count) {
+            if (NativeBridge.redo(handle)) done++ else break
+        }
+        if (done > 0) {
+            refresh()
+            showMessage("Refeitas $done ação(ões)")
+        }
+    }
+
+    // ---- Lights ------------------------------------------------------------
+
+    fun addLight(type: Int) {
+        val index = NativeBridge.addLight(handle, type)
+        if (index >= 0) {
+            refresh()
+            showMessage("${LIGHT_TYPE_NAMES.getOrElse(type) { "Luz" }} adicionada")
+        }
+    }
+
+    fun selectLight(index: Int) {
+        NativeBridge.selectLight(handle, index)
+        refreshSceneOnly()
+    }
+
+    fun deleteLight(index: Int) {
+        if (NativeBridge.deleteLight(handle, index)) {
+            refresh()
+            showMessage("Luz removida")
+        }
+    }
+
+    fun setLightType(index: Int, type: Int) {
+        if (NativeBridge.setLightType(handle, index, type)) refresh()
+    }
+
+    fun setLightPosition(index: Int, pos: FloatArray) {
+        if (NativeBridge.setLightPosition(handle, index, pos[0], pos[1], pos[2])) refresh()
+    }
+
+    fun setLightDirection(index: Int, dir: FloatArray) {
+        if (NativeBridge.setLightDirection(handle, index, dir[0], dir[1], dir[2])) refresh()
+    }
+
+    fun setLightColor(index: Int, hex: String) {
+        val rgb = hexToRgb(hex)
+        if (NativeBridge.setLightColor(handle, index, rgb[0], rgb[1], rgb[2])) refresh()
+    }
+
+    fun setLightParams(index: Int, intensity: Float, range: Float, spot: Float) {
+        if (NativeBridge.setLightParams(handle, index, intensity, range, spot)) refresh()
+    }
+
+    fun toggleLightVisibility(index: Int) {
+        val light = scene.lights.getOrNull(index) ?: return
+        if (NativeBridge.setLightVisible(handle, index, !light.visible)) refresh()
+    }
+
+    fun resetLights() {
+        NativeBridge.resetLights(handle)
+        refresh()
+        showMessage("Luzes restauradas")
     }
 
     // ---- Objects -----------------------------------------------------------
@@ -1033,39 +1228,43 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val baseName = sanitizeName(scene.name).ifEmpty { "modelo" }
         val display = "$baseName.$ext"
         val message = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val resolver = getApplication<Application>().contentResolver
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, display)
-                    put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CaligoModeler")
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IllegalStateException("falha ao criar arquivo")
-                resolver.openOutputStream(uri)?.use { out ->
-                    tmp.inputStream().use { input -> input.copyTo(out) }
-                } ?: throw IllegalStateException("falha ao gravar arquivo")
-                val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
-                resolver.update(uri, done, null, null)
-                "Exportado para Downloads/CaligoModeler/$display"
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "CaligoModeler"
-                )
-                if (!dir.exists()) dir.mkdirs()
-                val target = File(dir, display)
-                tmp.copyTo(target, overwrite = true)
-                "Exportado para ${target.absolutePath}"
-            }
+            publishDownload(tmp, display, "application/octet-stream")
         } catch (e: Exception) {
             "Falha ao exportar: ${e.message ?: "erro desconhecido"}"
         } finally {
             tmp.delete()
         }
         showMessage(message)
+    }
+
+    private fun publishDownload(tmp: File, display: String, mime: String): String {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = getApplication<Application>().contentResolver
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, display)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/CaligoModeler")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("falha ao criar arquivo")
+            resolver.openOutputStream(uri)?.use { out ->
+                tmp.inputStream().use { input -> input.copyTo(out) }
+            } ?: throw IllegalStateException("falha ao gravar arquivo")
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            resolver.update(uri, done, null, null)
+            "Exportado para Downloads/CaligoModeler/$display"
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "CaligoModeler"
+            )
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, display)
+            tmp.copyTo(target, overwrite = true)
+            "Exportado para ${target.absolutePath}"
+        }
     }
 
     fun importFromUri(uri: Uri) {
@@ -1086,13 +1285,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val format = when {
             lower.endsWith(".obj") -> EXPORT_OBJ
             lower.endsWith(".stl") -> EXPORT_STL
+            lower.endsWith(".glb") -> EXPORT_GLB
+            lower.endsWith(".gltf") -> IMPORT_GLTF
             else -> -1
         }
         if (format < 0) {
-            showMessage("Formato não suportado. Use .obj ou .stl")
+            showMessage("Formato não suportado. Use .obj, .stl, .glb ou .gltf")
             return
         }
-        val ext = if (format == EXPORT_OBJ) "obj" else "stl"
+        val ext = when (format) {
+            EXPORT_OBJ -> "obj"
+            EXPORT_STL -> "stl"
+            EXPORT_GLB -> "glb"
+            else -> "gltf"
+        }
         val baseName = sanitizeName(displayName.substringBeforeLast('.')).ifEmpty { "importado" }
         val tmp = File(app.cacheDir, "$baseName.$ext")
         try {

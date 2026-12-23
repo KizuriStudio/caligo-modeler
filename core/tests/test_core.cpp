@@ -629,6 +629,287 @@ void TestModelingToolsAndStack() {
   propDoc.SetProportional(false, 3.0f);
 }
 
+std::string Base64Encode(const uint8_t* data, size_t size) {
+  static const char* table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string out;
+  size_t i = 0;
+  while (i + 2 < size) {
+    const uint32_t n = (static_cast<uint32_t>(data[i]) << 16) | (static_cast<uint32_t>(data[i + 1]) << 8) |
+                       static_cast<uint32_t>(data[i + 2]);
+    out += table[(n >> 18) & 63];
+    out += table[(n >> 12) & 63];
+    out += table[(n >> 6) & 63];
+    out += table[n & 63];
+    i += 3;
+  }
+  if (i < size) {
+    uint32_t n = static_cast<uint32_t>(data[i]) << 16;
+    if (i + 1 < size) n |= static_cast<uint32_t>(data[i + 1]) << 8;
+    out += table[(n >> 18) & 63];
+    out += table[(n >> 12) & 63];
+    out += (i + 1 < size) ? table[(n >> 6) & 63] : '=';
+    out += '=';
+  }
+  return out;
+}
+
+void TestOvernightOpsAndScene() {
+  // Extrude individual.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    doc.state.sel.faces[topo.edgeFaces[0][0]] = 1;
+    doc.state.sel.faces[topo.edgeFaces[0][1]] = 1;
+    Check(doc.ExtrudeIndividual(0.3f), "extrude individual runs");
+    Check(doc.state.objects[0].mesh.VertexCount() == 16, "extrude individual adds separate rings");
+    Check(doc.state.objects[0].mesh.FaceCount() == 14, "extrude individual adds side faces");
+    Check(doc.state.sel.FaceCount() == 2, "extrude individual keeps faces selected");
+    Check(doc.Undo(), "undo extrude individual");
+    Check(doc.state.objects[0].mesh.FaceCount() == 6, "undo restores faces after extrude individual");
+  }
+  // Inset region.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    doc.state.sel.faces[topo.edgeFaces[0][0]] = 1;
+    doc.state.sel.faces[topo.edgeFaces[0][1]] = 1;
+    Check(doc.InsetRegion(0.1f), "inset region runs");
+    Check(doc.state.objects[0].mesh.VertexCount() == 14, "inset region splits boundary vertices");
+    Check(doc.state.objects[0].mesh.FaceCount() == 12, "inset region adds boundary ring");
+    Check(doc.state.sel.FaceCount() == 2, "inset region keeps faces selected");
+    bool finite = true;
+    for (const Vec3& p : doc.state.objects[0].mesh.positions) {
+      if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) finite = false;
+    }
+    Check(finite, "inset region positions finite");
+    Check(doc.Undo(), "undo inset region");
+    Check(doc.state.objects[0].mesh.FaceCount() == 6, "undo restores faces after inset region");
+  }
+  // Bevel with segments.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Edge);
+    Check(doc.Bevel(0.08f, 3), "bevel with segments runs");
+    const Mesh& m = doc.state.objects[0].mesh;
+    Check(IsClosedManifold(m), "bevel with segments stays closed manifold");
+    Check(m.FaceCount() == 114, "bevel with segments face count");
+    Vec3 center{0.0f, 0.0f, 0.0f};
+    for (const Vec3& p : m.positions) center = center + p;
+    center = center / static_cast<float>(m.positions.size());
+    int bad = 0;
+    for (int f = 0; f < m.FaceCount(); ++f) {
+      if (Dot(FaceNormal(m, f), FaceCentroid(m, f) - center) < 0.0f) bad++;
+    }
+    Check(bad == 0, "bevel with segments faces point outward");
+    Check(doc.Undo(), "undo bevel with segments");
+    Check(doc.state.objects[0].mesh.FaceCount() == 6, "undo restores box after bevel");
+  }
+  // Bevel modifier.
+  {
+    Document doc;
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Bevel)), "add bevel modifier");
+    Check(doc.SetModifierParam(0, 0, 0.06f), "bevel modifier width");
+    Check(doc.SetModifierParam(0, 1, 2.0f), "bevel modifier segments");
+    const Mesh evaluated = EvaluateObject(doc.state.objects[0]);
+    Check(evaluated.FaceCount() > 6 && IsClosedManifold(evaluated), "bevel modifier evaluates closed mesh");
+    Check(!doc.SetModifierParam(0, 2, 1.0f), "bevel modifier rejects extra param");
+  }
+  // Spin.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[0] = 1;
+    Check(doc.Spin(1, 360.0f, 8), "spin full turn runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == 38, "spin full turn face count");
+    Check(doc.state.objects[0].mesh.VertexCount() == 16, "spin full turn welds ring");
+    Document partial;
+    partial.SetMode(SelectionMode::Face);
+    partial.state.sel.faces[0] = 1;
+    Check(partial.Spin(1, 90.0f, 3), "spin partial runs");
+    Check(partial.state.objects[0].mesh.FaceCount() == 19, "spin partial adds end cap");
+    Check(partial.state.sel.FaceCount() == 1, "spin partial selects end cap");
+  }
+  // Recalculate normals.
+  {
+    Document doc;
+    Mesh& m = doc.state.objects[0].mesh;
+    std::reverse(m.faces[2].v.begin(), m.faces[2].v.end());
+    Check(doc.RecalculateNormals(), "recalculate normals fixes flipped face");
+    Vec3 center{0.0f, 0.0f, 0.0f};
+    for (const Vec3& p : m.positions) center = center + p;
+    center = center / static_cast<float>(m.positions.size());
+    int inward = 0;
+    for (int f = 0; f < m.FaceCount(); ++f) {
+      if (Dot(FaceNormal(m, f), FaceCentroid(m, f) - center) <= 0.0f) inward++;
+    }
+    Check(inward == 0, "recalculate normals all outward");
+    Check(!doc.RecalculateNormals(), "recalculate normals no-op when already outward");
+  }
+  // Lights, scene camera, overlay and project v3.
+  {
+    Document doc;
+    Check(doc.state.lights.size() == 3, "default three lights");
+    const int idx = doc.AddLight(0);
+    Check(idx == 3 && doc.state.lights.size() == 4, "add point light");
+    Check(doc.state.activeLight == 3, "new light is active");
+    Check(doc.SetLightPosition(3, {1.0f, 2.0f, 3.0f}), "set light position");
+    Check(Near(doc.state.lights[3].position.z, 3.0f), "light position stored");
+    Check(doc.SetLightType(3, 2), "set light type spot");
+    Check(doc.state.lights[3].type == LightType::Spot, "light type stored");
+    Check(doc.SetLightDirection(3, {0.0f, -1.0f, 0.0f}), "set light direction straight down");
+    Check(Near(doc.state.lights[3].direction.y, -1.0f), "light direction normalized");
+    Check(doc.SetLightColor(3, {1.0f, 0.5f, 0.25f}), "set light color");
+    Check(doc.SetLightParams(3, 2.0f, 9.0f, 40.0f), "set light params");
+    Check(doc.SetLightVisible(3, false), "set light visible");
+    Check(doc.Undo(), "undo light visibility");
+    Check(doc.state.lights[3].visible, "undo restores light visibility");
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"lights\":[") != std::string::npos, "scene json has lights");
+    Check(json.find("\"sceneCamera\":{") != std::string::npos, "scene json has scene camera");
+    Check(json.find("\"undoStack\":[") != std::string::npos, "scene json has undo stack");
+    doc.BuildOverlay();
+    Check(!doc.overlayVertices.empty() && doc.overlayVertices.size() % 7 == 0, "overlay geometry built");
+    bool overlayFinite = true;
+    for (float v : doc.overlayVertices) {
+      if (!std::isfinite(v)) overlayFinite = false;
+    }
+    Check(overlayFinite, "overlay positions finite even for straight down light");
+    doc.CopyViewToSceneCamera();
+    const Camera saved = doc.camera;
+    doc.camera.target = {5.0f, 5.0f, 5.0f};
+    doc.UseSceneCamera();
+    Check(Near(doc.camera.target.x, saved.target.x) && Near(doc.camera.yaw, saved.yaw),
+          "use scene camera restores saved view");
+    doc.SetSceneCamera({1.0f, 1.0f, 1.0f}, 0.5f, 0.3f, 6.0f, 50.0f, true);
+    Check(Near(doc.state.sceneCamera.distance, 6.0f) && doc.state.sceneCamera.ortho, "set scene camera");
+    Check(doc.DeleteLight(3), "delete light");
+    Check(doc.state.lights.size() == 3, "light removed");
+    doc.ResetLights();
+    Check(doc.state.lights.size() == 3, "reset lights restores defaults");
+    Check(Near(doc.state.sceneCamera.distance, 6.0f), "reset lights keeps scene camera");
+
+    const std::string path = "/tmp/caligo_modeler_test_v3.caligo";
+    Check(doc.SaveProject(path), "save project v3");
+    Document loaded;
+    Check(loaded.LoadProject(path), "load project v3");
+    Check(loaded.state.lights.size() == 3, "lights roundtrip");
+    Check(Near(loaded.state.sceneCamera.distance, 6.0f) && loaded.state.sceneCamera.ortho,
+          "scene camera roundtrip");
+    Check(Near(loaded.state.sceneCamera.fovDeg, 50.0f), "scene camera fov roundtrip");
+  }
+}
+
+void TestGltfImport() {
+  // GLB roundtrip of an exported two-object scene with materials.
+  {
+    Document doc;
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Cylinder));
+    doc.SelectObject(0);
+    doc.SetObjectColor(0.8f, 0.25f, 0.1f);
+    doc.SetObjectMaterial(0.3f, 0.7f);
+    doc.state.objects[1].material.color = {0.2f, 0.5f, 0.9f};
+    const std::string path = "/tmp/caligo_modeler_test_roundtrip.glb";
+    Check(doc.ExportModel(path, 2), "export glb for import test");
+    Document imported;
+    imported.viewportWidth = 800.0f;
+    imported.viewportHeight = 600.0f;
+    const size_t baseCount = imported.state.objects.size();
+    Check(imported.ImportModel(path, 2), "import glb");
+    Check(imported.state.objects.size() == baseCount + 2, "glb import adds two objects");
+    if (imported.state.objects.size() == baseCount + 2) {
+      Check(imported.state.objects[baseCount].material.color.x > 0.75f &&
+                imported.state.objects[baseCount].material.color.y < 0.3f,
+            "glb import keeps material color");
+      Check(Near(imported.state.objects[baseCount].material.roughness, 0.3f, 1.0e-2f) &&
+                Near(imported.state.objects[baseCount].material.metalness, 0.7f, 1.0e-2f),
+            "glb import keeps roughness and metalness");
+      Check(imported.state.objects[baseCount + 1].material.color.z > 0.85f, "glb import second object color");
+      Vec3 mn{1.0e9f, 1.0e9f, 1.0e9f};
+      Vec3 mx{-1.0e9f, -1.0e9f, -1.0e9f};
+      for (const Object& o : imported.state.objects) {
+        for (const Vec3& p : o.mesh.positions) {
+          mn = MinVec(mn, p);
+          mx = MaxVec(mx, p);
+        }
+      }
+      const Vec3 size = mx - mn;
+      const float maxDim = std::max(size.x, std::max(size.y, size.z));
+      Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "glb import normalized to 2 units");
+      Check(std::fabs(mn.y) < 1.0e-2f, "glb import rests on the grid");
+    }
+  }
+  // Hand-built GLTF with embedded base64 buffer and two nodes sharing one mesh.
+  {
+    std::vector<uint8_t> bytes;
+    auto pushFloat = [&](float v) {
+      uint8_t b[4];
+      std::memcpy(b, &v, 4);
+      bytes.insert(bytes.end(), b, b + 4);
+    };
+    pushFloat(0.0f); pushFloat(0.0f); pushFloat(0.0f);
+    pushFloat(1.0f); pushFloat(0.0f); pushFloat(0.0f);
+    pushFloat(0.0f); pushFloat(1.0f); pushFloat(0.0f);
+    auto pushU16 = [&](uint16_t v) {
+      uint8_t b[2];
+      std::memcpy(b, &v, 2);
+      bytes.insert(bytes.end(), b, b + 2);
+    };
+    pushU16(0); pushU16(1); pushU16(2);
+    const std::string b64 = Base64Encode(bytes.data(), bytes.size());
+    const std::string gltf =
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1]}],"
+        "\"nodes\":[{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":0,\"translation\":[2,0,0]}],"
+        "\"meshes\":[{\"name\":\"Tri\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,"
+        "\"material\":0}]}],"
+        "\"materials\":[{\"name\":\"Vermelho\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.1,0.05,1],"
+        "\"roughnessFactor\":0.4,\"metallicFactor\":0.2}}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
+        "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
+        "\"buffers\":[{\"byteLength\":42,\"uri\":\"data:application/octet-stream;base64," +
+        b64 + "\"}]}";
+    const std::string path = "/tmp/caligo_modeler_test_embedded.gltf";
+    {
+      std::ofstream out(path, std::ios::binary);
+      out << gltf;
+    }
+    Document imported;
+    imported.viewportWidth = 800.0f;
+    imported.viewportHeight = 600.0f;
+    const size_t baseCount = imported.state.objects.size();
+    Check(imported.ImportModel(path, 3), "import gltf with data uri");
+    Check(imported.state.objects.size() == baseCount + 2, "gltf import adds two nodes");
+    if (imported.state.objects.size() == baseCount + 2) {
+      Check(imported.state.objects[baseCount].mesh.FaceCount() == 1 &&
+                imported.state.objects[baseCount].mesh.VertexCount() == 3,
+            "gltf imported triangle");
+      Check(imported.state.objects[baseCount].material.color.x > 0.85f &&
+                imported.state.objects[baseCount].material.color.y < 0.15f,
+            "gltf import keeps base color linear");
+      Check(Near(imported.state.objects[baseCount].material.roughness, 0.4f, 1.0e-2f), "gltf import roughness");
+      Vec3 mn{1.0e9f, 1.0e9f, 1.0e9f};
+      Vec3 mx{-1.0e9f, -1.0e9f, -1.0e9f};
+      for (const Object& o : imported.state.objects) {
+        for (const Vec3& p : o.mesh.positions) {
+          mn = MinVec(mn, p);
+          mx = MaxVec(mx, p);
+        }
+      }
+      const Vec3 size = mx - mn;
+      const float maxDim = std::max(size.x, std::max(size.y, size.z));
+      Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "gltf import normalized to 2 units");
+      Check(std::fabs(mn.y) < 1.0e-2f, "gltf import rests on the grid");
+    }
+  }
+  {
+    Document missing;
+    Check(!missing.ImportModel("/tmp/caligo_modeler_missing.glb", 2), "missing glb fails cleanly");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -643,6 +924,8 @@ int main() {
   TestCameraAndFrames();
   TestAdvancedInteraction();
   TestModelingToolsAndStack();
+  TestOvernightOpsAndScene();
+  TestGltfImport();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

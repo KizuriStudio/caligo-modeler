@@ -1,7 +1,10 @@
 package me.kizuristudio.caligomodeler
 
+import android.graphics.Bitmap
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.Looper
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
@@ -30,6 +33,18 @@ class CaligoRenderer(
     private var uLineViewProj = 0
     private var uPointViewProj = 0
     private var uPointScale = 0
+    private var uLightCount = 0
+    private val uLightType = IntArray(8)
+    private val uLightPos = IntArray(8)
+    private val uLightDir = IntArray(8)
+    private val uLightColor = IntArray(8)
+    private val uLightParams = IntArray(8)
+
+    @Volatile
+    private var captureRequested = false
+
+    @Volatile
+    var onCaptured: ((Bitmap) -> Unit)? = null
 
     private var surfaceVbo = 0
     private var surfaceIbo = 0
@@ -101,6 +116,12 @@ in vec3 vColor;
 in float vRough;
 in float vMetal;
 uniform vec3 uCamPos;
+uniform int uLightCount;
+uniform int uLightType[8];
+uniform vec3 uLightPos[8];
+uniform vec3 uLightDir[8];
+uniform vec3 uLightColor[8];
+uniform vec3 uLightParams[8];
 out vec4 fragColor;
 
 vec3 shade(vec3 n, vec3 v, vec3 l, vec3 lightColor, float rough, float metal, vec3 base) {
@@ -121,9 +142,25 @@ void main() {
   vec3 v = normalize(uCamPos - vPos);
   vec3 base = vColor;
   vec3 color = vec3(0.0);
-  color += shade(n, v, normalize(vec3(0.45, 0.82, 0.55)), vec3(0.98, 0.98, 0.98), vRough, vMetal, base);
-  color += shade(n, v, normalize(vec3(-0.70, 0.30, -0.45)), vec3(0.30, 0.32, 0.35), vRough, vMetal, base);
-  color += shade(n, v, normalize(vec3(-0.20, -0.55, 0.70)), vec3(0.16, 0.16, 0.16), vRough, vMetal, base);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uLightCount) break;
+    vec3 l;
+    float att = 1.0;
+    if (uLightType[i] == 1) {
+      l = normalize(-uLightDir[i]);
+    } else {
+      vec3 toLight = uLightPos[i] - vPos;
+      float d = length(toLight);
+      l = toLight / max(d, 0.0001);
+      float falloff = clamp(1.0 - d / max(uLightParams[i].x, 0.01), 0.0, 1.0);
+      att = falloff * falloff;
+      if (uLightType[i] == 2) {
+        float cd = dot(-l, normalize(uLightDir[i]));
+        att *= smoothstep(uLightParams[i].y, uLightParams[i].z, cd);
+      }
+    }
+    color += shade(n, v, l, uLightColor[i], vRough, vMetal, base) * att;
+  }
   float hemi = n.y * 0.5 + 0.5;
   vec3 ambient = mix(vec3(0.105), vec3(0.195), hemi) * base;
   color += ambient * mix(1.0, 0.62, vMetal);
@@ -202,18 +239,28 @@ void main() {
         uLineViewProj = GLES30.glGetUniformLocation(lineProgram, "uViewProj")
         uPointViewProj = GLES30.glGetUniformLocation(pointProgram, "uViewProj")
         uPointScale = GLES30.glGetUniformLocation(pointProgram, "uPointScale")
+        uLightCount = GLES30.glGetUniformLocation(surfaceProgram, "uLightCount")
+        for (i in 0 until 8) {
+            uLightType[i] = GLES30.glGetUniformLocation(surfaceProgram, "uLightType[$i]")
+            uLightPos[i] = GLES30.glGetUniformLocation(surfaceProgram, "uLightPos[$i]")
+            uLightDir[i] = GLES30.glGetUniformLocation(surfaceProgram, "uLightDir[$i]")
+            uLightColor[i] = GLES30.glGetUniformLocation(surfaceProgram, "uLightColor[$i]")
+            uLightParams[i] = GLES30.glGetUniformLocation(surfaceProgram, "uLightParams[$i]")
+        }
 
-        val ids = IntArray(6)
-        GLES30.glGenBuffers(6, ids, 0)
+        val ids = IntArray(7)
+        GLES30.glGenBuffers(7, ids, 0)
         surfaceVbo = ids[0]
         surfaceIbo = ids[1]
         lineVbo = ids[2]
         pointVbo = ids[3]
         gridVbo = ids[4]
         gizmoVbo = ids[5]
+        overlayVbo = ids[6]
         surfaceIndexCount = 0
         lineVertexCount = 0
         pointVertexCount = 0
+        overlayVertexCount = 0
         gizmoCount = 0
         uploadedGeometry = -1
 
@@ -236,8 +283,14 @@ void main() {
         onSurfaceResized(viewportWidth, viewportHeight)
     }
 
+    fun requestCapture() {
+        captureRequested = true
+    }
+
     override fun onDrawFrame(gl: GL10?) {
         val packet = stateProvider()
+        val capturing = captureRequested
+        if (capturing) captureRequested = false
         if (packet.geometryVersion != uploadedGeometry) {
             uploadGeometry(packet)
             uploadedGeometry = packet.geometryVersion
@@ -280,6 +333,7 @@ void main() {
             GLES30.glUseProgram(surfaceProgram)
             GLES30.glUniformMatrix4fv(uSurfaceViewProj, 1, false, viewProj, 0)
             GLES30.glUniform3f(uSurfaceCamPos, eye[0], eye[1], eye[2])
+            applyLights(packet)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
             enableSurfaceAttribs()
@@ -313,9 +367,22 @@ void main() {
         }
         GLES30.glDepthMask(true)
 
+        // Scene markers: lights and camera frustum.
+        if (overlayVertexCount > 0) {
+            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+            GLES30.glDepthMask(false)
+            GLES30.glUseProgram(lineProgram)
+            GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, overlayVbo)
+            enableLineAttribs()
+            GLES30.glDrawArrays(GLES30.GL_LINES, 0, overlayVertexCount)
+            GLES30.glDepthMask(true)
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        }
+
         // Gizmo on top of everything.
         buildGizmo(packet)
-        if (gizmoCount > 0) {
+        if (gizmoCount > 0 && !capturing) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
             GLES30.glUseProgram(lineProgram)
             GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
@@ -331,6 +398,64 @@ void main() {
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        if (capturing) captureFrame()
+    }
+
+    private fun applyLights(packet: RenderPacket) {
+        var count = 0
+        for (light in packet.lights) {
+            if (count >= 8) break
+            if (!light.visible || light.intensity <= 0.0001f) continue
+            val rgb = hexToRgb(light.colorHex)
+            val dx = light.dir[0]
+            val dy = light.dir[1]
+            val dz = light.dir[2]
+            val dl = sqrt(dx * dx + dy * dy + dz * dz)
+            val nx = if (dl > 1.0e-5f) dx / dl else 0f
+            val ny = if (dl > 1.0e-5f) dy / dl else -1f
+            val nz = if (dl > 1.0e-5f) dz / dl else 0f
+            val spot = light.spot.coerceIn(2f, 88f)
+            val cosOuter = cos(Math.toRadians(spot.toDouble())).toFloat()
+            val cosInner = cos(Math.toRadians((spot * 0.65f).toDouble())).toFloat()
+            GLES30.glUniform1i(uLightType[count], light.type)
+            GLES30.glUniform3f(uLightPos[count], light.pos[0], light.pos[1], light.pos[2])
+            GLES30.glUniform3f(uLightDir[count], nx, ny, nz)
+            GLES30.glUniform3f(uLightColor[count], rgb[0] * light.intensity, rgb[1] * light.intensity, rgb[2] * light.intensity)
+            GLES30.glUniform3f(uLightParams[count], light.range.coerceAtLeast(0.05f), cosOuter, cosInner)
+            count++
+        }
+        GLES30.glUniform1i(uLightCount, count)
+    }
+
+    private fun captureFrame() {
+        val w = viewportWidth
+        val h = viewportHeight
+        if (w <= 0 || h <= 0) return
+        val total = w * h
+        val raw = ByteBuffer.allocateDirect(total * 4).order(ByteOrder.nativeOrder())
+        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, raw)
+        raw.rewind()
+        val pixels = IntArray(total)
+        val row = ByteArray(w * 4)
+        for (y in 0 until h) {
+            raw.position((h - 1 - y) * w * 4)
+            raw.get(row, 0, w * 4)
+            val base = y * w
+            for (x in 0 until w) {
+                val o = x * 4
+                val r = row[o].toInt() and 0xFF
+                val g = row[o + 1].toInt() and 0xFF
+                val b = row[o + 2].toInt() and 0xFF
+                pixels[base + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        val callback = onCaptured
+        if (callback != null) {
+            Handler(Looper.getMainLooper()).post { callback(bitmap) }
+        }
     }
 
     // ---- Geometry upload ---------------------------------------------------
@@ -376,6 +501,16 @@ void main() {
                 GLES30.GL_DYNAMIC_DRAW
             )
             pointVertexCount = packet.points.size / 8
+        }
+        if (packet.overlay.isNotEmpty()) {
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, overlayVbo)
+            GLES30.glBufferData(
+                GLES30.GL_ARRAY_BUFFER,
+                packet.overlay.size * 4,
+                floatBuffer(packet.overlay),
+                GLES30.GL_DYNAMIC_DRAW
+            )
+            overlayVertexCount = packet.overlay.size / 7
         }
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)

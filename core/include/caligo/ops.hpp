@@ -25,7 +25,10 @@ struct Selection {
 
 // Face mode.
 bool ExtrudeFaces(Mesh& mesh, Selection& sel, float distance);
+bool ExtrudeFacesIndividual(Mesh& mesh, Selection& sel, float distance);
 bool InsetFaces(Mesh& mesh, Selection& sel, float amount);
+bool InsetRegionFaces(Mesh& mesh, Selection& sel, float amount);
+bool SpinFaces(Mesh& mesh, Selection& sel, int axis, float angleDeg, int steps);
 bool SubdivideSelectedFaces(Mesh& mesh, Selection& sel);
 bool DuplicateSelectedFaces(Mesh& mesh, Selection& sel);
 bool DissolveSelectedFaces(Mesh& mesh, Selection& sel);
@@ -35,7 +38,8 @@ bool ExtrudeEdges(Mesh& mesh, Selection& sel, float distance);
 bool LoopCutAtEdge(Mesh& mesh, Selection& sel, uint64_t edgeKey, float t);
 
 // Whole mesh.
-bool BevelAllEdges(Mesh& mesh, Selection& sel, float width);
+bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments = 1);
+bool RecalculateNormals(Mesh& mesh);
 
 // Any mesh mode.
 bool MergeSelected(Mesh& mesh, Selection& sel, SelectionMode mode, int* outVertex);

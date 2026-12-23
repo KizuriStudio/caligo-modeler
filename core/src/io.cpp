@@ -6,6 +6,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <unordered_map>
 #include <vector>
 
 #include "caligo/scene.hpp"
@@ -15,7 +16,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 2;
+constexpr uint32_t kProjectVersion = 3;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -216,6 +217,38 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
   WritePod(out, doc.camera.fovDeg);
   const uint8_t ortho = doc.camera.ortho ? 1 : 0;
   WritePod(out, ortho);
+  WritePod(out, doc.state.sceneCamera.target.x);
+  WritePod(out, doc.state.sceneCamera.target.y);
+  WritePod(out, doc.state.sceneCamera.target.z);
+  WritePod(out, doc.state.sceneCamera.yaw);
+  WritePod(out, doc.state.sceneCamera.pitch);
+  WritePod(out, doc.state.sceneCamera.distance);
+  WritePod(out, doc.state.sceneCamera.fovDeg);
+  const uint8_t sceneOrtho = doc.state.sceneCamera.ortho ? 1 : 0;
+  WritePod(out, sceneOrtho);
+  const int32_t activeLight = static_cast<int32_t>(doc.state.activeLight);
+  WritePod(out, activeLight);
+  const uint32_t lightCount = static_cast<uint32_t>(doc.state.lights.size());
+  WritePod(out, lightCount);
+  for (const Light& light : doc.state.lights) {
+    WriteString(out, light.name);
+    const uint32_t type = static_cast<uint32_t>(light.type);
+    WritePod(out, type);
+    WritePod(out, light.position.x);
+    WritePod(out, light.position.y);
+    WritePod(out, light.position.z);
+    WritePod(out, light.direction.x);
+    WritePod(out, light.direction.y);
+    WritePod(out, light.direction.z);
+    WritePod(out, light.color.x);
+    WritePod(out, light.color.y);
+    WritePod(out, light.color.z);
+    WritePod(out, light.intensity);
+    WritePod(out, light.range);
+    WritePod(out, light.spotAngle);
+    const uint8_t visible = light.visible ? 1 : 0;
+    WritePod(out, visible);
+  }
   return static_cast<bool>(out);
 }
 
@@ -226,7 +259,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
   in.read(magic, sizeof(magic));
   if (!in || std::memcmp(magic, kProjectMagic, sizeof(kProjectMagic)) != 0) return false;
   uint32_t version = 0;
-  if (!ReadPod(in, version) || (version != 1 && version != kProjectVersion)) return false;
+  if (!ReadPod(in, version) || version < 1 || version > kProjectVersion) return false;
   DocumentState st;
   std::string docName;
   Camera cam;
@@ -299,8 +332,48 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
   uint8_t ortho = 0;
   if (!ReadPod(in, ortho)) return false;
   cam.ortho = ortho != 0;
+  Camera sceneCam = DefaultSceneCamera();
+  int activeLight = -1;
+  std::vector<Light> lights = DefaultLights();
+  if (version >= 3) {
+    if (!ReadPod(in, sceneCam.target.x) || !ReadPod(in, sceneCam.target.y) || !ReadPod(in, sceneCam.target.z))
+      return false;
+    if (!ReadPod(in, sceneCam.yaw) || !ReadPod(in, sceneCam.pitch) || !ReadPod(in, sceneCam.distance) ||
+        !ReadPod(in, sceneCam.fovDeg))
+      return false;
+    uint8_t sceneOrtho = 0;
+    if (!ReadPod(in, sceneOrtho)) return false;
+    sceneCam.ortho = sceneOrtho != 0;
+    int32_t storedActiveLight = -1;
+    if (!ReadPod(in, storedActiveLight)) return false;
+    activeLight = static_cast<int>(storedActiveLight);
+    uint32_t lightCount = 0;
+    if (!ReadPod(in, lightCount) || lightCount > 64) return false;
+    lights.clear();
+    for (uint32_t li = 0; li < lightCount; ++li) {
+      Light light;
+      uint32_t type = 0;
+      uint8_t lightVisible = 1;
+      if (!ReadString(in, light.name)) return false;
+      if (!ReadPod(in, type) || type > 2) return false;
+      light.type = static_cast<LightType>(type);
+      if (!ReadPod(in, light.position.x) || !ReadPod(in, light.position.y) || !ReadPod(in, light.position.z))
+        return false;
+      if (!ReadPod(in, light.direction.x) || !ReadPod(in, light.direction.y) || !ReadPod(in, light.direction.z))
+        return false;
+      if (!ReadPod(in, light.color.x) || !ReadPod(in, light.color.y) || !ReadPod(in, light.color.z)) return false;
+      if (!ReadPod(in, light.intensity) || !ReadPod(in, light.range) || !ReadPod(in, light.spotAngle)) return false;
+      if (!ReadPod(in, lightVisible)) return false;
+      light.visible = lightVisible != 0;
+      lights.push_back(std::move(light));
+    }
+    if (activeLight < -1 || activeLight >= static_cast<int>(lights.size())) activeLight = -1;
+  }
   if (mode > 3) mode = 3;
   st.mode = static_cast<SelectionMode>(mode);
+  st.sceneCamera = sceneCam;
+  st.activeLight = activeLight;
+  st.lights = std::move(lights);
   if (st.objects.empty()) {
     st.active = -1;
     st.sel = Selection{};
@@ -500,6 +573,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   bool firstNode = true;
   bool firstMaterial = true;
   int meshIndex = 0;
+  int materialIndex = 0;
   for (size_t oi = 0; oi < data.size(); ++oi) {
     const GlbObjectData& d = data[oi];
     if (d.vertexCount == 0) continue;
@@ -549,7 +623,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     if (!firstMesh) meshes << ",";
     firstMesh = false;
     meshes << "{\"name\":\"" << ObjName(object.name) << "\",\"primitives\":[{\"attributes\":{\"POSITION\":" << posAcc
-           << ",\"NORMAL\":" << normAcc << "},\"indices\":" << idxAcc << ",\"material\":" << oi << "}]}";
+           << ",\"NORMAL\":" << normAcc << "},\"indices\":" << idxAcc << ",\"material\":" << materialIndex << "}]}";
 
     if (!firstMaterial) materials << ",";
     firstMaterial = false;
@@ -576,6 +650,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     }
     nodes << "}";
     meshIndex++;
+    materialIndex++;
   }
   (void)nextAccessor;
   (void)nextView;
@@ -743,6 +818,728 @@ bool ImportSTLFile(Document& doc, const std::string& path) {
   doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
   doc.state.sel.Resize(doc.state.objects.back().mesh);
   return true;
+}
+
+
+// ------------------------------------------------------------------ glTF / GLB import
+
+namespace {
+
+struct JValue {
+  enum class Kind { Null, Bool, Number, String, Array, Object };
+  Kind kind = Kind::Null;
+  bool boolean = false;
+  double number = 0.0;
+  std::string string;
+  std::vector<JValue> array;
+  std::unordered_map<std::string, JValue> object;
+
+  const JValue* Get(const char* key) const {
+    if (kind != Kind::Object) return nullptr;
+    auto it = object.find(key);
+    return it == object.end() ? nullptr : &it->second;
+  }
+  double Num(double fallback = 0.0) const { return kind == Kind::Number ? number : fallback; }
+  int Int(int fallback = 0) const { return kind == Kind::Number ? static_cast<int>(number) : fallback; }
+  bool Bool(bool fallback = false) const { return kind == Kind::Bool ? boolean : fallback; }
+  const std::string& Str() const {
+    static const std::string empty;
+    return kind == Kind::String ? string : empty;
+  }
+};
+
+class JParser {
+ public:
+  JParser(const std::string& input) : src_(input) {}
+
+  bool Parse(JValue& out) {
+    pos_ = 0;
+    Skip();
+    if (!ParseValue(out, 0)) return false;
+    Skip();
+    return pos_ >= src_.size();
+  }
+
+ private:
+  const std::string& src_;
+  size_t pos_ = 0;
+
+  void Skip() {
+    while (pos_ < src_.size()) {
+      const char c = src_[pos_];
+      if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        ++pos_;
+      } else {
+        break;
+      }
+    }
+  }
+
+  bool ParseValue(JValue& out, int depth) {
+    if (depth > 128) return false;
+    Skip();
+    if (pos_ >= src_.size()) return false;
+    const char c = src_[pos_];
+    if (c == '{') return ParseObject(out, depth + 1);
+    if (c == '[') return ParseArray(out, depth + 1);
+    if (c == '"') {
+      out.kind = JValue::Kind::String;
+      return ParseString(out.string);
+    }
+    if (c == 't') {
+      if (src_.compare(pos_, 4, "true") != 0) return false;
+      pos_ += 4;
+      out.kind = JValue::Kind::Bool;
+      out.boolean = true;
+      return true;
+    }
+    if (c == 'f') {
+      if (src_.compare(pos_, 5, "false") != 0) return false;
+      pos_ += 5;
+      out.kind = JValue::Kind::Bool;
+      out.boolean = false;
+      return true;
+    }
+    if (c == 'n') {
+      if (src_.compare(pos_, 4, "null") != 0) return false;
+      pos_ += 4;
+      out.kind = JValue::Kind::Null;
+      return true;
+    }
+    if (c == '-' || (c >= '0' && c <= '9')) {
+      const char* start = src_.c_str() + pos_;
+      char* end = nullptr;
+      const double value = std::strtod(start, &end);
+      if (end == start) return false;
+      pos_ = static_cast<size_t>(end - src_.c_str());
+      out.kind = JValue::Kind::Number;
+      out.number = value;
+      return true;
+    }
+    return false;
+  }
+
+  bool ParseObject(JValue& out, int depth) {
+    out.kind = JValue::Kind::Object;
+    ++pos_;
+    Skip();
+    if (pos_ < src_.size() && src_[pos_] == '}') {
+      ++pos_;
+      return true;
+    }
+    while (pos_ < src_.size()) {
+      Skip();
+      std::string key;
+      if (!ParseString(key)) return false;
+      Skip();
+      if (pos_ >= src_.size() || src_[pos_] != ':') return false;
+      ++pos_;
+      JValue value;
+      if (!ParseValue(value, depth)) return false;
+      out.object.emplace(std::move(key), std::move(value));
+      Skip();
+      if (pos_ >= src_.size()) return false;
+      if (src_[pos_] == ',') {
+        ++pos_;
+        continue;
+      }
+      if (src_[pos_] == '}') {
+        ++pos_;
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  bool ParseArray(JValue& out, int depth) {
+    out.kind = JValue::Kind::Array;
+    ++pos_;
+    Skip();
+    if (pos_ < src_.size() && src_[pos_] == ']') {
+      ++pos_;
+      return true;
+    }
+    while (pos_ < src_.size()) {
+      JValue value;
+      if (!ParseValue(value, depth)) return false;
+      out.array.push_back(std::move(value));
+      Skip();
+      if (pos_ >= src_.size()) return false;
+      if (src_[pos_] == ',') {
+        ++pos_;
+        continue;
+      }
+      if (src_[pos_] == ']') {
+        ++pos_;
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  bool ParseString(std::string& out) {
+    if (pos_ >= src_.size() || src_[pos_] != '"') return false;
+    ++pos_;
+    out.clear();
+    while (pos_ < src_.size()) {
+      const unsigned char c = static_cast<unsigned char>(src_[pos_++]);
+      if (c == '"') return true;
+      if (c == '\\') {
+        if (pos_ >= src_.size()) return false;
+        const char esc = src_[pos_++];
+        switch (esc) {
+          case '"': out += '"'; break;
+          case '\\': out += '\\'; break;
+          case '/': out += '/'; break;
+          case 'b': out += '\b'; break;
+          case 'f': out += '\f'; break;
+          case 'n': out += '\n'; break;
+          case 'r': out += '\r'; break;
+          case 't': out += '\t'; break;
+          case 'u': {
+            if (pos_ + 4 > src_.size()) return false;
+            unsigned int code = 0;
+            for (int i = 0; i < 4; ++i) {
+              const char h = src_[pos_++];
+              code <<= 4;
+              if (h >= '0' && h <= '9') code |= static_cast<unsigned int>(h - '0');
+              else if (h >= 'a' && h <= 'f') code |= static_cast<unsigned int>(h - 'a' + 10);
+              else if (h >= 'A' && h <= 'F') code |= static_cast<unsigned int>(h - 'A' + 10);
+              else return false;
+            }
+            if (code >= 0xD800 && code <= 0xDBFF && pos_ + 6 <= src_.size() && src_[pos_] == '\\' &&
+                src_[pos_ + 1] == 'u') {
+              pos_ += 2;
+              unsigned int low = 0;
+              for (int i = 0; i < 4; ++i) {
+                const char h = src_[pos_++];
+                low <<= 4;
+                if (h >= '0' && h <= '9') low |= static_cast<unsigned int>(h - '0');
+                else if (h >= 'a' && h <= 'f') low |= static_cast<unsigned int>(h - 'a' + 10);
+                else if (h >= 'A' && h <= 'F') low |= static_cast<unsigned int>(h - 'A' + 10);
+                else return false;
+              }
+              if (low >= 0xDC00 && low <= 0xDFFF) {
+                code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+              }
+            }
+            if (code < 0x80) {
+              out += static_cast<char>(code);
+            } else if (code < 0x800) {
+              out += static_cast<char>(0xC0 | (code >> 6));
+              out += static_cast<char>(0x80 | (code & 0x3F));
+            } else if (code < 0x10000) {
+              out += static_cast<char>(0xE0 | (code >> 12));
+              out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+              out += static_cast<char>(0x80 | (code & 0x3F));
+            } else {
+              out += static_cast<char>(0xF0 | (code >> 18));
+              out += static_cast<char>(0x80 | ((code >> 12) & 0x3F));
+              out += static_cast<char>(0x80 | ((code >> 6) & 0x3F));
+              out += static_cast<char>(0x80 | (code & 0x3F));
+            }
+            break;
+          }
+          default:
+            return false;
+        }
+      } else {
+        out += static_cast<char>(c);
+      }
+    }
+    return false;
+  }
+};
+
+bool ReadWholeFile(const std::string& path, std::vector<uint8_t>& out) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return false;
+  in.seekg(0, std::ios::end);
+  const std::streamoff size = in.tellg();
+  if (size < 0) return false;
+  in.seekg(0, std::ios::beg);
+  out.resize(static_cast<size_t>(size));
+  if (size > 0) in.read(reinterpret_cast<char*>(out.data()), size);
+  return static_cast<bool>(in) || size == 0;
+}
+
+std::string DirName(const std::string& path) {
+  const size_t slash = path.find_last_of("/\\");
+  return slash == std::string::npos ? std::string(".") : path.substr(0, slash);
+}
+
+std::string UrlDecode(const std::string& in) {
+  std::string out;
+  out.reserve(in.size());
+  for (size_t i = 0; i < in.size(); ++i) {
+    if (in[i] == '%' && i + 2 < in.size()) {
+      auto hex = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+      };
+      const int hi = hex(in[i + 1]);
+      const int lo = hex(in[i + 2]);
+      if (hi >= 0 && lo >= 0) {
+        out += static_cast<char>((hi << 4) | lo);
+        i += 2;
+        continue;
+      }
+    }
+    out += in[i];
+  }
+  return out;
+}
+
+bool DecodeBase64(const std::string& in, std::vector<uint8_t>& out) {
+  static const int8_t table[256] = {
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 62, -1, -1, -1, 63,
+      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, -1, -1, -1, -2, -1, -1,
+      -1, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14,
+      15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, -1, -1, -1, -1, -1,
+      -1, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+      -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
+  };
+  out.clear();
+  int accum = 0;
+  int bits = 0;
+  for (char ch : in) {
+    const unsigned char c = static_cast<unsigned char>(ch);
+    const int8_t v = table[c];
+    if (v == -2) break;
+    if (v < 0) continue;
+    accum = (accum << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push_back(static_cast<uint8_t>((accum >> bits) & 0xFF));
+    }
+  }
+  return true;
+}
+
+bool DecodeDataUri(const std::string& uri, std::vector<uint8_t>& out) {
+  if (uri.rfind("data:", 0) != 0) return false;
+  const size_t comma = uri.find(',');
+  if (comma == std::string::npos) return false;
+  const std::string meta = uri.substr(0, comma);
+  const std::string payload = uri.substr(comma + 1);
+  if (meta.find(";base64") != std::string::npos) return DecodeBase64(payload, out);
+  out.assign(payload.begin(), payload.end());
+  return true;
+}
+
+struct GltfContext {
+  JValue root;
+  std::vector<std::vector<uint8_t>> buffers;
+};
+
+bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx) {
+  std::vector<uint8_t> bytes;
+  if (!ReadWholeFile(path, bytes)) return false;
+  std::string jsonText;
+  std::vector<uint8_t> glbBin;
+  if (binary) {
+    if (bytes.size() < 20 || std::memcmp(bytes.data(), "glTF", 4) != 0) return false;
+    size_t offset = 12;
+    while (offset + 8 <= bytes.size()) {
+      const uint8_t* h = bytes.data() + offset;
+      const uint32_t chunkLen = static_cast<uint32_t>(h[0]) | (static_cast<uint32_t>(h[1]) << 8) |
+                                (static_cast<uint32_t>(h[2]) << 16) | (static_cast<uint32_t>(h[3]) << 24);
+      const uint32_t chunkType = static_cast<uint32_t>(h[4]) | (static_cast<uint32_t>(h[5]) << 8) |
+                                 (static_cast<uint32_t>(h[6]) << 16) | (static_cast<uint32_t>(h[7]) << 24);
+      offset += 8;
+      if (offset + chunkLen > bytes.size()) return false;
+      if (chunkType == 0x4E4F534Au && jsonText.empty()) {
+        jsonText.assign(reinterpret_cast<const char*>(bytes.data() + offset), chunkLen);
+      } else if (chunkType == 0x004E4942u && glbBin.empty()) {
+        glbBin.assign(bytes.begin() + static_cast<std::ptrdiff_t>(offset),
+                      bytes.begin() + static_cast<std::ptrdiff_t>(offset + chunkLen));
+      }
+      offset += chunkLen;
+    }
+    if (jsonText.empty()) return false;
+  } else {
+    jsonText.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    if (!jsonText.empty() && static_cast<unsigned char>(jsonText[0]) == 0xEF) {
+      if (jsonText.size() >= 3) jsonText.erase(0, 3);
+    }
+  }
+  JParser parser(jsonText);
+  if (!parser.Parse(ctx.root) || ctx.root.kind != JValue::Kind::Object) return false;
+  if (ctx.root.Get("asset") == nullptr) return false;
+  const std::string baseDir = DirName(path);
+  const JValue* buffers = ctx.root.Get("buffers");
+  if (buffers && buffers->kind == JValue::Kind::Array) {
+    ctx.buffers.resize(buffers->array.size());
+    for (size_t i = 0; i < buffers->array.size(); ++i) {
+      const JValue& b = buffers->array[i];
+      const JValue* uri = b.Get("uri");
+      if (uri && uri->kind == JValue::Kind::String && !uri->string.empty()) {
+        if (uri->string.rfind("data:", 0) == 0) {
+          if (!DecodeDataUri(uri->string, ctx.buffers[i])) return false;
+        } else {
+          const std::string rel = UrlDecode(uri->string);
+          const std::string full = (rel.size() > 1 && rel[1] == ':') || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))
+                                       ? rel
+                                       : baseDir + "/" + rel;
+          if (!ReadWholeFile(full, ctx.buffers[i])) return false;
+        }
+      } else {
+        ctx.buffers[i] = glbBin;
+      }
+      const double declared = b.Get("byteLength") ? b.Get("byteLength")->Num(-1.0) : -1.0;
+      if (declared > 0.0 && ctx.buffers[i].size() < static_cast<size_t>(declared)) return false;
+    }
+  }
+  return true;
+}
+
+int ComponentSize(int componentType) {
+  switch (componentType) {
+    case 5120: return 1;
+    case 5121: return 1;
+    case 5122: return 2;
+    case 5123: return 2;
+    case 5125: return 4;
+    case 5126: return 4;
+    default: return 0;
+  }
+}
+
+double ReadComponent(const uint8_t* p, int componentType, bool normalized) {
+  switch (componentType) {
+    case 5120: {
+      const int8_t v = static_cast<int8_t>(*p);
+      return normalized ? std::max(static_cast<double>(v) / 127.0, -1.0) : static_cast<double>(v);
+    }
+    case 5121: {
+      const uint8_t v = *p;
+      return normalized ? static_cast<double>(v) / 255.0 : static_cast<double>(v);
+    }
+    case 5122: {
+      int16_t v = 0;
+      std::memcpy(&v, p, 2);
+      return normalized ? std::max(static_cast<double>(v) / 32767.0, -1.0) : static_cast<double>(v);
+    }
+    case 5123: {
+      uint16_t v = 0;
+      std::memcpy(&v, p, 2);
+      return normalized ? static_cast<double>(v) / 65535.0 : static_cast<double>(v);
+    }
+    case 5125: {
+      uint32_t v = 0;
+      std::memcpy(&v, p, 4);
+      return normalized ? static_cast<double>(v) / 4294967295.0 : static_cast<double>(v);
+    }
+    case 5126: {
+      float v = 0.0f;
+      std::memcpy(&v, p, 4);
+      return static_cast<double>(v);
+    }
+    default: return 0.0;
+  }
+}
+
+int TypeComponents(const std::string& type) {
+  if (type == "SCALAR") return 1;
+  if (type == "VEC2") return 2;
+  if (type == "VEC3") return 3;
+  if (type == "VEC4") return 4;
+  if (type == "MAT2") return 4;
+  if (type == "MAT3") return 9;
+  if (type == "MAT4") return 16;
+  return 0;
+}
+
+bool AccessorData(const GltfContext& ctx, int accessorIndex, bool wantIndices, std::vector<double>* out,
+                  int* outComponents) {
+  const JValue* accessors = ctx.root.Get("accessors");
+  const JValue* views = ctx.root.Get("bufferViews");
+  if (!accessors || !views || accessorIndex < 0 || accessorIndex >= static_cast<int>(accessors->array.size()))
+    return false;
+  const JValue& acc = accessors->array[accessorIndex];
+  const int viewIndex = acc.Get("bufferView") ? acc.Get("bufferView")->Int(-1) : -1;
+  if (viewIndex < 0 || viewIndex >= static_cast<int>(views->array.size())) return false;
+  const JValue& view = views->array[viewIndex];
+  const int bufferIndex = view.Get("buffer") ? view.Get("buffer")->Int(-1) : -1;
+  if (bufferIndex < 0 || bufferIndex >= static_cast<int>(ctx.buffers.size())) return false;
+  const std::vector<uint8_t>& buffer = ctx.buffers[bufferIndex];
+  const int componentType = acc.Get("componentType") ? acc.Get("componentType")->Int(0) : 0;
+  const int compSize = ComponentSize(componentType);
+  if (compSize <= 0) return false;
+  const int components = TypeComponents(acc.Get("type") ? acc.Get("type")->Str() : std::string());
+  if (components <= 0) return false;
+  if (wantIndices && components != 1) return false;
+  const int count = acc.Get("count") ? acc.Get("count")->Int(0) : 0;
+  if (count < 0 || count > 5000000) return false;
+  const bool normalized = acc.Get("normalized") ? acc.Get("normalized")->Bool(false) : false;
+  const int64_t viewOffset = view.Get("byteOffset") ? static_cast<int64_t>(view.Get("byteOffset")->Num(0.0)) : 0;
+  const int64_t accOffset = acc.Get("byteOffset") ? static_cast<int64_t>(acc.Get("byteOffset")->Num(0.0)) : 0;
+  int64_t stride = view.Get("byteStride") ? static_cast<int64_t>(view.Get("byteStride")->Num(0.0)) : 0;
+  if (stride <= 0) stride = static_cast<int64_t>(components) * compSize;
+  const int64_t start = viewOffset + accOffset;
+  if (start < 0 || (count > 0 && start + static_cast<int64_t>(count - 1) * stride + components * compSize >
+                                          static_cast<int64_t>(buffer.size()))) {
+    return false;
+  }
+  out->assign(static_cast<size_t>(count) * static_cast<size_t>(components), 0.0);
+  for (int i = 0; i < count; ++i) {
+    const uint8_t* base = buffer.data() + start + static_cast<int64_t>(i) * stride;
+    for (int c = 0; c < components; ++c) {
+      (*out)[static_cast<size_t>(i) * components + c] = ReadComponent(base + c * compSize, componentType, normalized);
+    }
+  }
+  if (outComponents) *outComponents = components;
+  return true;
+}
+
+Mat4 NodeLocalMatrix(const JValue& node) {
+  const JValue* matrix = node.Get("matrix");
+  if (matrix && matrix->kind == JValue::Kind::Array && matrix->array.size() == 16) {
+    Mat4 m;
+    for (int i = 0; i < 16; ++i) m.m[i] = static_cast<float>(matrix->array[i].Num(0.0));
+    return m;
+  }
+  Vec3 t{0.0f, 0.0f, 0.0f};
+  if (const JValue* tr = node.Get("translation")) {
+    if (tr->kind == JValue::Kind::Array && tr->array.size() >= 3) {
+      t = {static_cast<float>(tr->array[0].Num()), static_cast<float>(tr->array[1].Num()),
+           static_cast<float>(tr->array[2].Num())};
+    }
+  }
+  Quat q = QuatIdentity();
+  if (const JValue* rot = node.Get("rotation")) {
+    if (rot->kind == JValue::Kind::Array && rot->array.size() >= 4) {
+      q = QuatNormalize({static_cast<float>(rot->array[0].Num()), static_cast<float>(rot->array[1].Num()),
+                         static_cast<float>(rot->array[2].Num()), static_cast<float>(rot->array[3].Num(1.0))});
+    }
+  }
+  Vec3 sc{1.0f, 1.0f, 1.0f};
+  if (const JValue* scale = node.Get("scale")) {
+    if (scale->kind == JValue::Kind::Array && scale->array.size() >= 3) {
+      sc = {static_cast<float>(scale->array[0].Num(1.0)), static_cast<float>(scale->array[1].Num(1.0)),
+            static_cast<float>(scale->array[2].Num(1.0))};
+    }
+  }
+  const Vec3 c0 = QuatRotate(q, {sc.x, 0.0f, 0.0f});
+  const Vec3 c1 = QuatRotate(q, {0.0f, sc.y, 0.0f});
+  const Vec3 c2 = QuatRotate(q, {0.0f, 0.0f, sc.z});
+  Mat4 m;
+  m.m[0] = c0.x; m.m[1] = c0.y; m.m[2] = c0.z; m.m[3] = 0.0f;
+  m.m[4] = c1.x; m.m[5] = c1.y; m.m[6] = c1.z; m.m[7] = 0.0f;
+  m.m[8] = c2.x; m.m[9] = c2.y; m.m[10] = c2.z; m.m[11] = 0.0f;
+  m.m[12] = t.x; m.m[13] = t.y; m.m[14] = t.z; m.m[15] = 1.0f;
+  return m;
+}
+
+Material ParseGltfMaterial(const JValue& m) {
+  Material mat;
+  mat.color = {0.8f, 0.8f, 0.8f};
+  mat.roughness = 1.0f;
+  mat.metalness = 1.0f;
+  const JValue* pbr = m.Get("pbrMetallicRoughness");
+  if (pbr) {
+    if (const JValue* base = pbr->Get("baseColorFactor")) {
+      if (base->kind == JValue::Kind::Array && base->array.size() >= 3) {
+        // baseColorFactor is linear, matching how the core stores material colors.
+        auto clamp01 = [](double c) { return static_cast<float>(c < 0.0 ? 0.0 : (c > 1.0 ? 1.0 : c)); };
+        mat.color = {clamp01(base->array[0].Num(1.0)), clamp01(base->array[1].Num(1.0)),
+                     clamp01(base->array[2].Num(1.0))};
+      }
+    }
+    if (const JValue* r = pbr->Get("roughnessFactor")) mat.roughness = Clamp(static_cast<float>(r->Num(1.0)), 0.0f, 1.0f);
+    if (const JValue* met = pbr->Get("metallicFactor")) mat.metalness = Clamp(static_cast<float>(met->Num(1.0)), 0.0f, 1.0f);
+  }
+  return mat;
+}
+
+bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Mat4& world, Mesh& out) {
+  const JValue* attrs = prim.Get("attributes");
+  if (!attrs) return false;
+  const JValue* posNode = attrs->Get("POSITION");
+  if (!posNode) return false;
+  std::vector<double> posData;
+  int posComps = 0;
+  if (!AccessorData(ctx, posNode->Int(-1), false, &posData, &posComps) || posComps != 3) return false;
+  const size_t vertexCount = posData.size() / 3;
+  if (vertexCount == 0) return false;
+  out.positions.reserve(vertexCount);
+  for (size_t i = 0; i < vertexCount; ++i) {
+    const Vec4 p = Mat4MulVec4(world, {static_cast<float>(posData[i * 3]), static_cast<float>(posData[i * 3 + 1]),
+                                       static_cast<float>(posData[i * 3 + 2]), 1.0f});
+    out.positions.push_back({p.x, p.y, p.z});
+  }
+  std::vector<uint32_t> indices;
+  if (const JValue* idxNode = prim.Get("indices")) {
+    std::vector<double> idxData;
+    int idxComps = 0;
+    if (!AccessorData(ctx, idxNode->Int(-1), true, &idxData, &idxComps)) return false;
+    indices.reserve(idxData.size());
+    for (double d : idxData) {
+      if (d < 0.0 || d >= static_cast<double>(vertexCount)) return false;
+      indices.push_back(static_cast<uint32_t>(d + 0.5));
+    }
+  } else {
+    indices.reserve(vertexCount);
+    for (size_t i = 0; i < vertexCount; ++i) indices.push_back(static_cast<uint32_t>(i));
+  }
+  const int mode = prim.Get("mode") ? prim.Get("mode")->Int(4) : 4;
+  if (mode != 4 && mode != 5 && mode != 6) return false;
+  auto addTri = [&](uint32_t a, uint32_t b, uint32_t c) {
+    if (a == b || b == c || a == c) return;
+    out.faces.push_back(Face{{static_cast<int>(a), static_cast<int>(b), static_cast<int>(c)}});
+  };
+  if (mode == 4) {
+    for (size_t i = 0; i + 2 < indices.size(); i += 3) addTri(indices[i], indices[i + 1], indices[i + 2]);
+  } else if (mode == 5) {
+    for (size_t i = 0; i + 2 < indices.size(); ++i) {
+      if (i % 2 == 0) addTri(indices[i], indices[i + 1], indices[i + 2]);
+      else addTri(indices[i], indices[i + 2], indices[i + 1]);
+    }
+  } else {
+    for (size_t i = 1; i + 1 < indices.size(); ++i) addTri(indices[0], indices[i], indices[i + 1]);
+  }
+  WeldVertices(out, 1.0e-5f);
+  CompactMesh(out);
+  return !out.faces.empty();
+}
+
+void TraverseGltfNode(const GltfContext& ctx, int nodeIndex, const Mat4& parent, int depth,
+                      std::vector<Material>& materials, std::vector<std::pair<Mesh, std::string>>& pending,
+                      std::vector<std::pair<Mesh, int>>& pendingMat) {
+  if (depth > 64) return;
+  const JValue* nodes = ctx.root.Get("nodes");
+  if (!nodes || nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) return;
+  const JValue& node = nodes->array[nodeIndex];
+  const Mat4 world = Mat4Multiply(parent, NodeLocalMatrix(node));
+  std::string baseName;
+  if (const JValue* nm = node.Get("name")) baseName = nm->Str();
+  if (const JValue* meshNode = node.Get("mesh")) {
+    const int meshIndex = meshNode->Int(-1);
+    const JValue* meshes = ctx.root.Get("meshes");
+    if (meshes && meshIndex >= 0 && meshIndex < static_cast<int>(meshes->array.size())) {
+      const JValue& meshJ = meshes->array[meshIndex];
+      std::string meshName = baseName;
+      if (meshName.empty()) {
+        if (const JValue* mn = meshJ.Get("name")) meshName = mn->Str();
+      }
+      if (meshName.empty()) meshName = "Importado";
+      const JValue* prims = meshJ.Get("primitives");
+      if (prims && prims->kind == JValue::Kind::Array) {
+        for (size_t pi = 0; pi < prims->array.size(); ++pi) {
+          const JValue& prim = prims->array[pi];
+          Mesh mesh;
+          if (!BuildMeshFromPrimitive(ctx, prim, world, mesh)) continue;
+          int matIndex = prim.Get("material") ? prim.Get("material")->Int(-1) : -1;
+          if (matIndex < 0 || matIndex >= static_cast<int>(materials.size())) matIndex = -1;
+          std::string name = meshName;
+          if (prims->array.size() > 1) name += " " + std::to_string(pi + 1);
+          pending.emplace_back(std::move(mesh), name);
+          pendingMat.push_back({Mesh{}, matIndex});
+        }
+      }
+    }
+  }
+  if (const JValue* children = node.Get("children")) {
+    if (children->kind == JValue::Kind::Array) {
+      for (const JValue& child : children->array) TraverseGltfNode(ctx, child.Int(-1), world, depth + 1, materials,
+                                                                   pending, pendingMat);
+    }
+  }
+}
+
+bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
+  GltfContext ctx;
+  if (!LoadGltfContext(path, binary, ctx)) return false;
+
+  // Verify meshes exist.
+  const JValue* meshesJson = ctx.root.Get("meshes");
+  if (!meshesJson || meshesJson->kind != JValue::Kind::Array || meshesJson->array.empty()) return false;
+
+  std::vector<Material> materials;
+  if (const JValue* mats = ctx.root.Get("materials")) {
+    if (mats->kind == JValue::Kind::Array) {
+      for (const JValue& m : mats->array) materials.push_back(ParseGltfMaterial(m));
+    }
+  }
+
+  std::vector<std::pair<Mesh, std::string>> pending;
+  std::vector<std::pair<Mesh, int>> pendingMat;
+  Mat4 identity = Mat4Identity();
+  const JValue* scenes = ctx.root.Get("scenes");
+  const JValue* nodes = ctx.root.Get("nodes");
+  if (scenes && scenes->kind == JValue::Kind::Array && !scenes->array.empty()) {
+    int sceneIndex = ctx.root.Get("scene") ? ctx.root.Get("scene")->Int(0) : 0;
+    if (sceneIndex < 0 || sceneIndex >= static_cast<int>(scenes->array.size())) sceneIndex = 0;
+    const JValue* sceneNodes = scenes->array[sceneIndex].Get("nodes");
+    if (sceneNodes && sceneNodes->kind == JValue::Kind::Array) {
+      for (const JValue& n : sceneNodes->array) TraverseGltfNode(ctx, n.Int(-1), identity, 0, materials, pending, pendingMat);
+    }
+  } else if (nodes && nodes->kind == JValue::Kind::Array) {
+    for (int i = 0; i < static_cast<int>(nodes->array.size()); ++i) {
+      if (nodes->array[i].Get("children") == nullptr) {
+        TraverseGltfNode(ctx, i, identity, 0, materials, pending, pendingMat);
+      }
+    }
+  }
+  // Fallback: meshes without node references.
+  if (pending.empty()) {
+    for (size_t mi = 0; mi < meshesJson->array.size(); ++mi) {
+      const JValue& meshJ = meshesJson->array[mi];
+      const JValue* prims = meshJ.Get("primitives");
+      if (!prims || prims->kind != JValue::Kind::Array) continue;
+      std::string meshName = meshJ.Get("name") ? meshJ.Get("name")->Str() : std::string("Importado");
+      for (size_t pi = 0; pi < prims->array.size(); ++pi) {
+        Mesh mesh;
+        if (!BuildMeshFromPrimitive(ctx, prims->array[pi], identity, mesh)) continue;
+        int matIndex = prims->array[pi].Get("material") ? prims->array[pi].Get("material")->Int(-1) : -1;
+        if (matIndex < 0 || matIndex >= static_cast<int>(materials.size())) matIndex = -1;
+        pending.emplace_back(std::move(mesh), meshName);
+        pendingMat.push_back({Mesh{}, matIndex});
+      }
+    }
+  }
+  if (pending.empty()) return false;
+
+  const size_t firstNew = doc.state.objects.size();
+  for (size_t i = 0; i < pending.size(); ++i) {
+    Object object;
+    object.name = UniqueObjectName(doc.state.objects, pending[i].second.empty() ? std::string("Importado") : pending[i].second);
+    object.mesh = std::move(pending[i].first);
+    const int matIndex = pendingMat[i].second;
+    if (matIndex >= 0 && matIndex < static_cast<int>(materials.size())) object.material = materials[matIndex];
+    doc.state.objects.push_back(std::move(object));
+  }
+  std::vector<Object*> added;
+  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
+  NormalizeImportedObjects(added);
+  doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
+  doc.state.sel.Resize(doc.state.objects.back().mesh);
+  return true;
+}
+
+}  // namespace
+
+bool ImportGLBFile(Document& doc, const std::string& path) {
+  return ImportGltfInternal(doc, path, true);
+}
+
+bool ImportGLTFFile(Document& doc, const std::string& path) {
+  return ImportGltfInternal(doc, path, false);
 }
 
 }  // namespace caligo

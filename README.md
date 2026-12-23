@@ -16,37 +16,41 @@ Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas pa
 
 Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 
-- Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha e Objeto.
+- Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha, Objeto, Cena e Ajuda.
 - Coluna de ferramentas à esquerda: Selecionar, Mover, Girar, Escalar, caixa de seleção e loop cut.
 - Viewport central com seletor de modo e opções da ferramenta ativa.
 - Gizmo de navegação 3D no canto superior direito do viewport: eixos X vermelho, Y verde e Z azul (negativos apagados) que giram com a câmera; toque em uma esfera para alinhar a vista e arraste para orbitar.
 - Botões circulares abaixo do gizmo de navegação: aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva/ortográfica.
-- Painel direito redimensionável com Outliner da cena e Propriedades (objeto, modificadores e arquivo). Arraste a divisória à esquerda para ajustar a largura (200 a 420 dp), arraste até o mínimo ou toque para recolher em uma aba lateral, e arraste a divisória entre Outliner e Propriedades para ajustar a altura. Largura, divisão e estado recolhido são salvos.
+- Painel direito redimensionável com Outliner da cena e Propriedades (objeto, modificadores, cena e arquivo). Arraste a divisória à esquerda para ajustar a largura (200 a 420 dp), arraste até o mínimo ou toque para recolher em uma aba lateral, e arraste a divisória entre Outliner e Propriedades para ajustar a altura. Largura, divisão e estado recolhido são salvos.
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.6
+## Recursos da versão 0.7
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
 - Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
 - Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
-- Operações de malha: extrudar, inserir face, bisel, subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, suavizar vértices, solidificar malha e fundir por distância.
+- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos, girar perfil (spin em X, Y ou Z), subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, solidificar malha e fundir por distância.
 - Edição proporcional com raio ajustável: mover, girar e escalar puxam os vértices vizinhos com queda suave.
-- Importação OBJ/STL com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades.
+- Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam hierarquia de nós e materiais PBR.
+- Cena com até 8 luzes dinâmicas: luz de ponto, luz do sol e spotlight, com cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade. Marcadores de luz e câmera aparecem no viewport.
+- Câmera da cena: salve a vista atual como câmera, volte para ela quando quiser e ajuste abertura, distância e ângulos.
+- Exportação de PNG do viewport para Downloads/CaligoModeler, sem o gizmo.
+- Suporte a mouse e caneta: roda para zoom, botão direito para orbitar e botão do meio para deslocar.
+- Histórico de desfazer com vários passos no menu Editar e menu de contexto ao tocar e segurar um objeto na lista Cena.
 - Autosave e recuperação de sessão: alterações não salvas são gravadas após 1,5 s de pausa e recuperadas na próxima abertura; o título mostra um marcador quando há alterações pendentes.
 - Guia rápido integrado no menu Ajuda e na aba Arquivo do painel.
 - Sombreamento por objeto: Plano, Automático (limite de 40 graus) ou Suave.
 - Pilha de modificadores: reordenar com setas, ativar/desativar, remover e aplicar todos à malha.
 - Seleção: modo substituir, somar ou subtrair, seleção encadeada, expandir, encolher, loop de arestas e anel de arestas.
-- Modificadores não destrutivos: Espelho, Array, Subdivisão (Catmull-Clark, níveis 1 a 3), Solidificar e Triangular.
+- Modificadores não destrutivos: Espelho, Array, Subdivisão (Catmull-Clark, níveis 1 a 4), Solidificar, Triangular e Bisel com largura e segmentos.
 - Cor por objeto com seletor HSV: roda de matiz, círculo de saturação e valor, barra de valor, campos hexadecimais e RGB/HSV editáveis, comparação antes/depois, aplicação ao vivo, cancelar e cores recentes.
 - Rugosidade e metalicidade por material.
 - Desfazer e refazer.
 - Projetos próprios em `.caligo` salvos no aparelho.
-- Importação de OBJ e STL.
-- Exportação de OBJ, STL e GLB para Downloads/CaligoModeler.
+- Exportação de OBJ, STL e GLB (com materiais) para Downloads/CaligoModeler.
 - Câmera com órbita, deslocamento, zoom, vistas alinhadas aos seis eixos (Topo, Base, Frente, Costas, Lado direito, Lado esquerdo), perspectiva/ortográfica e enquadramento.
 
 ## Controles
@@ -59,7 +63,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Loop cut: toque em uma aresta para inserir o corte; o campo T define a posição.
 - Valor exato: use o botão Valor na faixa de opções para digitar o deslocamento, ângulo ou fator de escala.
 - Escala uniforme: na ferramenta Escalar, arraste o cubo branco central do gizmo para aumentar ou reduzir todos os eixos juntos. O valor aparece como Uniforme no viewport.
-- Importar modelo: o OBJ ou STL importado é centralizado em X/Z, apoiado em Y = 0 e escalado para 2 unidades no maior lado, evitando modelos gigantes fora de vista.
+- Importar modelo: o arquivo OBJ, STL, GLB ou GLTF importado é centralizado em X/Z, apoiado em Y = 0 e escalado para 2 unidades no maior lado, evitando modelos gigantes fora de vista.
 - Snap: nas ferramentas Mover, Girar e Escalar, toque em Snap para arredondar o arraste para a grade, o ângulo ou o fator; o valor atual aparece no centro inferior do viewport.
 - Campos de transformação: no painel Propriedades, aba Objeto, toque em um campo de Posição, Rotação ou Escala, digite o valor e confirme no teclado.
 - Modo de seleção: no modo Selecionar com edição de malha, o botão Substituir/Somar/Subtrair alterna como cada toque ou caixa altera a seleção. Os comandos de seleção encadeada, expandir, encolher, loop e anel ficam no menu Editar.
@@ -69,6 +73,9 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Gizmo de navegação: toque em uma esfera para alinhar a vista àquele eixo; toque de novo na esfera oposta para ver o outro lado; arraste sobre o gizmo para orbitar.
 - Seletor de cor: ajuste a roda (matiz e saturação), a barra de valor, o campo hexadecimal ou os canais RGB/HSV; a prévia muda no objeto em tempo real e Cancelar restaura a cor original.
 - Painel lateral: arraste a alça à esquerda para redimensionar; solte perto do mínimo ou toque na alça para recolher; toque na aba PAINEL para reabrir.
+- Luzes e câmera: use o menu Cena ou a aba Cena do painel para adicionar luzes, escolher o tipo, editar cor, intensidade, alcance, abertura, posição e direção, e controlar a câmera da cena.
+- Mouse ou caneta: a roda aproxima ou afasta; arrastar com o botão direito orbita; arrastar com o botão do meio desloca.
+- Outliner: toque e segure um objeto para abrir o menu de ações (selecionar, duplicar, ocultar, aplicar modificadores e apagar).
 
 ## Arquitetura
 

@@ -3,6 +3,8 @@ package me.kizuristudio.caligomodeler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,10 +57,10 @@ import kotlin.math.roundToInt
 
 val OBJECT_PALETTE = listOf(
     "#CCCCCC", "#9A9A9A", "#5C5C5C", "#2E2E2E", "#FF8C1A", "#4772B3",
-    "#8CD627", "#45B08C", "#E9C46A", "#E05252", "#9B6BCC", "#F2EBDD"
+    "#8CD627", "#45B08C", "#E9C46A", "#E05252", "#9B6BCC", "#EDEDED"
 )
 
-enum class PropTab { OBJECT, MODIFIERS, FILE }
+enum class PropTab { OBJECT, MODIFIERS, SCENE, FILE }
 
 // ---- Outliner --------------------------------------------------------------
 
@@ -141,63 +143,116 @@ fun OutlinerPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
 private fun OutlinerRow(vm: EditorViewModel, index: Int, obj: ObjectUi) {
     val active = vm.scene.active == index
     val dot = Color(android.graphics.Color.parseColor(obj.colorHex))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(26.dp)
-            .background(if (active) Kz.Blue.copy(alpha = 0.62f) else Color.Transparent)
-            .clickable { vm.selectObject(index) }
-            .padding(start = 18.dp, end = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
+    var menu by remember(index) { mutableStateOf(false) }
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
-                .size(9.dp)
-                .background(dot)
-                .border(1.dp, Kz.Border, FlatShape)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = obj.name,
-            style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
-            color = if (obj.visible) Kz.Paper else Kz.MutedDark,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        if (obj.modifiers.isNotEmpty()) {
+                .fillMaxWidth()
+                .height(26.dp)
+                .background(if (active) Kz.Blue.copy(alpha = 0.62f) else Color.Transparent)
+                .pointerInput(index) {
+                    detectTapGestures(
+                        onTap = { vm.selectObject(index) },
+                        onLongPress = { menu = true }
+                    )
+                }
+                .padding(start = 18.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .background(dot)
+                    .border(1.dp, Kz.Border, FlatShape)
+            )
+            Spacer(Modifier.width(6.dp))
             Text(
-                text = "${obj.modifiers.size}M",
-                style = MaterialTheme.typography.labelSmall,
-                color = Kz.Muted,
-                modifier = Modifier.padding(horizontal = 3.dp)
+                text = obj.name,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+                color = if (obj.visible) Kz.Paper else Kz.MutedDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (obj.modifiers.isNotEmpty()) {
+                Text(
+                    text = "${obj.modifiers.size}M",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted,
+                    modifier = Modifier.padding(horizontal = 3.dp)
+                )
+            }
+            IconButton(
+                kind = if (obj.visible) KIconKind.Eye else KIconKind.EyeOff,
+                onClick = { vm.toggleVisibility(index) },
+                boxSize = 22,
+                iconSize = 13,
+                tint = if (obj.visible) Kz.PaperDim else Kz.MutedDark,
+                label = "Visibilidade"
+            )
+            IconButton(
+                kind = KIconKind.Copy,
+                onClick = { vm.duplicateObject(index) },
+                boxSize = 22,
+                iconSize = 12,
+                tint = Kz.Muted,
+                label = "Duplicar objeto"
+            )
+            IconButton(
+                kind = KIconKind.Trash,
+                onClick = { vm.deleteObject(index) },
+                boxSize = 22,
+                iconSize = 12,
+                tint = Kz.Muted,
+                label = "Apagar objeto"
             )
         }
-        IconButton(
-            kind = if (obj.visible) KIconKind.Eye else KIconKind.EyeOff,
-            onClick = { vm.toggleVisibility(index) },
-            boxSize = 22,
-            iconSize = 13,
-            tint = if (obj.visible) Kz.PaperDim else Kz.MutedDark,
-            label = "Visibilidade"
-        )
-        IconButton(
-            kind = KIconKind.Copy,
-            onClick = { vm.duplicateObject(index) },
-            boxSize = 22,
-            iconSize = 12,
-            tint = Kz.Muted,
-            label = "Duplicar objeto"
-        )
-        IconButton(
-            kind = KIconKind.Trash,
-            onClick = { vm.deleteObject(index) },
-            boxSize = 22,
-            iconSize = 12,
-            tint = Kz.Muted,
-            label = "Apagar objeto"
-        )
+        DropdownMenu(
+            expanded = menu,
+            onDismissRequest = { menu = false },
+            modifier = Modifier.background(Kz.Panel)
+        ) {
+            OutlinerMenuItem("Selecionar", onClick = {
+                menu = false
+                vm.selectObject(index)
+            })
+            OutlinerMenuItem("Duplicar", onClick = {
+                menu = false
+                vm.duplicateObject(index)
+            })
+            OutlinerMenuItem(if (obj.visible) "Ocultar" else "Mostrar", onClick = {
+                menu = false
+                vm.toggleVisibility(index)
+            })
+            if (obj.modifiers.isNotEmpty()) {
+                OutlinerMenuItem("Aplicar modificadores", onClick = {
+                    menu = false
+                    vm.selectObject(index)
+                    vm.applyModifiers()
+                })
+            }
+            OutlinerMenuItem("Apagar", danger = true, onClick = {
+                menu = false
+                vm.deleteObject(index)
+            })
+        }
     }
+}
+
+@Composable
+private fun OutlinerMenuItem(text: String, danger: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (danger) Kz.Danger else Kz.Paper,
+                maxLines = 1
+            )
+        },
+        onClick = onClick,
+        modifier = Modifier.height(28.dp)
+    )
 }
 
 // ---- Properties panel ------------------------------------------------------
@@ -225,6 +280,7 @@ fun PropertiesPanel(
             ) {
                 PropTabButton(KIconKind.Sliders, "Objeto", tab == PropTab.OBJECT) { tab = PropTab.OBJECT }
                 PropTabButton(KIconKind.Layers, "Modificadores", tab == PropTab.MODIFIERS) { tab = PropTab.MODIFIERS }
+                PropTabButton(KIconKind.Target, "Cena e luzes", tab == PropTab.SCENE) { tab = PropTab.SCENE }
                 PropTabButton(KIconKind.Folder, "Arquivo", tab == PropTab.FILE) { tab = PropTab.FILE }
             }
             Column(
@@ -236,6 +292,7 @@ fun PropertiesPanel(
                 when (tab) {
                     PropTab.OBJECT -> ObjectProperties(vm)
                     PropTab.MODIFIERS -> ModifierProperties(vm)
+                    PropTab.SCENE -> SceneProperties(vm)
                     PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp)
                 }
             }
@@ -710,13 +767,13 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                 }
             }
             MODIFIER_SUBDIVISION -> {
-                val level = modifier.params[0].toInt().coerceIn(1, 3)
+                val level = modifier.params[0].toInt().coerceIn(1, 4)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FieldLabel("Nível", Modifier.weight(1f))
-                    for (option in 1..3) {
+                    for (option in 1..4) {
                         FlatButton(
                             text = option.toString(),
                             onClick = { vm.setModifierParam(index, 0, option.toFloat()) },
@@ -741,6 +798,31 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     color = Kz.Muted
                 )
             }
+            MODIFIER_BEVEL -> {
+                var width by remember(modifier.params[0]) {
+                    mutableFloatStateOf(modifier.params[0].coerceIn(0.001f, 0.3f))
+                }
+                LabeledSlider(
+                    label = "Largura",
+                    value = width,
+                    valueRange = 0.001f..0.3f,
+                    display = { formatDecimal(it, 3) },
+                    onValueChange = { width = it },
+                    onCommit = { vm.setModifierParam(index, 0, width) }
+                )
+                Spacer(Modifier.height(3.dp))
+                val segments = modifier.params[1].roundToInt().coerceIn(1, 8)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FieldLabel("Segmentos", Modifier.weight(1f))
+                    Stepper(
+                        valueText = segments.toString(),
+                        onMinus = { if (segments > 1) vm.setModifierParam(index, 1, (segments - 1).toFloat()) },
+                        onPlus = { if (segments < 8) vm.setModifierParam(index, 1, (segments + 1).toFloat()) },
+                        canMinus = segments > 1,
+                        canPlus = segments < 8
+                    )
+                }
+            }
         }
     }
 }
@@ -761,6 +843,314 @@ private fun ModifierParamSlider(
         onValueChange = { local = it },
         onCommit = { onCommit(local) }
     )
+}
+
+@Composable
+private fun SceneProperties(vm: EditorViewModel) {
+    val cam = vm.scene.sceneCamera
+    FieldLabel("Câmera da cena")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Usar vista atual",
+            onClick = { vm.copyViewToSceneCamera() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Ir para câmera",
+            onClick = { vm.useSceneCamera() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    var fov by remember(cam.fov) { mutableFloatStateOf(cam.fov) }
+    LabeledSlider(
+        label = "Abertura (FOV)",
+        value = fov,
+        valueRange = 15f..110f,
+        display = { "${it.roundToInt()}°" },
+        onValueChange = { fov = it },
+        onCommit = { vm.applySceneCamera(fov = fov, ortho = cam.ortho) }
+    )
+    var dist by remember(cam.distance) { mutableFloatStateOf(cam.distance) }
+    LabeledSlider(
+        label = "Distância",
+        value = dist,
+        valueRange = 0.5f..20f,
+        display = { formatDecimal(it, 1) },
+        onValueChange = { dist = it },
+        onCommit = { vm.applySceneCamera(fov = cam.fov, ortho = cam.ortho, distance = dist) }
+    )
+    var yawDeg by remember(cam.yaw) { mutableFloatStateOf(Math.toDegrees(cam.yaw.toDouble()).toFloat()) }
+    LabeledSlider(
+        label = "Ângulo horizontal",
+        value = yawDeg,
+        valueRange = -180f..180f,
+        display = { "${it.roundToInt()}°" },
+        onValueChange = { yawDeg = it },
+        onCommit = {
+            vm.applySceneCamera(
+                fov = cam.fov,
+                ortho = cam.ortho,
+                yaw = Math.toRadians(yawDeg.toDouble()).toFloat()
+            )
+        }
+    )
+    var pitchDeg by remember(cam.pitch) { mutableFloatStateOf(Math.toDegrees(cam.pitch.toDouble()).toFloat()) }
+    LabeledSlider(
+        label = "Ângulo vertical",
+        value = pitchDeg,
+        valueRange = -80f..80f,
+        display = { "${it.roundToInt()}°" },
+        onValueChange = { pitchDeg = it },
+        onCommit = {
+            vm.applySceneCamera(
+                fov = cam.fov,
+                ortho = cam.ortho,
+                pitch = Math.toRadians(pitchDeg.toDouble()).toFloat()
+            )
+        }
+    )
+    KzCheckbox(
+        checked = cam.ortho,
+        onCheckedChange = { vm.applySceneCamera(fov = cam.fov, ortho = it) },
+        label = "Câmera ortográfica"
+    )
+    Spacer(Modifier.height(8.dp))
+    HDivider()
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FieldLabel("Luzes (${vm.scene.lights.size})", Modifier.weight(1f))
+        FlatButton(text = "Restaurar", onClick = { vm.resetLights() }, height = 22)
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        LIGHT_TYPE_NAMES.forEachIndexed { type, name ->
+            FlatButton(
+                text = "+ $name",
+                onClick = { vm.addLight(type) },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+    Spacer(Modifier.height(5.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        vm.scene.lights.forEachIndexed { index, light ->
+            val active = vm.scene.activeLight == index
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .clip(FlatShape)
+                    .background(if (active) Kz.Blue.copy(alpha = 0.62f) else Kz.PanelHigh)
+                    .clickable { vm.selectLight(index) }
+                    .padding(start = 4.dp, end = 1.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .background(Color(android.graphics.Color.parseColor(light.colorHex)), FlatShape)
+                        .border(1.dp, Kz.Border, FlatShape)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    text = light.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (light.visible) Kz.Paper else Kz.MutedDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = LIGHT_TYPE_NAMES.getOrElse(light.type) { "Luz" },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted,
+                    modifier = Modifier.padding(horizontal = 3.dp)
+                )
+                IconButton(
+                    kind = if (light.visible) KIconKind.Eye else KIconKind.EyeOff,
+                    onClick = { vm.toggleLightVisibility(index) },
+                    boxSize = 20,
+                    iconSize = 12,
+                    tint = if (light.visible) Kz.PaperDim else Kz.MutedDark,
+                    label = "Visibilidade da luz"
+                )
+                IconButton(
+                    kind = KIconKind.Trash,
+                    onClick = { vm.deleteLight(index) },
+                    boxSize = 20,
+                    iconSize = 11,
+                    tint = Kz.Muted,
+                    label = "Remover luz"
+                )
+            }
+        }
+    }
+    val activeIndex = vm.scene.activeLight
+    val activeLight = vm.scene.lights.getOrNull(activeIndex)
+    if (activeLight != null) {
+        Spacer(Modifier.height(8.dp))
+        LightEditor(vm, activeIndex, activeLight)
+    } else if (vm.scene.lights.isNotEmpty()) {
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = "Toque em uma luz para editar tipo, cor, intensidade e posição.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted
+        )
+    }
+    Spacer(Modifier.height(6.dp))
+}
+
+@Composable
+private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
+    val maxIntensity = if (light.type == 1) 4f else 12f
+    var intensity by remember(index, light.intensity, light.type) {
+        mutableFloatStateOf(light.intensity.coerceIn(0f, maxIntensity))
+    }
+    var range by remember(index, light.range, light.type) {
+        mutableFloatStateOf(light.range.coerceIn(0.5f, 30f))
+    }
+    var spot by remember(index, light.spot, light.type) {
+        mutableFloatStateOf(light.spot.coerceIn(5f, 85f))
+    }
+    var pickerOpen by remember(index) { mutableStateOf(false) }
+    var pickerOriginal by remember(index) { mutableStateOf(light.colorHex) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Kz.PanelHigh, FlatShape)
+            .padding(6.dp)
+    ) {
+        Text(
+            text = light.name,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Kz.Paper
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            LIGHT_TYPE_NAMES.forEachIndexed { type, name ->
+                FlatButton(
+                    text = name,
+                    onClick = { vm.setLightType(index, type) },
+                    active = light.type == type,
+                    modifier = Modifier.weight(1f),
+                    height = 22
+                )
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .clip(FlatShape)
+                .background(Kz.PanelHigh)
+                .clickable {
+                    pickerOriginal = light.colorHex
+                    pickerOpen = true
+                }
+                .padding(horizontal = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .background(Color(android.graphics.Color.parseColor(light.colorHex)), FlatShape)
+                    .border(1.dp, Kz.Border, FlatShape)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = light.colorHex.uppercase(),
+                style = TextStyle(
+                    fontFamily = PlexMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    color = Kz.Paper
+                ),
+                maxLines = 1,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Cor da luz",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted
+            )
+        }
+        if (pickerOpen) {
+            ColorPickerDialog(
+                initialHex = pickerOriginal,
+                recent = vm.recentColors,
+                onPreview = { hex -> vm.setLightColor(index, hex) },
+                onConfirm = { hex ->
+                    vm.setLightColor(index, hex)
+                    vm.addRecentColor(hex)
+                    pickerOpen = false
+                },
+                onDismiss = {
+                    vm.setLightColor(index, pickerOriginal)
+                    pickerOpen = false
+                }
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        LabeledSlider(
+            label = "Intensidade",
+            value = intensity,
+            valueRange = 0f..maxIntensity,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { intensity = it },
+            onCommit = { vm.setLightParams(index, intensity, light.range, light.spot) }
+        )
+        if (light.type != 1) {
+            LabeledSlider(
+                label = "Alcance",
+                value = range,
+                valueRange = 0.5f..30f,
+                display = { formatDecimal(it, 1) },
+                onValueChange = { range = it },
+                onCommit = { vm.setLightParams(index, intensity, range, light.spot) }
+            )
+        }
+        if (light.type == 2) {
+            LabeledSlider(
+                label = "Abertura do facho",
+                value = spot,
+                valueRange = 5f..85f,
+                display = { "${it.roundToInt()}°" },
+                onValueChange = { spot = it },
+                onCommit = { vm.setLightParams(index, intensity, light.range, spot) }
+            )
+        }
+        if (light.type != 1) {
+            Spacer(Modifier.height(5.dp))
+            TransformRow(
+                caption = "Posição",
+                values = light.pos,
+                onCommit = { axis, value ->
+                    val next = light.pos.copyOf()
+                    next[axis] = value
+                    vm.setLightPosition(index, next)
+                }
+            )
+        }
+        if (light.type != 0) {
+            Spacer(Modifier.height(5.dp))
+            TransformRow(
+                caption = if (light.type == 1) "Direção da luz" else "Direção do facho",
+                values = light.dir,
+                onCommit = { axis, value ->
+                    val next = light.dir.copyOf()
+                    next[axis] = value
+                    vm.setLightDirection(index, next)
+                }
+            )
+        }
+    }
 }
 
 @Composable
@@ -819,7 +1209,7 @@ private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: (
             modifier = Modifier.weight(1f)
         )
         FlatButton(
-            text = "Importar OBJ/STL",
+            text = "Importar modelo",
             onClick = onImport,
             modifier = Modifier.weight(1f)
         )
@@ -842,6 +1232,14 @@ private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: (
             )
         }
     }
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = "Exportar PNG do viewport",
+        onClick = { vm.exportViewportPng() },
+        icon = KIconKind.Frame,
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
     Spacer(Modifier.height(3.dp))
     Text(
         text = "Exporta para Downloads/CaligoModeler.",
@@ -1355,6 +1753,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         listOf(
                             "Arraste com um dedo fora do gizmo para orbitar a câmera.",
                             "Use dois dedos para deslocar e pinçar para aproximar ou afastar.",
+                            "Com mouse ou caneta: rode a roda para zoom, arraste com o botão direito para orbitar e com o botão do meio para deslocar.",
                             "No canto superior direito, os botões redondos controlam zoom, enquadramento e a troca entre perspectiva e ortográfica.",
                             "No gizmo de eixos, toque em uma bolinha X, Y ou Z para ver a cena de frente, de lado, de cima ou de baixo; arraste no gizmo para orbitar."
                         )
@@ -1384,17 +1783,29 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         "Modelar",
                         listOf(
                             "O menu Adicionar cria cubo, esfera, cilindro, cone, toro e plano.",
-                            "O menu Malha reúne Extrudar, Inserir face, Bisel, Subdividir, Loop cut, Mesclar, Dissolver, Suavizar vértices, Solidificar malha, Fundir por distância, Apagar e Inverter normais.",
+                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos, Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
                             "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave; o botão R ajusta o raio.",
-                            "O menu Objeto adiciona modificadores (Espelho, Array, Subdivisão, Solidificar, Triangular). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha."
+                            "O menu Objeto adiciona modificadores (Espelho, Array, Subdivisão, Solidificar, Triangular e Bisel com largura e segmentos). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha.",
+                            "Na lista Cena do painel, toque e segure um objeto para abrir as ações de duplicar, ocultar, aplicar modificadores e apagar."
+                        )
+                    )
+                    HelpBlock(
+                        "Luzes e câmera",
+                        listOf(
+                            "Na aba Cena do painel de propriedades ficam a câmera da cena e as luzes.",
+                            "Usar vista atual salva o ângulo em que você está como câmera da cena; Ir para câmera volta para esse enquadramento. Ajuste abertura, distância e ângulos pelos controles.",
+                            "Adicione luz de ponto, luz do sol ou spotlight. Cada luz tem cor, intensidade e, conforme o tipo, alcance, abertura do facho, posição e direção.",
+                            "As luzes e a câmera aparecem como marcadores no viewport. Ocultar uma luz no painel desliga a iluminação dela."
                         )
                     )
                     HelpBlock(
                         "Arquivos e segurança",
                         listOf(
                             "Arquivo > Salvar guarda o projeto no aparelho e ele aparece na aba Arquivo do painel.",
-                            "Importar OBJ/STL centraliza o modelo, apoia na grade e ajusta o tamanho para cerca de 2 unidades.",
-                            "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler.",
+                            "Importar modelo aceita OBJ, STL, GLB e GLTF (com buffers embutidos). O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
+                            "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
+                            "Exportar PNG do viewport grava uma imagem da cena em Downloads/CaligoModeler, sem o gizmo.",
+                            "O menu Editar mostra os últimos passos do histórico para voltar vários de uma vez.",
                             "Alterações não salvas são gravadas automaticamente. Se o aplicativo fechar, a sessão é recuperada na próxima abertura."
                         )
                     )
@@ -1439,7 +1850,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.6.0-dev",
+                        text = "Caligo Modeler 0.7.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )
@@ -1451,7 +1862,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel, loop cut, modificadores não destrutivos e exportação OBJ, STL e GLB.",
+                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, loop cut, modificadores não destrutivos, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e imagem do viewport.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.PaperDim
                     )

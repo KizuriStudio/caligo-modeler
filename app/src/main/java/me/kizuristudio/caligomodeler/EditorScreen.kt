@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -74,7 +76,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-enum class ValueOp { EXTRUDE, INSET, BEVEL, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL }
+enum class ValueOp {
+    EXTRUDE, EXTRUDE_INDIVIDUAL, INSET, INSET_REGION, BEVEL, SPIN, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL
+}
 
 @Composable
 fun EditorScreen(vm: EditorViewModel) {
@@ -87,6 +91,12 @@ fun EditorScreen(vm: EditorViewModel) {
     var extrudeValue by remember { mutableFloatStateOf(0.25f) }
     var insetValue by remember { mutableFloatStateOf(0.12f) }
     var bevelValue by remember { mutableFloatStateOf(0.08f) }
+    var bevelSegments by remember { mutableIntStateOf(2) }
+    var extrudeIndividualValue by remember { mutableFloatStateOf(0.25f) }
+    var insetRegionValue by remember { mutableFloatStateOf(0.1f) }
+    var spinAxis by remember { mutableIntStateOf(1) }
+    var spinAngle by remember { mutableFloatStateOf(180f) }
+    var spinSteps by remember { mutableIntStateOf(12) }
     var solidifyValue by remember { mutableFloatStateOf(0.1f) }
     var mergeValue by remember { mutableFloatStateOf(0.02f) }
 
@@ -369,15 +379,52 @@ fun EditorScreen(vm: EditorViewModel) {
                 },
                 onDismiss = { opDialog = null }
             )
-            ValueOp.BEVEL -> ValueParamDialog(
-                title = "Bisel",
-                description = "Chanfra todas as arestas da malha ativa.",
-                label = "largura",
-                initial = bevelValue,
-                range = 0.01f..0.3f,
+            ValueOp.EXTRUDE_INDIVIDUAL -> ValueParamDialog(
+                title = "Extrudar individual",
+                description = "Cada face selecionada sobe na própria normal, separada das vizinhas.",
+                label = "unid.",
+                initial = extrudeIndividualValue,
+                range = -2f..2f,
                 onConfirm = { value ->
-                    bevelValue = value
-                    vm.bevel(value)
+                    extrudeIndividualValue = value
+                    vm.extrudeIndividual(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.INSET_REGION -> ValueParamDialog(
+                title = "Inserir região",
+                description = "Cria um anel apenas na borda externa da seleção de faces.",
+                label = "unid.",
+                initial = insetRegionValue,
+                range = 0.01f..0.45f,
+                onConfirm = { value ->
+                    insetRegionValue = value
+                    vm.insetRegion(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.BEVEL -> BevelDialog(
+                initialWidth = bevelValue,
+                initialSegments = bevelSegments,
+                onConfirm = { width, segments ->
+                    bevelValue = width
+                    bevelSegments = segments
+                    vm.bevelWithSegments(width, segments)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.SPIN -> SpinDialog(
+                initialAxis = spinAxis,
+                initialAngle = spinAngle,
+                initialSteps = spinSteps,
+                onConfirm = { axis, angle, steps ->
+                    spinAxis = axis
+                    spinAngle = angle
+                    spinSteps = steps
+                    vm.spin(axis, angle, steps)
                     opDialog = null
                 },
                 onDismiss = { opDialog = null }
@@ -465,6 +512,165 @@ fun EditorScreen(vm: EditorViewModel) {
     }
 }
 
+@Composable
+private fun BevelDialog(
+    initialWidth: Float,
+    initialSegments: Int,
+    onConfirm: (Float, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var width by remember { mutableFloatStateOf(initialWidth.coerceIn(0.01f, 0.3f)) }
+    var segments by remember { mutableIntStateOf(initialSegments.coerceIn(1, 8)) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(320.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Bisel", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Chanfra as arestas da malha ativa com largura e número de segmentos.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    LabeledSlider(
+                        label = "Largura",
+                        value = width,
+                        valueRange = 0.01f..0.3f,
+                        display = { formatDecimal(it, 3) },
+                        onValueChange = { width = it },
+                        onCommit = {}
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FieldLabel("Segmentos", Modifier.weight(1f))
+                        Stepper(
+                            valueText = segments.toString(),
+                            onMinus = { if (segments > 1) segments-- },
+                            onPlus = { if (segments < 8) segments++ },
+                            canMinus = segments > 1,
+                            canPlus = segments < 8
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = onDismiss)
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(
+                            text = "Aplicar",
+                            onClick = { onConfirm(width, segments) },
+                            primary = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpinDialog(
+    initialAxis: Int,
+    initialAngle: Float,
+    initialSteps: Int,
+    onConfirm: (Int, Float, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var axis by remember { mutableIntStateOf(initialAxis.coerceIn(0, 2)) }
+    var angle by remember { mutableFloatStateOf(initialAngle.coerceIn(-360f, 360f)) }
+    var steps by remember { mutableIntStateOf(initialSteps.coerceIn(1, 48)) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(320.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Girar perfil", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Revoluciona as faces selecionadas ao redor do eixo escolhido. 360 graus fecha o perfil em um sólido.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FieldLabel("Eixo", Modifier.weight(1f))
+                        val axisNames = listOf("X", "Y", "Z")
+                        for (a in 0..2) {
+                            FlatButton(
+                                text = axisNames[a],
+                                onClick = { axis = a },
+                                active = axis == a,
+                                height = 24,
+                                modifier = Modifier.width(36.dp)
+                            )
+                            if (a < 2) Spacer(Modifier.width(3.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    LabeledSlider(
+                        label = "Ângulo",
+                        value = angle,
+                        valueRange = -360f..360f,
+                        display = { "${it.roundToInt()}°" },
+                        onValueChange = { angle = it },
+                        onCommit = {}
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FieldLabel("Passos", Modifier.weight(1f))
+                        Stepper(
+                            valueText = steps.toString(),
+                            onMinus = { if (steps > 1) steps-- },
+                            onPlus = { if (steps < 48) steps++ },
+                            canMinus = steps > 1,
+                            canPlus = steps < 48
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = onDismiss)
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(
+                            text = "Girar",
+                            onClick = { onConfirm(axis, angle, steps) },
+                            primary = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ---- Menu bar --------------------------------------------------------------
 
 @Composable
@@ -510,10 +716,11 @@ private fun MenuBar(
                 MenuAction("Novo projeto", onClick = { close(); onNewProject() })
                 MenuAction("Salvar", onClick = { close(); vm.saveProject(false) })
                 MenuAction("Salvar como", onClick = { close(); vm.saveProject(true) })
-                MenuAction("Importar OBJ/STL...", onClick = { close(); onImport() })
+                MenuAction("Importar OBJ, STL, GLB ou GLTF...", onClick = { close(); onImport() })
                 MenuAction("Exportar OBJ", onClick = { close(); vm.exportModel(EXPORT_OBJ) })
                 MenuAction("Exportar STL", onClick = { close(); vm.exportModel(EXPORT_STL) })
                 MenuAction("Exportar GLB", onClick = { close(); vm.exportModel(EXPORT_GLB) })
+                MenuAction("Exportar PNG do viewport", onClick = { close(); vm.exportViewportPng() })
                 MenuAction("Sobre o Caligo Modeler", onClick = { close(); onAbout() })
             }
         }
@@ -538,6 +745,15 @@ private fun MenuBar(
                     enabled = vm.scene.canRedo,
                     onClick = { close(); vm.redo() }
                 )
+                vm.scene.undoStack.take(4).forEachIndexed { depth, label ->
+                    if (label.isNotEmpty()) {
+                        MenuAction(
+                            text = "Voltar: $label",
+                            hint = "-${depth + 1}",
+                            onClick = { close(); vm.undoSteps(depth + 1) }
+                        )
+                    }
+                }
                 MenuAction("Duplicar", enabled = vm.scene.selected > 0 || vm.scene.active >= 0, onClick = { close(); vm.duplicateSelection() })
                 MenuAction("Apagar", danger = true, enabled = vm.scene.selected > 0 || vm.scene.active >= 0, onClick = { close(); vm.deleteSelection() })
                 MenuAction("Selecionar tudo", onClick = { close(); vm.selectAll() })
@@ -571,6 +787,8 @@ private fun MenuBar(
                 MenuAction("Perspectiva (lente)", onClick = { close(); vm.applyOrtho(false) })
                 MenuAction("Enquadrar tudo", onClick = { close(); vm.frameAll() })
                 MenuAction("Enquadrar seleção", onClick = { close(); vm.frameSelection() })
+                MenuAction("Usar vista atual como câmera", onClick = { close(); vm.copyViewToSceneCamera() })
+                MenuAction("Ir para câmera da cena", onClick = { close(); vm.useSceneCamera() })
             }
         }
 
@@ -597,8 +815,11 @@ private fun MenuBar(
                 modifier = Modifier.background(Kz.Panel)
             ) {
                 MenuAction("Extrudar...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.EXTRUDE) })
+                MenuAction("Extrudar individual...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.EXTRUDE_INDIVIDUAL) })
                 MenuAction("Inserir face...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET) })
+                MenuAction("Inserir região...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET_REGION) })
                 MenuAction("Bisel...", enabled = (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE), onClick = { close(); onOpenOp(ValueOp.BEVEL) })
+                MenuAction("Girar perfil...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SPIN) })
                 MenuAction("Subdividir", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.subdivide() })
                 MenuAction("Loop cut", enabled = meshMode, onClick = { close(); vm.toggleLoop() })
                 MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
@@ -609,6 +830,7 @@ private fun MenuBar(
                 MenuAction("Fundir por distância...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.MERGE) })
                 MenuAction("Apagar seleção", danger = true, enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.deleteSelection() })
                 MenuAction("Inverter normais", enabled = vm.scene.active >= 0, onClick = { close(); vm.flipNormals() })
+                MenuAction("Recalcular normais para fora", enabled = vm.scene.active >= 0, onClick = { close(); vm.recalculateNormals() })
             }
         }
 
@@ -629,6 +851,25 @@ private fun MenuBar(
                 MenuAction("Adicionar Subdivisão", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SUBDIVISION) })
                 MenuAction("Adicionar Solidificar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SOLIDIFY) })
                 MenuAction("Adicionar Triangular", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_TRIANGULATE) })
+                MenuAction("Adicionar Bisel", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_BEVEL) })
+            }
+        }
+
+        // Cena
+        Box {
+            MenuTextButton("Cena", onClick = { openMenu = "cena" }, active = openMenu == "cena")
+            DropdownMenu(
+                expanded = openMenu == "cena",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction("Adicionar luz de ponto", onClick = { close(); vm.addLight(0) })
+                MenuAction("Adicionar luz do sol", onClick = { close(); vm.addLight(1) })
+                MenuAction("Adicionar spotlight", onClick = { close(); vm.addLight(2) })
+                MenuAction("Restaurar luzes padrão", onClick = { close(); vm.resetLights() })
+                MenuAction("Usar vista atual como câmera", onClick = { close(); vm.copyViewToSceneCamera() })
+                MenuAction("Ir para câmera da cena", onClick = { close(); vm.useSceneCamera() })
+                MenuAction("Exportar PNG do viewport", onClick = { close(); vm.exportViewportPng() })
             }
         }
 
@@ -812,6 +1053,11 @@ private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
     var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    DisposableEffect(renderer) {
+        vm.attachRenderer(renderer)
+        onDispose { vm.detachRenderer(renderer) }
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -844,6 +1090,9 @@ private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .pointerInput(vm) {
+                    editorScrollZoom(vm)
+                }
                 .pointerInput(vm) {
                     editorGestures(vm, onMarquee)
                 }
@@ -1427,7 +1676,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.6.0-dev",
+            text = "Caligo Modeler 0.7.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

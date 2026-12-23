@@ -9,7 +9,7 @@
 
 namespace caligo {
 
-enum class ModifierType : int { Mirror = 0, Array = 1, Subdivision = 2, Solidify = 3, Triangulate = 4 };
+enum class ModifierType : int { Mirror = 0, Array = 1, Subdivision = 2, Solidify = 3, Triangulate = 4, Bevel = 5 };
 
 struct Modifier {
   ModifierType type = ModifierType::Mirror;
@@ -59,11 +59,28 @@ struct Camera {
   Mat4 Proj(float aspect) const;
 };
 
+enum class LightType : int { Point = 0, Sun = 1, Spot = 2 };
+
+struct Light {
+  std::string name;
+  LightType type = LightType::Point;
+  Vec3 position{2.0f, 2.5f, 2.0f};
+  Vec3 direction{0.0f, -1.0f, 0.0f};  // Direction the light travels.
+  Vec3 color{1.0f, 1.0f, 1.0f};
+  float intensity = 1.0f;
+  float range = 8.0f;
+  float spotAngle = 35.0f;  // Half angle in degrees for spot lights.
+  bool visible = true;
+};
+
 struct DocumentState {
   std::vector<Object> objects;
   int active = -1;
   SelectionMode mode = SelectionMode::Object;
   Selection sel;
+  std::vector<Light> lights;
+  int activeLight = -1;
+  Camera sceneCamera;
 };
 
 struct UndoEntry {
@@ -82,6 +99,7 @@ struct TransformSession {
 
 enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5 };
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
+std::vector<Light> DefaultLights();
 
 Mesh EvaluateObject(const Object& object);
 Mesh SolidifyMesh(const Mesh& mesh, float thickness);
@@ -89,6 +107,7 @@ Mesh TriangulateMesh(const Mesh& mesh);
 Mesh MirrorMesh(const Mesh& mesh, int axisMask);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
+Camera DefaultSceneCamera();
 
 class Document {
  public:
@@ -170,6 +189,21 @@ class Document {
   bool SetModifierParam(int index, int param, float value);
   bool SetModifierEnabled(int index, bool enabled);
 
+  // Lights and scene camera.
+  int AddLight(int type);
+  void SelectLight(int index);
+  bool DeleteLight(int index);
+  bool SetLightType(int index, int type);
+  bool SetLightPosition(int index, const Vec3& pos);
+  bool SetLightDirection(int index, const Vec3& dir);
+  bool SetLightColor(int index, const Vec3& color);
+  bool SetLightParams(int index, float intensity, float range, float spotAngle);
+  bool SetLightVisible(int index, bool visible);
+  void ResetLights();
+  void SetSceneCamera(const Vec3& target, float yaw, float pitch, float distance, float fovDeg, bool ortho);
+  void CopyViewToSceneCamera();
+  void UseSceneCamera();
+
   // Picking and tools. op: 0 replace, 1 add, 2 subtract.
   bool Pick(float screenX, float screenY, int op, float thresholdPx);
   bool BoxSelect(float x0, float y0, float x1, float y1, int op);
@@ -179,7 +213,11 @@ class Document {
   // Mesh operations (use current selection mode).
   bool Extrude(float distance);
   bool Inset(float amount);
-  bool Bevel(float width);
+  bool Bevel(float width, int segments = 1);
+  bool ExtrudeIndividual(float distance);
+  bool InsetRegion(float amount);
+  bool Spin(int axis, float angleDeg, int steps);
+  bool RecalculateNormals();
   bool Subdivide();
   bool Merge();
   bool Dissolve();
@@ -218,10 +256,12 @@ class Document {
   void BuildSurface();
   void BuildLines();
   void BuildPoints();
+  void BuildOverlay();
   std::vector<uint32_t> surfaceIndices;
   std::vector<float> surfaceVertices;
   std::vector<float> lineVertices;
   std::vector<float> pointVertices;
+  std::vector<float> overlayVertices;
 
   // UI state.
   std::string SceneJson() const;

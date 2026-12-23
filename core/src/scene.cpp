@@ -174,6 +174,48 @@ Mat4 Camera::Proj(float aspect) const {
   return Mat4Perspective(fovDeg * kPi / 180.0f, aspect, 0.02f, 2000.0f);
 }
 
+std::vector<Light> DefaultLights() {
+  std::vector<Light> lights;
+  Light key;
+  key.name = "Luz principal";
+  key.type = LightType::Sun;
+  key.position = {1.6f, 2.8f, 1.8f};
+  key.direction = Normalize({-0.45f, -0.82f, -0.55f});
+  key.color = {1.0f, 0.98f, 0.95f};
+  key.intensity = 1.0f;
+  lights.push_back(key);
+
+  Light fill;
+  fill.name = "Luz de preenchimento";
+  fill.type = LightType::Sun;
+  fill.position = {-2.2f, 1.6f, -1.8f};
+  fill.direction = Normalize({0.70f, -0.30f, 0.45f});
+  fill.color = {0.72f, 0.80f, 0.94f};
+  fill.intensity = 0.38f;
+  lights.push_back(fill);
+
+  Light rim;
+  rim.name = "Luz de recorte";
+  rim.type = LightType::Sun;
+  rim.position = {0.0f, -1.5f, 2.2f};
+  rim.direction = Normalize({0.20f, 0.55f, -0.70f});
+  rim.color = {0.66f, 0.78f, 1.0f};
+  rim.intensity = 0.28f;
+  lights.push_back(rim);
+  return lights;
+}
+
+Camera DefaultSceneCamera() {
+  Camera cam;
+  cam.target = {0.0f, 0.55f, 0.0f};
+  cam.yaw = 0.65f;
+  cam.pitch = 0.42f;
+  cam.distance = 4.6f;
+  cam.fovDeg = 42.0f;
+  cam.ortho = false;
+  return cam;
+}
+
 Document::Document() { NewDocument(); }
 
 void Document::NewDocument() {
@@ -187,6 +229,9 @@ void Document::NewDocument() {
   state.mode = SelectionMode::Object;
   state.sel.Resize(state.objects[0].mesh);
   camera = Camera{};
+  state.lights = DefaultLights();
+  state.activeLight = -1;
+  state.sceneCamera = DefaultSceneCamera();
   name = "Sem t\u00edtulo";
   undoStack.clear();
   redoStack.clear();
@@ -1020,6 +1065,7 @@ bool Document::AddModifier(int type) {
   else if (modifier.type == ModifierType::Array) modifier.params = {2.0f, 1.2f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Solidify) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Triangulate) modifier.params = {0.0f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Bevel) modifier.params = {0.05f, 1.0f, 0.0f, 0.0f};
   else modifier.params = {1.0f, 0.0f, 0.0f, 0.0f};
   obj->modifiers.push_back(modifier);
   PushUndo(before, "Adicionar modificador");
@@ -1069,11 +1115,15 @@ bool Document::SetModifierParam(int index, int param, float value) {
     if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 2, 64));
     else modifier.params[param] = value;
   } else if (modifier.type == ModifierType::Subdivision) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 3));
+    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 4));
   } else if (modifier.type == ModifierType::Solidify) {
     if (param == 0) modifier.params[0] = Clamp(value, -1.0f, 1.0f);
   } else if (modifier.type == ModifierType::Triangulate) {
     return false;
+  } else if (modifier.type == ModifierType::Bevel) {
+    if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 0.5f);
+    else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 8));
+    else return false;
   }
   PushUndo(before, "Modificador");
   return true;
@@ -1086,6 +1136,156 @@ bool Document::SetModifierEnabled(int index, bool enabled) {
   obj->modifiers[index].enabled = enabled;
   PushUndo(before, "Modificador");
   return true;
+}
+
+int Document::AddLight(int type) {
+  const DocumentState before = state;
+  Light light;
+  light.type = static_cast<LightType>(ClampInt(type, 0, 2));
+  const int count = static_cast<int>(state.lights.size());
+  const float offset = static_cast<float>(count) * 0.35f;
+  if (light.type == LightType::Point) {
+    light.name = "Luz pontual";
+    light.position = {1.8f + offset, 2.2f, 1.4f + offset};
+    light.direction = Normalize({-1.0f, -1.0f, -1.0f});
+    light.intensity = 2.2f;
+    light.range = 6.0f;
+  } else if (light.type == LightType::Spot) {
+    light.name = "Spot";
+    light.position = {1.6f + offset, 2.8f, 1.8f};
+    light.direction = Normalize({-0.5f, -1.0f, -0.5f});
+    light.intensity = 2.6f;
+    light.range = 7.0f;
+    light.spotAngle = 30.0f;
+  } else {
+    light.name = "Sol";
+    light.position = {1.6f + offset, 2.8f, 1.8f};
+    light.direction = Normalize({-0.5f, -1.0f, -0.4f});
+    light.intensity = 1.0f;
+  }
+  auto used = [&](const std::string& candidate) {
+    for (const Light& l : state.lights) {
+      if (l.name == candidate) return true;
+    }
+    return false;
+  };
+  if (used(light.name)) {
+    for (int n = 2; n < 1000; ++n) {
+      const std::string candidate = light.name + " " + std::to_string(n);
+      if (!used(candidate)) {
+        light.name = candidate;
+        break;
+      }
+    }
+  }
+  state.lights.push_back(light);
+  state.activeLight = static_cast<int>(state.lights.size()) - 1;
+  PushUndo(before, "Adicionar luz");
+  return state.activeLight;
+}
+
+void Document::SelectLight(int index) {
+  state.activeLight = (index >= 0 && index < static_cast<int>(state.lights.size())) ? index : -1;
+}
+
+bool Document::DeleteLight(int index) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  state.lights.erase(state.lights.begin() + index);
+  if (state.lights.empty()) {
+    state.activeLight = -1;
+  } else {
+    state.activeLight = std::min(index, static_cast<int>(state.lights.size()) - 1);
+  }
+  PushUndo(before, "Remover luz");
+  return true;
+}
+
+bool Document::SetLightType(int index, int type) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const int next = ClampInt(type, 0, 2);
+  if (static_cast<int>(state.lights[index].type) == next) return false;
+  const DocumentState before = state;
+  state.lights[index].type = static_cast<LightType>(next);
+  if (next == 0) {
+    state.lights[index].intensity = std::min(std::max(state.lights[index].intensity, 0.5f), 12.0f);
+  } else if (next == 1) {
+    state.lights[index].intensity = std::min(state.lights[index].intensity, 4.0f);
+  }
+  PushUndo(before, "Tipo de luz");
+  return true;
+}
+
+bool Document::SetLightPosition(int index, const Vec3& pos) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  state.lights[index].position = pos;
+  PushUndo(before, "Mover luz");
+  return true;
+}
+
+bool Document::SetLightDirection(int index, const Vec3& dir) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  state.lights[index].direction = LengthSq(dir) > 1.0e-10f ? Normalize(dir) : Vec3{0.0f, -1.0f, 0.0f};
+  PushUndo(before, "Dire\\u00e7\\u00e3o da luz");
+  return true;
+}
+
+bool Document::SetLightColor(int index, const Vec3& color) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  state.lights[index].color = {Clamp(color.x, 0.0f, 1.0f), Clamp(color.y, 0.0f, 1.0f), Clamp(color.z, 0.0f, 1.0f)};
+  PushUndo(before, "Cor da luz");
+  return true;
+}
+
+bool Document::SetLightParams(int index, float intensity, float range, float spotAngle) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  Light& light = state.lights[index];
+  light.intensity = Clamp(intensity, 0.0f, 60.0f);
+  light.range = Clamp(range, 0.1f, 60.0f);
+  light.spotAngle = Clamp(spotAngle, 2.0f, 88.0f);
+  PushUndo(before, "Luz");
+  return true;
+}
+
+bool Document::SetLightVisible(int index, bool visible) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  state.lights[index].visible = visible;
+  PushUndo(before, "Visibilidade da luz");
+  return true;
+}
+
+void Document::ResetLights() {
+  const DocumentState before = state;
+  state.lights = DefaultLights();
+  state.activeLight = -1;
+  PushUndo(before, "Restaurar luzes");
+}
+
+void Document::SetSceneCamera(const Vec3& target, float yaw, float pitch, float distance, float fovDeg, bool ortho) {
+  const DocumentState before = state;
+  Camera& cam = state.sceneCamera;
+  cam.target = target;
+  cam.yaw = yaw;
+  cam.pitch = Clamp(pitch, -1.45f, 1.45f);
+  cam.distance = Clamp(distance, 0.2f, 200.0f);
+  cam.fovDeg = Clamp(fovDeg, 15.0f, 110.0f);
+  cam.ortho = ortho;
+  PushUndo(before, "C\\u00e2mera da cena");
+}
+
+void Document::CopyViewToSceneCamera() {
+  const DocumentState before = state;
+  state.sceneCamera = camera;
+  PushUndo(before, "C\\u00e2mera da cena");
+}
+
+void Document::UseSceneCamera() {
+  camera = state.sceneCamera;
 }
 
 bool Document::ProjectPoint(const Vec3& world, float* sx, float* sy, float* depth) const {
@@ -1386,6 +1586,15 @@ bool Document::Extrude(float distance) {
   return CommitOp(before, "Extrudar", ok);
 }
 
+bool Document::ExtrudeIndividual(float distance) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = ExtrudeFacesIndividual(obj->mesh, state.sel, distance);
+  return CommitOp(before, "Extrudar individual", ok);
+}
+
 bool Document::Inset(float amount) {
   Object* obj = ActiveObject();
   if (!obj || state.mode != SelectionMode::Face) return false;
@@ -1395,13 +1604,40 @@ bool Document::Inset(float amount) {
   return CommitOp(before, "Inserir face", ok);
 }
 
-bool Document::Bevel(float width) {
+bool Document::InsetRegion(float amount) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = InsetRegionFaces(obj->mesh, state.sel, amount);
+  return CommitOp(before, "Inserir regi\u00e3o", ok);
+}
+
+bool Document::Bevel(float width, int segments) {
   Object* obj = ActiveObject();
   if (!obj || state.mode == SelectionMode::Object) return false;
   SyncSelectionCounts();
   const DocumentState before = state;
-  const bool ok = BevelAllEdges(obj->mesh, state.sel, width);
+  const bool ok = BevelAllEdges(obj->mesh, state.sel, width, segments);
   return CommitOp(before, "Bisel", ok);
+}
+
+bool Document::Spin(int axis, float angleDeg, int steps) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = SpinFaces(obj->mesh, state.sel, axis, angleDeg, steps);
+  return CommitOp(before, "Girar perfil", ok);
+}
+
+bool Document::RecalculateNormals() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = caligo::RecalculateNormals(obj->mesh);
+  return CommitOp(before, "Recalcular normais", ok);
 }
 
 bool Document::FlipNormals() {
@@ -1971,6 +2207,100 @@ void Document::BuildPoints() {
   }
 }
 
+void Document::BuildOverlay() {
+  overlayVertices.clear();
+  auto push = [&](const Vec3& p, float r, float g, float b, float a) {
+    overlayVertices.push_back(p.x);
+    overlayVertices.push_back(p.y);
+    overlayVertices.push_back(p.z);
+    overlayVertices.push_back(r);
+    overlayVertices.push_back(g);
+    overlayVertices.push_back(b);
+    overlayVertices.push_back(a);
+  };
+  auto line = [&](const Vec3& a, const Vec3& b, float r, float g, float bl, float al) {
+    push(a, r, g, bl, al);
+    push(b, r, g, bl, al);
+  };
+  const float size = std::max(0.06f, camera.distance * 0.028f);
+  const Vec3 axes[3] = {{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+  for (int i = 0; i < static_cast<int>(state.lights.size()); ++i) {
+    const Light& light = state.lights[i];
+    if (!light.visible) continue;
+    const bool selected = i == state.activeLight;
+    const float alpha = selected ? 0.98f : 0.72f;
+    const float r = light.color.x;
+    const float g = light.color.y;
+    const float b = light.color.z;
+    const Vec3& p = light.position;
+    for (int a = 0; a < 3; ++a) {
+      const Vec3 d = axes[a] * (selected ? size * 1.25f : size);
+      line(p - d, p + d, r, g, b, alpha);
+    }
+    if (light.type == LightType::Point) {
+      for (int a = 0; a < 3; ++a) {
+        const Vec3 d1 = Normalize(axes[(a + 1) % 3] + axes[(a + 2) % 3]) * size;
+        const Vec3 d2 = Normalize(axes[(a + 1) % 3] - axes[(a + 2) % 3]) * size;
+        line(p - d1, p + d1, r, g, b, alpha);
+        line(p - d2, p + d2, r, g, b, alpha);
+      }
+    } else {
+      const Vec3 tip = p + light.direction * (size * 3.0f);
+      line(p, tip, r, g, b, alpha);
+      const Vec3 refAxis = std::fabs(light.direction.y) < 0.9f ? axes[1] : axes[0];
+      Vec3 sideDir = Cross(light.direction, refAxis);
+      if (LengthSq(sideDir) < 1.0e-8f) sideDir = Cross(light.direction, axes[2]);
+      sideDir = Normalize(sideDir);
+      const Vec3 side2Dir = Normalize(Cross(light.direction, sideDir));
+      const Vec3 side = sideDir * (size * 0.7f);
+      const Vec3 side2 = side2Dir * (size * 0.7f);
+      const Vec3 back = tip - light.direction * (size * 1.2f);
+      line(tip, back + side, r, g, b, alpha);
+      line(tip, back - side, r, g, b, alpha);
+      line(tip, back + side2, r, g, b, alpha);
+      line(tip, back - side2, r, g, b, alpha);
+      if (light.type == LightType::Spot) {
+        const float coneLen = std::min(light.range, camera.distance * 0.6f);
+        const float radius = std::tan(light.spotAngle * kPi / 180.0f) * coneLen;
+        const Vec3 baseCenter = p + light.direction * coneLen;
+        const Vec3 u = Normalize(Cross(light.direction, std::fabs(light.direction.y) < 0.9f ? axes[1] : axes[0]));
+        const Vec3 w = Cross(light.direction, u);
+        const int seg = 20;
+        Vec3 prev = baseCenter + u * radius;
+        for (int k = 1; k <= seg; ++k) {
+          const float ang = 2.0f * kPi * static_cast<float>(k) / static_cast<float>(seg);
+          const Vec3 cur = baseCenter + (u * std::cos(ang) + w * std::sin(ang)) * radius;
+          line(prev, cur, r, g, b, alpha * 0.55f);
+          prev = cur;
+        }
+      }
+    }
+  }
+  // Scene camera marker.
+  const Camera& sc = state.sceneCamera;
+  const Vec3 eye = sc.Eye();
+  const Vec3 fwd = sc.Forward();
+  const Vec3 right = sc.Right();
+  const Vec3 up = sc.Up();
+  const float camSize = std::max(0.12f, camera.distance * 0.07f);
+  const Vec3 topLeft = eye + fwd * camSize - right * camSize + up * camSize * 0.62f;
+  const Vec3 topRight = eye + fwd * camSize + right * camSize + up * camSize * 0.62f;
+  const Vec3 bottomLeft = eye + fwd * camSize - right * camSize - up * camSize * 0.62f;
+  const Vec3 bottomRight = eye + fwd * camSize + right * camSize - up * camSize * 0.62f;
+  const float cr = 0.85f;
+  const float cg = 0.88f;
+  const float cb = 0.92f;
+  const float ca = 0.80f;
+  line(eye, topLeft, cr, cg, cb, ca);
+  line(eye, topRight, cr, cg, cb, ca);
+  line(eye, bottomLeft, cr, cg, cb, ca);
+  line(eye, bottomRight, cr, cg, cb, ca);
+  line(topLeft, topRight, cr, cg, cb, ca);
+  line(topRight, bottomRight, cr, cg, cb, ca);
+  line(bottomRight, bottomLeft, cr, cg, cb, ca);
+  line(bottomLeft, topLeft, cr, cg, cb, ca);
+}
+
 std::string Document::SceneJson() const {
   std::ostringstream out;
   out << "{";
@@ -1982,6 +2312,26 @@ std::string Document::SceneJson() const {
   out << "\"canRedo\":" << (CanRedo() ? "true" : "false") << ",";
   out << "\"undoLabel\":\"" << JsonEscape(UndoLabel()) << "\",";
   out << "\"redoLabel\":\"" << JsonEscape(RedoLabel()) << "\",";
+  out << "\"undoStack\":[";
+  {
+    const int total = static_cast<int>(undoStack.size());
+    const int from = std::max(0, total - 30);
+    for (int i = total - 1; i >= from; --i) {
+      if (i < total - 1) out << ",";
+      out << "\"" << JsonEscape(undoStack[i].label) << "\"";
+    }
+  }
+  out << "],";
+  out << "\"redoStack\":[";
+  {
+    const int total = static_cast<int>(redoStack.size());
+    const int from = std::max(0, total - 30);
+    for (int i = total - 1; i >= from; --i) {
+      if (i < total - 1) out << ",";
+      out << "\"" << JsonEscape(redoStack[i].label) << "\"";
+    }
+  }
+  out << "],";
   out << "\"selected\":" << SelectionElementCount() << ",";
   out << "\"objects\":[";
   for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
@@ -2017,6 +2367,36 @@ std::string Document::SceneJson() const {
           << FormatFloat(mod.params[2]) << "," << FormatFloat(mod.params[3]) << "]}";
     }
     out << "]}";
+  }
+  out << "],";
+  out << "\"sceneCamera\":{";
+  out << "\"target\":[" << FormatFloat(state.sceneCamera.target.x) << "," << FormatFloat(state.sceneCamera.target.y)
+      << "," << FormatFloat(state.sceneCamera.target.z) << "],";
+  out << "\"yaw\":" << FormatFloat(state.sceneCamera.yaw) << ",\"pitch\":" << FormatFloat(state.sceneCamera.pitch)
+      << ",\"distance\":" << FormatFloat(state.sceneCamera.distance) << ",\"fov\":"
+      << FormatFloat(state.sceneCamera.fovDeg) << ",\"ortho\":" << (state.sceneCamera.ortho ? "true" : "false") << "},";
+  out << "\"activeLight\":" << state.activeLight << ",";
+  out << "\"lights\":[";
+  for (int i = 0; i < static_cast<int>(state.lights.size()); ++i) {
+    const Light& l = state.lights[i];
+    if (i > 0) out << ",";
+    const int lr = ClampInt(static_cast<int>(l.color.x * 255.0f + 0.5f), 0, 255);
+    const int lg = ClampInt(static_cast<int>(l.color.y * 255.0f + 0.5f), 0, 255);
+    const int lb = ClampInt(static_cast<int>(l.color.z * 255.0f + 0.5f), 0, 255);
+    char lhex[16];
+    std::snprintf(lhex, sizeof(lhex), "#%02X%02X%02X", lr, lg, lb);
+    out << "{";
+    out << "\"name\":\"" << JsonEscape(l.name) << "\",";
+    out << "\"type\":" << static_cast<int>(l.type) << ",";
+    out << "\"pos\":[" << FormatFloat(l.position.x) << "," << FormatFloat(l.position.y) << ","
+        << FormatFloat(l.position.z) << "],";
+    out << "\"dir\":[" << FormatFloat(l.direction.x) << "," << FormatFloat(l.direction.y) << ","
+        << FormatFloat(l.direction.z) << "],";
+    out << "\"color\":\"" << lhex << "\",";
+    out << "\"intensity\":" << FormatFloat(l.intensity) << ",";
+    out << "\"range\":" << FormatFloat(l.range) << ",";
+    out << "\"spot\":" << FormatFloat(l.spotAngle) << ",";
+    out << "\"visible\":" << (l.visible ? "true" : "false") << "}";
   }
   out << "],";
   out << "\"stats\":{";
@@ -2059,6 +2439,8 @@ bool Document::ImportModel(const std::string& path, int format) {
   bool ok = false;
   if (format == 0) ok = ImportOBJFile(*this, path);
   else if (format == 1) ok = ImportSTLFile(*this, path);
+  else if (format == 2) ok = ImportGLBFile(*this, path);
+  else if (format == 3) ok = ImportGLTFFile(*this, path);
   if (ok) {
     PushUndo(before, "Importar modelo");
     FrameAll();

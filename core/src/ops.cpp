@@ -101,6 +101,39 @@ bool ExtrudeFaces(Mesh& mesh, Selection& sel, float distance) {
   return true;
 }
 
+bool ExtrudeFacesIndividual(Mesh& mesh, Selection& sel, float distance) {
+  if (sel.faces.size() != mesh.faces.size()) sel.Resize(mesh);
+  std::vector<int> selected;
+  for (int f = 0; f < static_cast<int>(mesh.faces.size()); ++f) {
+    if (sel.faces[f]) selected.push_back(f);
+  }
+  if (selected.empty()) return false;
+  std::vector<Face> sides;
+  for (int f : selected) {
+    const Face original = mesh.faces[f];
+    const int n = static_cast<int>(original.v.size());
+    if (n < 3) continue;
+    const Vec3 normal = FaceNormal(mesh, f);
+    std::vector<int> ring(n);
+    for (int i = 0; i < n; ++i) {
+      ring[i] = static_cast<int>(mesh.positions.size());
+      mesh.positions.push_back(mesh.positions[original.v[i]] + normal * distance);
+    }
+    for (int i = 0; i < n; ++i) {
+      const int a = original.v[i];
+      const int b = original.v[(i + 1) % n];
+      const int na = ring[i];
+      const int nb = ring[(i + 1) % n];
+      sides.push_back({{a, b, nb, na}});
+    }
+    mesh.faces[f] = Face{ring};
+  }
+  for (Face& side : sides) mesh.faces.push_back(std::move(side));
+  sel.Resize(mesh);
+  for (int f : selected) sel.faces[f] = 1;
+  return true;
+}
+
 bool ExtrudeEdges(Mesh& mesh, Selection& sel, float distance) {
   if (sel.edges.empty()) return false;
   Topology t = BuildTopology(mesh);
@@ -198,12 +231,233 @@ bool InsetFaces(Mesh& mesh, Selection& sel, float amount) {
   return true;
 }
 
-bool BevelAllEdges(Mesh& mesh, Selection& sel, float width) {
+bool InsetRegionFaces(Mesh& mesh, Selection& sel, float amount) {
+  if (sel.faces.size() != mesh.faces.size()) sel.Resize(mesh);
+  if (amount <= 1.0e-5f) return false;
+  std::vector<int> selected;
+  for (int f = 0; f < static_cast<int>(mesh.faces.size()); ++f) {
+    if (sel.faces[f]) selected.push_back(f);
+  }
+  if (selected.empty()) return false;
+
+  struct BoundaryEdge {
+    int face;
+    int a;
+    int b;
+  };
+  std::unordered_map<uint64_t, int> edgeUse;
+  for (int f : selected) {
+    const auto& verts = mesh.faces[f].v;
+    const int n = static_cast<int>(verts.size());
+    for (int i = 0; i < n; ++i) edgeUse[EdgeKey(verts[i], verts[(i + 1) % n])]++;
+  }
+  std::vector<BoundaryEdge> boundary;
+  std::unordered_map<int, Vec3> inward;
+  for (int f : selected) {
+    const auto& verts = mesh.faces[f].v;
+    const int n = static_cast<int>(verts.size());
+    if (n < 3) continue;
+    const Vec3 nrm = FaceNormal(mesh, f);
+    const Vec3 center = FaceCentroid(mesh, f);
+    for (int i = 0; i < n; ++i) {
+      const int a = verts[i];
+      const int b = verts[(i + 1) % n];
+      if (edgeUse[EdgeKey(a, b)] != 1) continue;
+      boundary.push_back({f, a, b});
+      const Vec3 pa = mesh.positions[a];
+      const Vec3 pb = mesh.positions[b];
+      const Vec3 edge = pb - pa;
+      if (LengthSq(edge) < 1.0e-12f) continue;
+      Vec3 dir = Cross(nrm, edge);
+      if (LengthSq(dir) < 1.0e-12f) continue;
+      dir = Normalize(dir);
+      if (Dot(dir, center - (pa + pb) * 0.5f) < 0.0f) dir = -dir;
+      inward[a] += dir;
+      inward[b] += dir;
+    }
+  }
+  if (boundary.empty()) return false;
+
+  std::unordered_map<int, int> split;
+  std::unordered_map<int, float> spacing;
+  std::unordered_map<int, float> extent;
+  for (const BoundaryEdge& be : boundary) {
+    const float len = Length(mesh.positions[be.b] - mesh.positions[be.a]);
+    spacing[be.a] += len;
+    spacing[be.b] += len;
+    extent[be.a] += 1.0f;
+    extent[be.b] += 1.0f;
+  }
+  for (const auto& [v, acc] : inward) {
+    Vec3 dir = acc;
+    if (LengthSq(dir) < 1.0e-12f) dir = {0.0f, 1.0f, 0.0f};
+    dir = Normalize(dir);
+    const float avgEdge = spacing[v] / std::max(1.0f, extent[v]);
+    const float offset = std::min(amount, 0.45f * avgEdge);
+    split[v] = static_cast<int>(mesh.positions.size());
+    mesh.positions.push_back(mesh.positions[v] + dir * offset);
+  }
+  for (int f : selected) {
+    for (int& v : mesh.faces[f].v) {
+      auto it = split.find(v);
+      if (it != split.end()) v = it->second;
+    }
+  }
+  std::vector<Face> rings;
+  rings.reserve(boundary.size());
+  for (const BoundaryEdge& be : boundary) {
+    rings.push_back({{be.a, be.b, split[be.b], split[be.a]}});
+  }
+  for (Face& ring : rings) mesh.faces.push_back(std::move(ring));
+  sel.Resize(mesh);
+  for (int f : selected) sel.faces[f] = 1;
+  return true;
+}
+
+bool SpinFaces(Mesh& mesh, Selection& sel, int axis, float angleDeg, int steps) {
+  if (sel.faces.size() != mesh.faces.size()) sel.Resize(mesh);
+  axis = ClampInt(axis, 0, 2);
+  steps = ClampInt(steps, 1, 96);
+  const float total = Clamp(angleDeg, -360.0f, 360.0f) * kPi / 180.0f;
+  if (std::fabs(total) < 1.0e-4f) return false;
+  std::vector<int> selected;
+  for (int f = 0; f < static_cast<int>(mesh.faces.size()); ++f) {
+    if (sel.faces[f]) selected.push_back(f);
+  }
+  if (selected.empty()) return false;
+  auto rotatePoint = [&](const Vec3& p, float angle) {
+    const float c = std::cos(angle);
+    const float s = std::sin(angle);
+    if (axis == 0) return Vec3{p.x, p.y * c - p.z * s, p.y * s + p.z * c};
+    if (axis == 1) return Vec3{p.x * c + p.z * s, p.y, -p.x * s + p.z * c};
+    return Vec3{p.x * c - p.y * s, p.x * s + p.y * c, p.z};
+  };
+  std::vector<Face> added;
+  std::vector<int> finalFaces;
+  const bool fullTurn = std::fabs(std::fabs(angleDeg) - 360.0f) < 0.01f;
+  for (int f : selected) {
+    const Face profile = mesh.faces[f];
+    const int n = static_cast<int>(profile.v.size());
+    if (n < 3) continue;
+    std::vector<int> prev = profile.v;
+    for (int k = 1; k <= steps; ++k) {
+      const float angle = total * static_cast<float>(k) / static_cast<float>(steps);
+      std::vector<int> cur(n);
+      if (fullTurn && k == steps) {
+        cur = profile.v;
+      } else {
+        for (int i = 0; i < n; ++i) {
+          cur[i] = static_cast<int>(mesh.positions.size());
+          mesh.positions.push_back(rotatePoint(mesh.positions[profile.v[i]], angle));
+        }
+      }
+      for (int i = 0; i < n; ++i) {
+        const int j = (i + 1) % n;
+        added.push_back({{prev[i], prev[j], cur[j], cur[i]}});
+      }
+      if (k == steps && !fullTurn) {
+        Face cap;
+        for (int i = n - 1; i >= 0; --i) cap.v.push_back(cur[i]);
+        finalFaces.push_back(static_cast<int>(mesh.faces.size()));
+        mesh.faces.push_back(cap);
+      }
+      prev = cur;
+    }
+  }
+  if (added.empty()) return false;
+  for (Face& face : added) mesh.faces.push_back(std::move(face));
+  const size_t faceCountBefore = mesh.faces.size();
+  WeldVertices(mesh, 1.0e-4f);
+  CompactMesh(mesh);
+  sel.Resize(mesh);
+  if (!finalFaces.empty() && mesh.faces.size() == faceCountBefore) {
+    for (int f : finalFaces) {
+      if (f >= 0 && f < static_cast<int>(sel.faces.size())) sel.faces[f] = 1;
+    }
+  }
+  return true;
+}
+
+bool RecalculateNormals(Mesh& mesh) {
+  const int nf = static_cast<int>(mesh.faces.size());
+  if (nf == 0) return false;
+  const Topology topo = BuildTopology(mesh);
+  std::vector<int> flip(nf, -1);
+  std::vector<std::vector<std::pair<int, bool>>> adj(nf);
+  for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
+    if (topo.edgeFaces[e].size() != 2) continue;
+    const int f0 = topo.edgeFaces[e][0];
+    const int f1 = topo.edgeFaces[e][1];
+    const int a = topo.edges[e].a;
+    const int b = topo.edges[e].b;
+    auto directed = [&](int f) {
+      const auto& v = mesh.faces[f].v;
+      const int n = static_cast<int>(v.size());
+      for (int i = 0; i < n; ++i) {
+        if (v[i] == a && v[(i + 1) % n] == b) return true;
+        if (v[i] == b && v[(i + 1) % n] == a) return false;
+      }
+      return false;
+    };
+    const bool same = directed(f0) == directed(f1);
+    adj[f0].push_back({f1, same});
+    adj[f1].push_back({f0, same});
+  }
+  bool changed = false;
+  for (int start = 0; start < nf; ++start) {
+    if (flip[start] >= 0) continue;
+    flip[start] = 0;
+    std::queue<int> q;
+    q.push(start);
+    while (!q.empty()) {
+      const int f = q.front();
+      q.pop();
+      for (const auto& [g, same] : adj[f]) {
+        if (flip[g] >= 0) continue;
+        flip[g] = same ? (1 - flip[f]) : flip[f];
+        q.push(g);
+      }
+    }
+  }
+  for (int f = 0; f < nf; ++f) {
+    if (flip[f] == 1) {
+      std::reverse(mesh.faces[f].v.begin(), mesh.faces[f].v.end());
+      changed = true;
+    }
+  }
+  // Pick the outward orientation using signed volume when possible.
+  double volume = 0.0;
+  Vec3 center{0.0f, 0.0f, 0.0f};
+  for (const Vec3& p : mesh.positions) center += p;
+  if (!mesh.positions.empty()) center = center / static_cast<float>(mesh.positions.size());
+  double outward = 0.0;
+  for (int f = 0; f < nf; ++f) {
+    const Face& face = mesh.faces[f];
+    if (face.v.size() < 3) continue;
+    const Vec3& a = mesh.positions[face.v[0]];
+    for (size_t i = 1; i + 1 < face.v.size(); ++i) {
+      const Vec3& b = mesh.positions[face.v[i]];
+      const Vec3& c = mesh.positions[face.v[i + 1]];
+      volume += static_cast<double>(Dot(a, Cross(b, c))) / 6.0;
+    }
+    outward += static_cast<double>(Dot(FaceNormal(mesh, f), FaceCentroid(mesh, f) - center));
+  }
+  const bool invert = std::fabs(volume) > 1.0e-7 ? volume < 0.0 : outward < 0.0;
+  if (invert) {
+    for (Face& face : mesh.faces) std::reverse(face.v.begin(), face.v.end());
+    changed = true;
+  }
+  return changed;
+}
+
+bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
   if (width <= 1.0e-5f || mesh.faces.empty()) return false;
+  segments = ClampInt(segments, 1, 12);
   Topology t = BuildTopology(mesh);
   const int nf = static_cast<int>(mesh.faces.size());
   Mesh out;
   std::vector<std::vector<int>> cornerVert(nf);
+  std::unordered_map<int, std::vector<int>> vertexChain;
   for (int f = 0; f < nf; ++f) {
     const auto& verts = mesh.faces[f].v;
     const int n = static_cast<int>(verts.size());
@@ -274,7 +528,38 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width) {
     const int bF = cornerVert[f][(fi + 1) % fn];
     const int bG = cornerVert[g][gi];
     const int aG = cornerVert[g][(gi + 1) % gn];
-    out.faces.push_back({{aF, bF, bG, aG}});
+    if (segments <= 1) {
+      out.faces.push_back({{aF, aG, bG, bF}});
+      continue;
+    }
+    const Vec3 nf = FaceNormal(mesh, f);
+    const Vec3 ng = FaceNormal(mesh, g);
+    Vec3 outward = nf + ng;
+    if (LengthSq(outward) > 1.0e-10f) outward = Normalize(outward);
+    const float bulge = 0.2071f * width;
+    std::vector<int> ringA(segments + 1);
+    std::vector<int> ringB(segments + 1);
+    ringA[0] = aF;
+    ringA[segments] = aG;
+    ringB[0] = bF;
+    ringB[segments] = bG;
+    for (int s = 1; s < segments; ++s) {
+      const float t = static_cast<float>(s) / static_cast<float>(segments);
+      const float off = bulge * std::sin(kPi * t);
+      const Vec3 pa = Lerp(out.positions[aF], out.positions[aG], t) + outward * off;
+      const Vec3 pb = Lerp(out.positions[bF], out.positions[bG], t) + outward * off;
+      ringA[s] = static_cast<int>(out.positions.size());
+      out.positions.push_back(pa);
+      ringB[s] = static_cast<int>(out.positions.size());
+      out.positions.push_back(pb);
+    }
+    for (int s = 1; s < segments; ++s) {
+      vertexChain[a].push_back(ringA[s]);
+      vertexChain[b].push_back(ringB[s]);
+    }
+    for (int s = 0; s < segments; ++s) {
+      out.faces.push_back({{ringA[s], ringA[s + 1], ringB[s + 1], ringB[s]}});
+    }
   }
   // Corner polygons at each vertex.
   for (int v = 0; v < static_cast<int>(mesh.positions.size()); ++v) {
@@ -291,6 +576,10 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width) {
           break;
         }
       }
+    }
+    auto chain = vertexChain.find(v);
+    if (chain != vertexChain.end()) {
+      for (int p : chain->second) pts.push_back(p);
     }
     if (pts.size() < 3) continue;
     vertexNormal = Normalize(vertexNormal);
@@ -323,7 +612,16 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width) {
       nrm.z += (p0.x - p1.x) * (p0.y + p1.y);
     }
     if (Dot(nrm, vertexNormal) < 0.0f) std::reverse(hole.v.begin(), hole.v.end());
-    out.faces.push_back(hole);
+    if (hole.v.size() > 4) {
+      const int centerIndex = static_cast<int>(out.positions.size());
+      out.positions.push_back(center);
+      const int hn2 = static_cast<int>(hole.v.size());
+      for (int i = 0; i < hn2; ++i) {
+        out.faces.push_back({{centerIndex, hole.v[i], hole.v[(i + 1) % hn2]}});
+      }
+    } else {
+      out.faces.push_back(hole);
+    }
   }
   mesh = std::move(out);
   sel.Resize(mesh);

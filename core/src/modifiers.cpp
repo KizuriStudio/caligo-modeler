@@ -134,7 +134,7 @@ static Mesh CatmullClarkOnce(const Mesh& mesh) {
 }
 
 Mesh CatmullClark(const Mesh& mesh, int levels) {
-  levels = ClampInt(levels, 1, 3);
+  levels = ClampInt(levels, 1, 4);
   Mesh current = mesh;
   for (int i = 0; i < levels; ++i) current = CatmullClarkOnce(current);
   return current;
@@ -232,6 +232,13 @@ Mesh EvaluateObject(const Object& object) {
       }
       case ModifierType::Triangulate: {
         mesh = TriangulateMesh(mesh);
+        break;
+      }
+      case ModifierType::Bevel: {
+        Selection bevelSel;
+        bevelSel.Resize(mesh);
+        const int segments = static_cast<int>(modifier.params[1] + 0.5f);
+        BevelAllEdges(mesh, bevelSel, modifier.params[0], segments);
         break;
       }
     }

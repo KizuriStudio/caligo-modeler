@@ -21,6 +21,13 @@ object NativeBridge {
     external fun getViewMatrix(handle: Long): FloatArray
     external fun getProjectionMatrix(handle: Long): FloatArray
     external fun getCameraInfo(handle: Long): FloatArray
+    external fun getViewCamera(handle: Long): FloatArray
+    external fun setViewCamera(
+        handle: Long,
+        tx: Float, ty: Float, tz: Float,
+        yaw: Float, pitch: Float, distance: Float,
+        fovDeg: Float, ortho: Boolean
+    )
 
     external fun pick(handle: Long, x: Float, y: Float, op: Int, threshold: Float): Boolean
     external fun boxSelect(
@@ -43,6 +50,11 @@ object NativeBridge {
     external fun extrude(handle: Long, distance: Float): Boolean
     external fun inset(handle: Long, amount: Float): Boolean
     external fun bevel(handle: Long, width: Float): Boolean
+    external fun bevelSegments(handle: Long, width: Float, segments: Int): Boolean
+    external fun extrudeIndividual(handle: Long, distance: Float): Boolean
+    external fun insetRegion(handle: Long, amount: Float): Boolean
+    external fun spinSelection(handle: Long, axis: Int, angleDeg: Float, steps: Int): Boolean
+    external fun recalculateNormals(handle: Long): Boolean
     external fun subdivide(handle: Long): Boolean
     external fun flipNormals(handle: Long): Boolean
     external fun mergeSelection(handle: Long): Boolean
@@ -93,10 +105,30 @@ object NativeBridge {
     external fun buildSurfaceIndices(handle: Long): IntArray
     external fun buildLines(handle: Long): FloatArray
     external fun buildPoints(handle: Long): FloatArray
+    external fun buildOverlay(handle: Long): FloatArray
     external fun getPivot(handle: Long): FloatArray
 
     external fun saveProject(handle: Long, path: String): Boolean
     external fun loadProject(handle: Long, path: String): Boolean
     external fun exportModel(handle: Long, path: String, format: Int): Boolean
     external fun importModel(handle: Long, path: String, format: Int): Boolean
+
+    external fun addLight(handle: Long, type: Int): Int
+    external fun selectLight(handle: Long, index: Int)
+    external fun deleteLight(handle: Long, index: Int): Boolean
+    external fun setLightType(handle: Long, index: Int, type: Int): Boolean
+    external fun setLightPosition(handle: Long, index: Int, x: Float, y: Float, z: Float): Boolean
+    external fun setLightDirection(handle: Long, index: Int, x: Float, y: Float, z: Float): Boolean
+    external fun setLightColor(handle: Long, index: Int, r: Float, g: Float, b: Float): Boolean
+    external fun setLightParams(handle: Long, index: Int, intensity: Float, range: Float, spotAngle: Float): Boolean
+    external fun setLightVisible(handle: Long, index: Int, visible: Boolean): Boolean
+    external fun resetLights(handle: Long)
+    external fun setSceneCamera(
+        handle: Long,
+        tx: Float, ty: Float, tz: Float,
+        yaw: Float, pitch: Float, distance: Float,
+        fovDeg: Float, ortho: Boolean
+    )
+    external fun copyViewToSceneCamera(handle: Long)
+    external fun useSceneCamera(handle: Long)
 }

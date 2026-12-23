@@ -17,6 +17,7 @@ const val MODIFIER_ARRAY = 1
 const val MODIFIER_SUBDIVISION = 2
 const val MODIFIER_SOLIDIFY = 3
 const val MODIFIER_TRIANGULATE = 4
+const val MODIFIER_BEVEL = 5
 
 const val PRIMITIVE_BOX = 0
 const val PRIMITIVE_SPHERE = 1
@@ -28,12 +29,14 @@ const val PRIMITIVE_PLANE = 5
 const val EXPORT_OBJ = 0
 const val EXPORT_STL = 1
 const val EXPORT_GLB = 2
+const val IMPORT_GLTF = 3
 
 val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
 val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano")
-val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular")
+val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel")
+val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
 
 data class ModifierUi(
     val type: Int,
@@ -63,6 +66,27 @@ data class StatsUi(
     val tris: Int = 0
 )
 
+data class LightUi(
+    val name: String = "Luz",
+    val type: Int = 1,
+    val pos: FloatArray = floatArrayOf(0f, 2f, 0f),
+    val dir: FloatArray = floatArrayOf(0f, -1f, 0f),
+    val colorHex: String = "#FFFFFF",
+    val intensity: Float = 1f,
+    val range: Float = 6f,
+    val spot: Float = 30f,
+    val visible: Boolean = true
+)
+
+data class SceneCameraUi(
+    val target: FloatArray = floatArrayOf(0f, 0.55f, 0f),
+    val yaw: Float = 0.65f,
+    val pitch: Float = 0.42f,
+    val distance: Float = 4.6f,
+    val fov: Float = 42f,
+    val ortho: Boolean = false
+)
+
 data class SceneUi(
     val name: String = "Sem título",
     val active: Int = -1,
@@ -71,9 +95,14 @@ data class SceneUi(
     val canRedo: Boolean = false,
     val undoLabel: String = "",
     val redoLabel: String = "",
+    val undoStack: List<String> = emptyList(),
+    val redoStack: List<String> = emptyList(),
     val selected: Int = 0,
     val revision: Int = 0,
     val objects: List<ObjectUi> = emptyList(),
+    val lights: List<LightUi> = emptyList(),
+    val activeLight: Int = -1,
+    val sceneCamera: SceneCameraUi = SceneCameraUi(),
     val stats: StatsUi = StatsUi()
 )
 
@@ -83,6 +112,8 @@ data class RenderPacket(
     val surfaceIndices: IntArray = IntArray(0),
     val lines: FloatArray = FloatArray(0),
     val points: FloatArray = FloatArray(0),
+    val overlay: FloatArray = FloatArray(0),
+    val lights: List<LightUi> = emptyList(),
     val view: FloatArray = identityMatrix(),
     val proj: FloatArray = identityMatrix(),
     val pivot: FloatArray = floatArrayOf(0f, 0f, 0f, 0f),
@@ -177,7 +208,7 @@ fun parseSceneJson(json: String): SceneUi {
                 objects.add(
                     ObjectUi(
                         name = o.optString("name", "Objeto"),
-                        colorHex = o.optString("color", "#D9CFBD"),
+                        colorHex = o.optString("color", "#C7C7C7"),
                         visible = o.optBoolean("visible", true),
                         roughness = o.optDouble("roughness", 0.55).toFloat(),
                         metalness = o.optDouble("metalness", 0.0).toFloat(),
@@ -199,6 +230,45 @@ fun parseSceneJson(json: String): SceneUi {
             faces = statsJson?.optInt("faces", 0) ?: 0,
             tris = statsJson?.optInt("tris", 0) ?: 0
         )
+        val undoStack = ArrayList<String>()
+        root.optJSONArray("undoStack")?.let { arr ->
+            for (i in 0 until arr.length()) undoStack.add(arr.optString(i, ""))
+        }
+        val redoStack = ArrayList<String>()
+        root.optJSONArray("redoStack")?.let { arr ->
+            for (i in 0 until arr.length()) redoStack.add(arr.optString(i, ""))
+        }
+        val lights = ArrayList<LightUi>()
+        root.optJSONArray("lights")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val l = arr.optJSONObject(i) ?: continue
+                val lpos = floatVec3(l.optJSONArray("pos"), floatArrayOf(0f, 2f, 0f))
+                val ldir = floatVec3(l.optJSONArray("dir"), floatArrayOf(0f, -1f, 0f))
+                lights.add(
+                    LightUi(
+                        name = l.optString("name", "Luz"),
+                        type = l.optInt("type", 1),
+                        pos = lpos,
+                        dir = ldir,
+                        colorHex = l.optString("color", "#FFFFFF"),
+                        intensity = l.optDouble("intensity", 1.0).toFloat(),
+                        range = l.optDouble("range", 6.0).toFloat(),
+                        spot = l.optDouble("spot", 30.0).toFloat(),
+                        visible = l.optBoolean("visible", true)
+                    )
+                )
+            }
+        }
+        val camJson = root.optJSONObject("sceneCamera")
+        val camTarget = floatVec3(camJson?.optJSONArray("target"), floatArrayOf(0f, 0.55f, 0f))
+        val sceneCamera = SceneCameraUi(
+            target = camTarget,
+            yaw = camJson?.optDouble("yaw", 0.65)?.toFloat() ?: 0.65f,
+            pitch = camJson?.optDouble("pitch", 0.42)?.toFloat() ?: 0.42f,
+            distance = camJson?.optDouble("distance", 4.6)?.toFloat() ?: 4.6f,
+            fov = camJson?.optDouble("fov", 42.0)?.toFloat() ?: 42f,
+            ortho = camJson?.optBoolean("ortho", false) ?: false
+        )
         SceneUi(
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
@@ -207,14 +277,27 @@ fun parseSceneJson(json: String): SceneUi {
             canRedo = root.optBoolean("canRedo", false),
             undoLabel = root.optString("undoLabel", ""),
             redoLabel = root.optString("redoLabel", ""),
+            undoStack = undoStack,
+            redoStack = redoStack,
             selected = root.optInt("selected", 0),
             revision = root.optInt("revision", 0),
             objects = objects,
+            lights = lights,
+            activeLight = root.optInt("activeLight", -1),
+            sceneCamera = sceneCamera,
             stats = stats
         )
     } catch (e: Exception) {
         SceneUi()
     }
+}
+
+private fun floatVec3(json: org.json.JSONArray?, fallback: FloatArray): FloatArray {
+    val out = floatArrayOf(fallback[0], fallback[1], fallback[2])
+    if (json != null) {
+        for (k in 0 until minOf(3, json.length())) out[k] = json.optDouble(k, fallback[k].toDouble()).toFloat()
+    }
+    return out
 }
 
 fun hexToRgb(hex: String): FloatArray {
