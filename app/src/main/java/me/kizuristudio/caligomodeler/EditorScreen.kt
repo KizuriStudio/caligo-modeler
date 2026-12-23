@@ -79,7 +79,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 enum class ValueOp {
-    EXTRUDE, EXTRUDE_INDIVIDUAL, INSET, INSET_REGION, BEVEL, SPIN, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL
+    EXTRUDE, EXTRUDE_INDIVIDUAL, INSET, INSET_REGION, BEVEL, SPIN, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL, INFLATE, RESIZE
 }
 
 @Composable
@@ -105,6 +105,7 @@ fun EditorScreen(vm: EditorViewModel) {
     var spinSteps by remember { mutableIntStateOf(12) }
     var solidifyValue by remember { mutableFloatStateOf(0.1f) }
     var mergeValue by remember { mutableFloatStateOf(0.02f) }
+    var inflateValue by remember { mutableFloatStateOf(0.06f) }
 
     val context = LocalContext.current
     val prefs = remember {
@@ -531,6 +532,27 @@ fun EditorScreen(vm: EditorViewModel) {
                 },
                 onDismiss = { opDialog = null }
             )
+            ValueOp.INFLATE -> ValueParamDialog(
+                title = "Inflar ou encolher",
+                description = "Move a seleção ao longo das normais. Valores negativos encolhem.",
+                label = "unid.",
+                initial = inflateValue,
+                range = -0.5f..0.5f,
+                onConfirm = { value ->
+                    inflateValue = if (abs(value) < 0.0001f) inflateValue else value
+                    vm.inflate(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.RESIZE -> ResizeDialog(
+                initial = vm.scene.dims,
+                onConfirm = { x, y, z ->
+                    vm.setObjectDimensions(x, y, z)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
             ValueOp.PROPORTIONAL -> ValueParamDialog(
                 title = "Raio proporcional",
                 description = "Distância em que a edição proporcional influencia os vértices vizinhos.",
@@ -571,6 +593,103 @@ fun EditorScreen(vm: EditorViewModel) {
             },
             onDismiss = { transformDialog = false }
         )
+    }
+}
+
+private fun dimensionText(value: Float): String {
+    val rounded = (value * 1000f).roundToInt() / 1000f
+    if (rounded == 0f) return "0"
+    val whole = rounded.roundToInt()
+    if (abs(rounded - whole.toFloat()) < 0.0005f) return whole.toString()
+    return String.format(java.util.Locale.US, "%.3f", rounded).trimEnd('0').trimEnd('.')
+}
+
+@Composable
+private fun ResizeDialog(
+    initial: FloatArray,
+    onConfirm: (Float, Float, Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var xText by remember { mutableStateOf(dimensionText(initial.getOrElse(0) { 0f })) }
+    var yText by remember { mutableStateOf(dimensionText(initial.getOrElse(1) { 0f })) }
+    var zText by remember { mutableStateOf(dimensionText(initial.getOrElse(2) { 0f })) }
+    fun parse(text: String): Float = text.trim().replace(',', '.').toFloatOrNull() ?: 0f
+    fun filter(text: String): String = text.filter { it.isDigit() || it == '.' || it == ',' }.take(9)
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(320.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Redimensionar", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(
+                        text = "Define as dimensões da malha ativa em unidades. Use 0 em um eixo para manter o valor atual.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("X", style = MaterialTheme.typography.labelSmall, color = Kz.Muted, fontSize = 9.5.sp)
+                            Spacer(Modifier.height(2.dp))
+                            KzTextField(
+                                value = xText,
+                                onValueChange = { xText = filter(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                mono = true
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Y", style = MaterialTheme.typography.labelSmall, color = Kz.Muted, fontSize = 9.5.sp)
+                            Spacer(Modifier.height(2.dp))
+                            KzTextField(
+                                value = yText,
+                                onValueChange = { yText = filter(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                mono = true
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Z", style = MaterialTheme.typography.labelSmall, color = Kz.Muted, fontSize = 9.5.sp)
+                            Spacer(Modifier.height(2.dp))
+                            KzTextField(
+                                value = zText,
+                                onValueChange = { zText = filter(it) },
+                                modifier = Modifier.fillMaxWidth(),
+                                mono = true
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = onDismiss)
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(
+                            text = "Aplicar",
+                            onClick = { onConfirm(parse(xText), parse(yText), parse(zText)) },
+                            primary = true
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -894,6 +1013,7 @@ private fun MenuBar(
                 MenuAction("Inserir região...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET_REGION) })
                 MenuAction("Bisel...", enabled = (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE), onClick = { close(); onOpenOp(ValueOp.BEVEL) })
                 MenuAction("Girar perfil...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SPIN) })
+                MenuAction("Criar face", enabled = (vm.scene.mode == MODE_VERTEX || vm.scene.mode == MODE_EDGE) && vm.scene.selected > 0, onClick = { close(); vm.fillFace() })
                 MenuAction("Criar ponte entre faces", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected == 2, onClick = { close(); vm.bridgeFaces() })
                 MenuAction("Cortar com linha (arrastar no viewport)", enabled = vm.scene.active >= 0, onClick = { close(); vm.armBisect() })
                 MenuAction("Subdividir", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.subdivide() })
@@ -901,6 +1021,9 @@ private fun MenuBar(
                 MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
                 MenuAction("Mesclar", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.mergeSelection() })
                 MenuAction("Dissolver", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 1, onClick = { close(); vm.dissolveSelection() })
+                MenuAction("Inflar ou encolher...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INFLATE) })
+                MenuAction("Triangular faces", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.triangulateFaces() })
+                MenuAction("Simetrizar em X", enabled = vm.scene.active >= 0, onClick = { close(); vm.symmetrize() })
                 MenuAction("Suavizar vértices", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.smoothSelection() })
                 MenuAction("Solidificar malha...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.SOLIDIFY) })
                 MenuAction("Fundir por distância...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.MERGE) })
@@ -920,6 +1043,12 @@ private fun MenuBar(
                 modifier = Modifier.background(Kz.Panel)
             ) {
                 MenuAction("Limpar transformação", enabled = hasObject, onClick = { close(); vm.resetActiveTransform() })
+                MenuAction("Aplicar transformação", enabled = hasObject, onClick = { close(); vm.applyObjectTransform() })
+                MenuAction("Redimensionar...", enabled = hasObject, onClick = { close(); onOpenOp(ValueOp.RESIZE) })
+                MenuAction("Origem no centro da geometria", enabled = hasObject, onClick = { close(); vm.centerOrigin() })
+                MenuAction("Apoiar na grade", enabled = hasObject, onClick = { close(); vm.dropToGround() })
+                MenuAction("Juntar objetos visíveis", enabled = hasObject && vm.scene.objects.size > 1, onClick = { close(); vm.joinVisibleObjects() })
+                MenuAction("Separar partes soltas", enabled = hasObject, onClick = { close(); vm.separateLooseParts() })
                 MenuAction("Alternar sombreamento", enabled = hasObject, onClick = { close(); vm.cycleShading() })
                 MenuAction("Aplicar modificadores", enabled = hasObject, onClick = { close(); vm.applyModifiers() })
                 MenuAction("Adicionar Espelho", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MIRROR) })

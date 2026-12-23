@@ -1197,4 +1197,237 @@ bool DeleteSelected(Mesh& mesh, Selection& sel, SelectionMode mode) {
   return true;
 }
 
+bool FillSelectedFace(Mesh& mesh, Selection& sel, SelectionMode mode, int* outFace) {
+  if (mode != SelectionMode::Vertex && mode != SelectionMode::Edge) return false;
+  const Topology topo = BuildTopology(mesh);
+  std::vector<std::pair<int, int>> edges;
+  if (mode == SelectionMode::Edge) {
+    for (const Edge& e : topo.edges) {
+      if (sel.edges.count(EdgeKey(e.a, e.b))) edges.push_back({e.a, e.b});
+    }
+  } else {
+    if (sel.verts.size() != mesh.positions.size()) return false;
+    for (int ei = 0; ei < static_cast<int>(topo.edges.size()); ++ei) {
+      const Edge& e = topo.edges[ei];
+      if (e.a >= static_cast<int>(sel.verts.size()) || e.b >= static_cast<int>(sel.verts.size())) continue;
+      if (!sel.verts[e.a] || !sel.verts[e.b]) continue;
+      bool enclosed = !topo.edgeFaces[ei].empty();
+      if (enclosed) {
+        for (int f : topo.edgeFaces[ei]) {
+          if (f >= static_cast<int>(sel.faces.size()) || !sel.faces[f]) {
+            enclosed = false;
+            break;
+          }
+        }
+      }
+      if (enclosed) continue;
+      edges.push_back({e.a, e.b});
+    }
+  }
+  if (edges.size() < 3) return false;
+  std::unordered_map<int, std::vector<int>> adj;
+  for (const auto& e : edges) {
+    adj[e.first].push_back(e.second);
+    adj[e.second].push_back(e.first);
+  }
+  for (const auto& kv : adj) {
+    if (kv.second.size() != 2) return false;
+  }
+  std::vector<int> loop;
+  std::unordered_set<int> used;
+  int start = edges.front().first;
+  int prev = -1;
+  int cur = start;
+  while (true) {
+    loop.push_back(cur);
+    used.insert(cur);
+    int next = -1;
+    for (int nb : adj[cur]) {
+      if (nb != prev) {
+        next = nb;
+        break;
+      }
+    }
+    if (next < 0) return false;
+    prev = cur;
+    cur = next;
+    if (cur == start) break;
+    if (used.count(cur) || loop.size() > edges.size()) return false;
+  }
+  if (loop.size() < 3 || loop.size() != edges.size()) return false;
+  std::vector<int> sorted = loop;
+  std::sort(sorted.begin(), sorted.end());
+  for (const Face& existing : mesh.faces) {
+    if (existing.v.size() != sorted.size()) continue;
+    std::vector<int> other = existing.v;
+    std::sort(other.begin(), other.end());
+    if (other == sorted) return false;
+  }
+  const int edgeIndex = topo.FindEdge(loop[0], loop[1]);
+  if (edgeIndex >= 0 && !topo.edgeFaces[edgeIndex].empty()) {
+    const int faceIndex = topo.edgeFaces[edgeIndex][0];
+    const auto& fv = mesh.faces[faceIndex].v;
+    bool sameDirection = false;
+    for (size_t i = 0; i < fv.size(); ++i) {
+      if (fv[i] == loop[0] && fv[(i + 1) % fv.size()] == loop[1]) {
+        sameDirection = true;
+        break;
+      }
+    }
+    if (sameDirection) std::reverse(loop.begin(), loop.end());
+  }
+  Face made;
+  made.v = std::move(loop);
+  mesh.faces.push_back(std::move(made));
+  const int newIndex = mesh.FaceCount() - 1;
+  sel.Resize(mesh);
+  if (newIndex >= 0 && newIndex < static_cast<int>(sel.faces.size())) sel.faces[newIndex] = 1;
+  if (outFace) *outFace = newIndex;
+  return true;
+}
+
+bool InflateSelection(Mesh& mesh, Selection& sel, SelectionMode mode, float distance) {
+  if (mode == SelectionMode::Object || std::fabs(distance) < 1.0e-6f) return false;
+  std::vector<uint8_t> selected(mesh.positions.size(), 0);
+  if (mode == SelectionMode::Vertex) {
+    for (int v = 0; v < static_cast<int>(mesh.positions.size()) && v < static_cast<int>(sel.verts.size()); ++v) {
+      if (sel.verts[v]) selected[v] = 1;
+    }
+  } else if (mode == SelectionMode::Edge) {
+    const Topology topo = BuildTopology(mesh);
+    for (const Edge& e : topo.edges) {
+      if (sel.edges.count(EdgeKey(e.a, e.b))) {
+        selected[e.a] = 1;
+        selected[e.b] = 1;
+      }
+    }
+  } else if (mode == SelectionMode::Face) {
+    for (int f = 0; f < mesh.FaceCount() && f < static_cast<int>(sel.faces.size()); ++f) {
+      if (!sel.faces[f]) continue;
+      for (int v : mesh.faces[f].v) {
+        if (v >= 0 && v < static_cast<int>(selected.size())) selected[v] = 1;
+      }
+    }
+  }
+  std::vector<Vec3> normals(mesh.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Vec3 fn = FaceNormal(mesh, f) * FaceArea(mesh, f);
+    for (int v : mesh.faces[f].v) {
+      if (v >= 0 && v < static_cast<int>(normals.size())) normals[v] += fn;
+    }
+  }
+  bool moved = false;
+  for (size_t i = 0; i < mesh.positions.size(); ++i) {
+    if (!selected[i]) continue;
+    const float len = Length(normals[i]);
+    if (len < 1.0e-12f) continue;
+    mesh.positions[i] += normals[i] * (distance / len);
+    moved = true;
+  }
+  return moved;
+}
+
+bool TriangulateSelectedFaces(Mesh& mesh, Selection& sel) {
+  if (sel.faces.size() != mesh.faces.size()) sel.Resize(mesh);
+  if (mesh.faces.empty()) return false;
+  std::vector<Face> nextFaces;
+  std::vector<uint8_t> nextSel;
+  nextFaces.reserve(mesh.faces.size() + 16);
+  bool any = false;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    if (sel.faces[f] && mesh.faces[f].v.size() > 3) {
+      const auto tris = TriangulateFace(mesh, f);
+      if (tris.size() >= 2) {
+        for (const auto& tri : tris) {
+          nextFaces.push_back({{tri[0], tri[1], tri[2]}});
+          nextSel.push_back(1);
+        }
+        any = true;
+        continue;
+      }
+    }
+    nextFaces.push_back(mesh.faces[f]);
+    nextSel.push_back(sel.faces[f] ? 1 : 0);
+  }
+  if (!any) return false;
+  mesh.faces.swap(nextFaces);
+  sel.Resize(mesh);
+  for (size_t i = 0; i < nextSel.size() && i < sel.faces.size(); ++i) sel.faces[i] = nextSel[i];
+  return true;
+}
+
+bool SymmetrizeMesh(Mesh& mesh, int axis) {
+  axis = ((axis % 3) + 3) % 3;
+  if (mesh.Empty()) return false;
+  const Vec3 normal = axis == 0 ? Vec3{1.0f, 0.0f, 0.0f} : (axis == 1 ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f});
+  const float eps = 1.0e-4f;
+  auto coord = [axis](const Vec3& p) { return axis == 0 ? p.x : (axis == 1 ? p.y : p.z); };
+  Selection temp;
+  temp.Resize(mesh);
+  BisectMesh(mesh, temp, {0.0f, 0.0f, 0.0f}, normal);
+  std::vector<Face> kept;
+  kept.reserve(mesh.faces.size());
+  for (const Face& f : mesh.faces) {
+    Vec3 c{0.0f, 0.0f, 0.0f};
+    for (int v : f.v) c += mesh.positions[v];
+    c = c / static_cast<float>(f.v.size());
+    if (coord(c) >= -eps) kept.push_back(f);
+  }
+  mesh.faces.swap(kept);
+  CompactMesh(mesh);
+  if (mesh.Empty()) return false;
+  for (Vec3& p : mesh.positions) {
+    if (std::fabs(coord(p)) <= eps) {
+      if (axis == 0) p.x = 0.0f;
+      else if (axis == 1) p.y = 0.0f;
+      else p.z = 0.0f;
+    }
+  }
+  std::vector<int> mirrorMap(mesh.positions.size(), -1);
+  const int baseVerts = mesh.VertexCount();
+  for (int i = 0; i < baseVerts; ++i) {
+    const float c = coord(mesh.positions[i]);
+    if (std::fabs(c) <= eps) {
+      mirrorMap[i] = i;
+      continue;
+    }
+    if (c < 0.0f) {
+      mirrorMap[i] = -1;
+      continue;
+    }
+    Vec3 p = mesh.positions[i];
+    if (axis == 0) p.x = -p.x;
+    else if (axis == 1) p.y = -p.y;
+    else p.z = -p.z;
+    mirrorMap[i] = static_cast<int>(mesh.positions.size());
+    mesh.positions.push_back(p);
+  }
+  const int keptFaces = mesh.FaceCount();
+  for (int f = 0; f < keptFaces; ++f) {
+    const Face& original = mesh.faces[f];
+    Face mirrored;
+    bool ok = true;
+    for (auto it = original.v.rbegin(); it != original.v.rend(); ++it) {
+      const int src = *it;
+      const int mapped = src >= 0 && src < static_cast<int>(mirrorMap.size()) ? mirrorMap[src] : -1;
+      if (mapped < 0) {
+        ok = false;
+        break;
+      }
+      mirrored.v.push_back(mapped);
+    }
+    if (!ok || mirrored.v.size() < 3) continue;
+    bool anyMoved = false;
+    for (size_t i = 0; i < original.v.size(); ++i) {
+      if (original.v[i] != mirrored.v[mirrored.v.size() - 1 - i]) {
+        anyMoved = true;
+        break;
+      }
+    }
+    if (anyMoved) mesh.faces.push_back(std::move(mirrored));
+  }
+  CompactMesh(mesh);
+  return !mesh.Empty();
+}
+
 }  // namespace caligo

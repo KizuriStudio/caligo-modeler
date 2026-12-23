@@ -27,6 +27,9 @@ const val PRIMITIVE_CYLINDER = 2
 const val PRIMITIVE_CONE = 3
 const val PRIMITIVE_TORUS = 4
 const val PRIMITIVE_PLANE = 5
+const val PRIMITIVE_CIRCLE = 6
+const val PRIMITIVE_GRID = 7
+const val PRIMITIVE_ICOSPHERE = 8
 
 const val EXPORT_OBJ = 0
 const val EXPORT_STL = 1
@@ -40,7 +43,7 @@ const val IMPORT_GLTF = 3
 val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
 val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
-val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano")
+val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano")
 val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
 
@@ -107,6 +110,7 @@ data class SceneUi(
     val undoStack: List<String> = emptyList(),
     val redoStack: List<String> = emptyList(),
     val selected: Int = 0,
+    val dims: FloatArray = floatArrayOf(0f, 0f, 0f),
     val revision: Int = 0,
     val objects: List<ObjectUi> = emptyList(),
     val lights: List<LightUi> = emptyList(),
@@ -325,6 +329,7 @@ fun parseSceneJson(json: String): SceneUi {
             fov = camJson?.optDouble("fov", 42.0)?.toFloat() ?: 42f,
             ortho = camJson?.optBoolean("ortho", false) ?: false
         )
+        val dims = floatVec3(root.optJSONArray("dims"), floatArrayOf(0f, 0f, 0f))
         SceneUi(
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
@@ -336,6 +341,7 @@ fun parseSceneJson(json: String): SceneUi {
             undoStack = undoStack,
             redoStack = redoStack,
             selected = root.optInt("selected", 0),
+            dims = dims,
             revision = root.optInt("revision", 0),
             objects = objects,
             lights = lights,

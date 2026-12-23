@@ -87,6 +87,16 @@ object NativeBridge {
     external fun smoothSelection(handle: Long): Boolean
     external fun solidifyMesh(handle: Long, thickness: Float): Boolean
     external fun mergeByDistance(handle: Long, tolerance: Float): Boolean
+    external fun fillFace(handle: Long): Boolean
+    external fun symmetrizeMesh(handle: Long): Boolean
+    external fun inflateSelection(handle: Long, distance: Float): Boolean
+    external fun triangulateFaces(handle: Long): Boolean
+    external fun joinObjects(handle: Long): Boolean
+    external fun separateLooseParts(handle: Long): Boolean
+    external fun applyObjectTransform(handle: Long): Boolean
+    external fun centerOrigin(handle: Long): Boolean
+    external fun dropToGround(handle: Long): Boolean
+    external fun setObjectDimensions(handle: Long, x: Float, y: Float, z: Float): Boolean
     external fun setProportional(handle: Long, on: Boolean, radius: Float)
     external fun setObjectShading(handle: Long, mode: Int)
     external fun getRevision(handle: Long): Int

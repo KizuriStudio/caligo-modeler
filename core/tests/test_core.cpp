@@ -1246,6 +1246,216 @@ void TestBooleanBridgeAndClip() {
   }
 }
 
+void TestModelingUpdate() {
+  // New primitives.
+  {
+    const Mesh circle = MakeCircle(0.5f, 32);
+    Check(circle.VertexCount() == 32 && circle.FaceCount() == 1, "circle counts");
+    Check(FaceNormal(circle, 0).y > 0.99f, "circle faces up");
+    const Aabb cb = MeshBounds(circle);
+    Check(Near(cb.max.x, 0.5f, 1.0e-3f) && Near(cb.min.z, -0.5f, 1.0e-3f), "circle bounds");
+
+    const Mesh grid = MakeGrid(2.0f, 2.0f, 4);
+    Check(grid.VertexCount() == 25 && grid.FaceCount() == 16, "grid counts");
+    Check(FaceNormal(grid, 0).y > 0.99f, "grid faces up");
+    Check(IsClosedManifold(grid) == false, "grid is an open surface");
+
+    const Mesh ico = MakeIcosphere(0.5f, 1);
+    Check(ico.VertexCount() == 42 && ico.FaceCount() == 80, "icosphere counts");
+    Check(IsClosedManifold(ico), "icosphere closed manifold");
+    const Aabb ib = MeshBounds(ico);
+    Check(Near(ib.min.y, 0.0f, 1.0e-3f) && Near(ib.max.y, 1.0f, 1.0e-3f), "icosphere rests on ground");
+    bool radiusOk = true;
+    for (const Vec3& p : ico.positions) {
+      if (!Near(Length(p - Vec3{0.0f, 0.5f, 0.0f}), 0.5f, 1.0e-3f)) radiusOk = false;
+    }
+    Check(radiusOk, "icosphere points on radius");
+    bool outward = true;
+    for (int f = 0; f < ico.FaceCount(); ++f) {
+      if (Dot(FaceNormal(ico, f), FaceCentroid(ico, f) - Vec3{0.0f, 0.5f, 0.0f}) <= 0.0f) outward = false;
+    }
+    Check(outward, "icosphere normals outward");
+  }
+
+  // Fill face from a boundary edge loop.
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(DeleteSelected(mesh, sel, SelectionMode::Face), "open box top");
+    Check(mesh.FaceCount() == 5, "box has open hole");
+    const Topology topo = BuildTopology(mesh);
+    sel.Resize(mesh);
+    int topEdges = 0;
+    for (const Edge& e : topo.edges) {
+      if (mesh.positions[e.a].y > 0.99f && mesh.positions[e.b].y > 0.99f) {
+        sel.edges.insert(EdgeKey(e.a, e.b));
+        topEdges++;
+      }
+    }
+    Check(topEdges == 4, "hole boundary has four edges");
+    int newFace = -1;
+    Check(FillSelectedFace(mesh, sel, SelectionMode::Edge, &newFace), "fill face from edges");
+    Check(mesh.FaceCount() == 6 && IsClosedManifold(mesh), "filled box closed manifold");
+    Check(newFace >= 0 && FaceNormal(mesh, newFace).y > 0.9f, "filled face points up");
+    Check(sel.FaceCount() == 1, "filled face selected");
+  }
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(DeleteSelected(mesh, sel, SelectionMode::Face), "open box top for vertex fill");
+    sel.Resize(mesh);
+    for (int v = 0; v < mesh.VertexCount(); ++v) {
+      if (mesh.positions[v].y > 0.99f) sel.verts[v] = 1;
+    }
+    sel.faces.assign(mesh.faces.size(), 0);
+    Check(FillSelectedFace(mesh, sel, SelectionMode::Vertex), "fill face from vertices");
+    Check(mesh.FaceCount() == 6 && IsClosedManifold(mesh), "vertex filled box manifold");
+  }
+
+  // Inflate selection along vertex normals.
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(InflateSelection(mesh, sel, SelectionMode::Face, 0.1f), "inflate selection runs");
+    const Aabb b = MeshBounds(mesh);
+    Check(b.max.y > 1.01f && b.max.y < 1.2f, "inflate moves top up");
+    Check(IsClosedManifold(mesh), "inflated box manifold");
+  }
+
+  // Triangulate selected faces.
+  {
+    Mesh mesh = MakeBox();
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[4] = 1;
+    Check(TriangulateSelectedFaces(mesh, sel), "triangulate selected runs");
+    Check(mesh.FaceCount() == 7 && mesh.VertexCount() == 8, "triangulate turns one quad into two");
+    Check(sel.FaceCount() == 2, "triangulate selects new triangles");
+    Check(IsClosedManifold(mesh), "triangulated box manifold");
+  }
+
+  // Symmetrize an asymmetric mesh on X.
+  {
+    Mesh mesh = MakeBox();
+    mesh.positions[4].x = -1.0f;
+    Check(SymmetrizeMesh(mesh, 0), "symmetrize runs");
+    const Aabb b = MeshBounds(mesh);
+    Check(Near(b.min.x, -b.max.x, 1.0e-3f), "symmetrize mirrors bounds on x");
+    Check(Near(b.max.x, 0.5f, 1.0e-3f), "symmetrize keeps positive side");
+    Check(IsClosedManifold(mesh), "symmetrized mesh closed manifold");
+  }
+
+  // Document wrappers for new primitives and mesh operations.
+  {
+    Document doc;
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Circle));
+    Check(doc.state.objects.size() == 2 && doc.state.objects[1].name == "Círculo", "document adds circle");
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Grid));
+    Check(doc.state.objects.size() == 3 && doc.state.objects[2].name == "Grade", "document adds grid");
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Icosphere));
+    Check(doc.state.objects.size() == 4 && doc.state.objects[3].name == "Icossfera", "document adds icosphere");
+    Check(doc.state.objects[3].mesh.VertexCount() == 42, "document icosphere vertex count");
+
+    doc.SelectObject(0);
+    doc.SetMode(SelectionMode::Face);
+    doc.SelectAll();
+    Check(doc.Inflate(0.1f), "document inflate runs");
+    Check(doc.UndoLabel() == "Inflar seleção", "document inflate undo label");
+    Check(doc.TriangulateFaces(), "document triangulate faces runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == 12, "document triangulate makes 12 faces");
+    Check(doc.UndoLabel() == "Triangular faces", "document triangulate undo label");
+    Check(doc.Undo() && doc.state.objects[0].mesh.FaceCount() == 6, "undo document triangulate");
+
+    doc.SetMode(SelectionMode::Vertex);
+    doc.state.objects[0].mesh.positions[4].x = -1.0f;
+    Check(doc.Symmetrize(), "document symmetrize runs");
+    Check(doc.UndoLabel() == "Simetrizar em X", "document symmetrize undo label");
+    const Aabb sym = MeshBounds(doc.state.objects[0].mesh);
+    Check(Near(sym.min.x, -sym.max.x, 1.0e-3f), "document symmetrize bounds match");
+  }
+
+  // Apply object transform bakes position, rotation and scale.
+  {
+    Document doc;
+    Check(!doc.ApplyObjectTransform(), "identity transform is not applied");
+    doc.SetActiveTransform({1.0f, 2.0f, 3.0f}, {0.0f, 90.0f, 0.0f}, {2.0f, 2.0f, 2.0f});
+    Check(doc.ApplyObjectTransform(), "apply object transform runs");
+    const Object& o = doc.state.objects[0];
+    Check(LengthSq(o.position) < 1.0e-8f, "apply resets position");
+    Check(Near(o.scale.x, 1.0f) && Near(o.scale.y, 1.0f) && Near(o.scale.z, 1.0f), "apply resets scale");
+    Check(Near(o.rotation.w, 1.0f), "apply resets rotation");
+    const Aabb b = MeshBounds(o.mesh);
+    Check(Near(b.min.x, 0.0f, 1.0e-3f) && Near(b.max.x, 2.0f, 1.0e-3f), "apply bakes x bounds");
+    Check(Near(b.min.y, 2.0f, 1.0e-3f) && Near(b.max.y, 4.0f, 1.0e-3f), "apply bakes y bounds");
+    Check(Near(b.min.z, 2.0f, 1.0e-3f) && Near(b.max.z, 4.0f, 1.0e-3f), "apply bakes z bounds");
+    Check(doc.Undo() && Near(doc.state.objects[0].position.y, 2.0f) && Near(doc.state.objects[0].scale.x, 2.0f),
+          "undo apply transform");
+  }
+
+  // Center origin keeps geometry in place.
+  {
+    Document doc;
+    Check(doc.CenterOriginToGeometry(), "center origin runs");
+    const Object& o = doc.state.objects[0];
+    const Aabb b = MeshBounds(o.mesh);
+    Check(Near(b.min.x, -0.5f, 1.0e-3f) && Near(b.max.y, 0.5f, 1.0e-3f), "center origin moves mesh bounds");
+    Check(Near(o.position.y, 0.5f, 1.0e-3f), "center origin compensates position");
+  }
+
+  // Drop to ground.
+  {
+    Document doc;
+    doc.SetActiveTransform({1.0f, 3.0f, 2.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    Check(doc.DropToGround(), "drop to ground runs");
+    Check(Near(doc.state.objects[0].position.y, 0.0f, 1.0e-3f), "drop sets position y");
+    Check(!doc.DropToGround(), "second drop is no-op");
+  }
+
+  // Dimensions set and expose in JSON.
+  {
+    Document doc;
+    Check(doc.SetObjectDimensions(2.0f, 3.0f, 4.0f), "set object dimensions runs");
+    const Object& o = doc.state.objects[0];
+    Check(Near(o.scale.x, 2.0f) && Near(o.scale.y, 3.0f) && Near(o.scale.z, 4.0f), "dimensions set scale");
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"dims\":[2.000,3.000,4.000]") != std::string::npos, "scene json exposes dimensions");
+  }
+
+  // Join visible objects and separate loose parts.
+  {
+    Document doc;
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Sphere));
+    doc.SetActiveTransform({2.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    doc.SelectObject(0);
+    const int cubeVerts = doc.state.objects[0].mesh.VertexCount();
+    const int sphereVerts = doc.state.objects[1].mesh.VertexCount();
+    const int sphereFaces = doc.state.objects[1].mesh.FaceCount();
+    Check(doc.JoinVisibleObjects(), "join visible objects runs");
+    Check(doc.state.objects.size() == 1 && doc.state.active == 0, "join leaves one object");
+    Check(doc.state.objects[0].mesh.VertexCount() == cubeVerts + sphereVerts, "join merges vertices");
+    Check(doc.state.objects[0].mesh.FaceCount() == 6 + sphereFaces, "join merges faces");
+    const Aabb joined = MeshBounds(doc.state.objects[0].mesh);
+    Check(joined.max.x > 2.2f, "join keeps world placement");
+    Check(doc.Undo() && doc.state.objects.size() == 2, "undo join restores objects");
+
+    Document sep;
+    sep.AddPrimitive(static_cast<int>(PrimitiveType::Sphere));
+    sep.SelectObject(0);
+    Check(sep.JoinVisibleObjects(), "join before separate");
+    Check(sep.SeparateLooseParts(), "separate loose parts runs");
+    Check(sep.state.objects.size() == 2, "separate splits into two objects");
+    Check(sep.state.objects[0].mesh.VertexCount() == cubeVerts, "separate keeps one part per object");
+    Check(sep.state.objects[1].mesh.VertexCount() == sphereVerts, "separate copies loose part");
+    Check(sep.Undo() && sep.state.objects.size() == 1, "undo separate restores single object");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1266,6 +1476,7 @@ int main() {
   TestBisect();
   TestPartialBevel();
   TestHeavyMeshesAndErrors();
+  TestModelingUpdate();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

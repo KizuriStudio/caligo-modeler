@@ -1005,6 +1005,18 @@ int Document::AddPrimitive(int type) {
       mesh = MakePlane(2.0f, 2.0f);
       baseName = "Plano";
       break;
+    case PrimitiveType::Circle:
+      mesh = MakeCircle(0.5f, 32);
+      baseName = "C\u00edrculo";
+      break;
+    case PrimitiveType::Grid:
+      mesh = MakeGrid(2.0f, 2.0f, 8);
+      baseName = "Grade";
+      break;
+    case PrimitiveType::Icosphere:
+      mesh = MakeIcosphere(0.5f, 1);
+      baseName = "Icossfera";
+      break;
   }
   const DocumentState before = state;
   Object object;
@@ -1852,6 +1864,261 @@ bool Document::MergeByDistance(float tolerance) {
   return CommitOp(before, "Fundir por dist\u00e2ncia", true);
 }
 
+bool Document::FillFace() {
+  Object* obj = ActiveObject();
+  if (!obj || (state.mode != SelectionMode::Vertex && state.mode != SelectionMode::Edge)) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  int newFace = -1;
+  const bool ok = FillSelectedFace(obj->mesh, state.sel, state.mode, &newFace);
+  if (ok) state.mode = SelectionMode::Face;
+  return CommitOp(before, "Criar face", ok);
+}
+
+bool Document::Symmetrize() {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.positions.size() < 3) return false;
+  const DocumentState before = state;
+  const bool ok = SymmetrizeMesh(obj->mesh, 0);
+  if (ok) {
+    state.sel.Resize(obj->mesh);
+    state.sel.Clear();
+  }
+  return CommitOp(before, "Simetrizar em X", ok);
+}
+
+bool Document::Inflate(float distance) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = InflateSelection(obj->mesh, state.sel, state.mode, distance);
+  return CommitOp(before, "Inflar sele\u00e7\u00e3o", ok);
+}
+
+bool Document::TriangulateFaces() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = TriangulateSelectedFaces(obj->mesh, state.sel);
+  return CommitOp(before, "Triangular faces", ok);
+}
+
+bool Document::JoinVisibleObjects() {
+  if (!ActiveObject() || !ActiveObject()->visible) return false;
+  std::vector<int> others;
+  for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
+    if (i == state.active) continue;
+    if (state.objects[i].visible && !state.objects[i].mesh.Empty()) others.push_back(i);
+  }
+  if (others.empty()) return false;
+  std::vector<Mesh> evaluated;
+  evaluated.reserve(others.size());
+  for (int idx : others) evaluated.push_back(EvaluateObject(state.objects[idx], &state.objects));
+  const DocumentState before = state;
+  {
+    Object& act = state.objects[state.active];
+    const Quat actQuat = QuatNormalize(act.rotation);
+    const Quat actInv{-actQuat.x, -actQuat.y, -actQuat.z, actQuat.w};
+    const Vec3 safeScale{std::fabs(act.scale.x) > 1.0e-6f ? act.scale.x : 1.0f,
+                         std::fabs(act.scale.y) > 1.0e-6f ? act.scale.y : 1.0f,
+                         std::fabs(act.scale.z) > 1.0e-6f ? act.scale.z : 1.0f};
+    for (size_t k = 0; k < others.size(); ++k) {
+      const Object& other = state.objects[others[k]];
+      const Mesh& om = evaluated[k];
+      if (om.Empty()) continue;
+      const Quat otherQuat = QuatNormalize(other.rotation);
+      const int base = act.mesh.VertexCount();
+      act.mesh.positions.reserve(act.mesh.positions.size() + om.positions.size());
+      for (const Vec3& p : om.positions) {
+        const Vec3 world = TransformPoint(other.position, otherQuat, other.scale, p);
+        const Vec3 local = QuatRotate(actInv, world - act.position);
+        act.mesh.positions.push_back({local.x / safeScale.x, local.y / safeScale.y, local.z / safeScale.z});
+      }
+      act.mesh.faces.reserve(act.mesh.faces.size() + om.faces.size());
+      for (const Face& f : om.faces) {
+        Face copy;
+        copy.v.reserve(f.v.size());
+        for (int v : f.v) copy.v.push_back(base + v);
+        act.mesh.faces.push_back(std::move(copy));
+      }
+    }
+  }
+  for (auto it = others.rbegin(); it != others.rend(); ++it) {
+    const int removed = *it;
+    state.objects.erase(state.objects.begin() + removed);
+    if (state.active > removed) state.active--;
+    for (Object& o : state.objects) {
+      for (Modifier& m : o.modifiers) {
+        if (m.type != ModifierType::Boolean) continue;
+        const int target = static_cast<int>(std::lround(m.params[1]));
+        if (target == removed) m.params[1] = -1.0f;
+        else if (target > removed) m.params[1] = static_cast<float>(target - 1);
+      }
+    }
+  }
+  state.sel.Resize(state.objects[state.active].mesh);
+  state.sel.Clear();
+  PushUndo(before, "Juntar objetos vis\u00edveis");
+  return true;
+}
+
+bool Document::SeparateLooseParts() {
+  Object* active = ActiveObject();
+  if (!active || active->mesh.faces.size() < 2) return false;
+  const Mesh mesh = active->HasEnabledModifiers() ? EvaluateObject(*active, &state.objects) : active->mesh;
+  const int faceCount = mesh.FaceCount();
+  if (faceCount < 2) return false;
+  const Topology topo = BuildTopology(mesh);
+  std::vector<int> comp(faceCount, -1);
+  int compCount = 0;
+  for (int start = 0; start < faceCount; ++start) {
+    if (comp[start] >= 0) continue;
+    std::queue<int> q;
+    q.push(start);
+    comp[start] = compCount;
+    while (!q.empty()) {
+      const int f = q.front();
+      q.pop();
+      for (int v : mesh.faces[f].v) {
+        if (v < 0 || v >= static_cast<int>(topo.vertexFaces.size())) continue;
+        for (int nb : topo.vertexFaces[v]) {
+          if (comp[nb] < 0) {
+            comp[nb] = compCount;
+            q.push(nb);
+          }
+        }
+      }
+    }
+    compCount++;
+  }
+  if (compCount <= 1) return false;
+  std::vector<Mesh> parts(compCount);
+  for (int c = 0; c < compCount; ++c) {
+    std::vector<int> localMap(mesh.positions.size(), -1);
+    Mesh& part = parts[c];
+    for (int f = 0; f < faceCount; ++f) {
+      if (comp[f] != c) continue;
+      Face nf;
+      nf.v.reserve(mesh.faces[f].v.size());
+      for (int v : mesh.faces[f].v) {
+        if (localMap[v] < 0) {
+          localMap[v] = static_cast<int>(part.positions.size());
+          part.positions.push_back(mesh.positions[v]);
+        }
+        nf.v.push_back(localMap[v]);
+      }
+      part.faces.push_back(std::move(nf));
+    }
+  }
+  const DocumentState before = state;
+  const Object base = state.objects[state.active];
+  const int activeIndex = state.active;
+  state.objects[activeIndex].mesh = std::move(parts[0]);
+  state.objects[activeIndex].modifiers.clear();
+  const int insertAt = activeIndex + 1;
+  for (int c = 1; c < compCount; ++c) {
+    Object copy = base;
+    copy.name = UniqueName(state.objects, base.name + " parte");
+    copy.mesh = std::move(parts[c]);
+    copy.modifiers.clear();
+    state.objects.insert(state.objects.begin() + insertAt + (c - 1), std::move(copy));
+  }
+  const int added = compCount - 1;
+  for (Object& o : state.objects) {
+    for (Modifier& m : o.modifiers) {
+      if (m.type != ModifierType::Boolean) continue;
+      const int target = static_cast<int>(std::lround(m.params[1]));
+      if (target >= insertAt) m.params[1] = static_cast<float>(target + added);
+    }
+  }
+  state.sel.Resize(state.objects[state.active].mesh);
+  state.sel.Clear();
+  PushUndo(before, "Separar partes soltas");
+  return true;
+}
+
+bool Document::ApplyObjectTransform() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  const Quat q = QuatNormalize(obj->rotation);
+  const bool identityPos = LengthSq(obj->position) < 1.0e-12f;
+  const bool identityRot = std::fabs(q.x) < 1.0e-6f && std::fabs(q.y) < 1.0e-6f && std::fabs(q.z) < 1.0e-6f;
+  const bool identityScale = std::fabs(obj->scale.x - 1.0f) < 1.0e-6f && std::fabs(obj->scale.y - 1.0f) < 1.0e-6f &&
+                             std::fabs(obj->scale.z - 1.0f) < 1.0e-6f;
+  if (identityPos && identityRot && identityScale) return false;
+  const DocumentState before = state;
+  for (Vec3& p : obj->mesh.positions) {
+    p = TransformPoint(obj->position, q, obj->scale, p);
+  }
+  obj->position = {0.0f, 0.0f, 0.0f};
+  obj->rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+  obj->scale = {1.0f, 1.0f, 1.0f};
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  PushUndo(before, "Aplicar transforma\u00e7\u00e3o");
+  return true;
+}
+
+bool Document::CenterOriginToGeometry() {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.positions.empty()) return false;
+  const Aabb box = MeshBounds(obj->mesh);
+  if (!box.valid) return false;
+  const Vec3 center = (box.min + box.max) * 0.5f;
+  if (LengthSq(center) < 1.0e-10f) return false;
+  const DocumentState before = state;
+  for (Vec3& p : obj->mesh.positions) p -= center;
+  obj->position += QuatRotate(QuatNormalize(obj->rotation), center * obj->scale);
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  PushUndo(before, "Origem no centro da geometria");
+  return true;
+}
+
+bool Document::DropToGround() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  const Mesh evaluated = obj->HasEnabledModifiers() ? EvaluateObject(*obj, &state.objects) : obj->mesh;
+  if (evaluated.positions.empty()) return false;
+  const Quat q = QuatNormalize(obj->rotation);
+  float minY = std::numeric_limits<float>::max();
+  for (const Vec3& p : evaluated.positions) {
+    minY = std::min(minY, TransformPoint(obj->position, q, obj->scale, p).y);
+  }
+  if (minY == std::numeric_limits<float>::max() || std::fabs(minY) < 1.0e-4f) return false;
+  const DocumentState before = state;
+  obj->position.y -= minY;
+  PushUndo(before, "Apoiar na grade");
+  return true;
+}
+
+bool Document::SetObjectDimensions(float x, float y, float z) {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.positions.empty()) return false;
+  const Aabb box = MeshBounds(obj->mesh);
+  if (!box.valid) return false;
+  const Vec3 size = box.max - box.min;
+  const float targets[3] = {x, y, z};
+  Vec3 next = obj->scale;
+  bool changed = false;
+  for (int a = 0; a < 3; ++a) {
+    if (targets[a] <= 1.0e-5f) continue;
+    const float base = size[a];
+    if (base <= 1.0e-6f) continue;
+    const float magnitude = targets[a] / base;
+    const float sign = obj->scale[a] < 0.0f ? -1.0f : 1.0f;
+    next[a] = sign * magnitude;
+    changed = true;
+  }
+  if (!changed) return false;
+  const DocumentState before = state;
+  obj->scale = next;
+  PushUndo(before, "Redimensionar objeto");
+  return true;
+}
+
 bool Document::Subdivide() {
   Object* obj = ActiveObject();
   if (!obj || state.mode != SelectionMode::Face) return false;
@@ -2601,6 +2868,21 @@ std::string Document::SceneJson() const {
   }
   out << "],";
   out << "\"selected\":" << SelectionElementCount() << ",";
+  out << "\"dims\":[";
+  {
+    const Object* dimObj = ActiveObject();
+    Vec3 dims{0.0f, 0.0f, 0.0f};
+    if (dimObj) {
+      const Aabb box = MeshBounds(dimObj->mesh);
+      if (box.valid) {
+        dims = {(box.max.x - box.min.x) * std::fabs(dimObj->scale.x),
+                (box.max.y - box.min.y) * std::fabs(dimObj->scale.y),
+                (box.max.z - box.min.z) * std::fabs(dimObj->scale.z)};
+      }
+    }
+    out << FormatFloat(dims.x) << "," << FormatFloat(dims.y) << "," << FormatFloat(dims.z);
+  }
+  out << "],";
   out << "\"objects\":[";
   for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
     const Object& o = state.objects[i];

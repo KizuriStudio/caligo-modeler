@@ -70,7 +70,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Gire a cena arrastando um dedo fora do gizmo e aproxime com dois dedos para enxergar o cubo por todos os lados.",
                 "Toque em um objeto para selecioná-lo. Escolha acima do viewport se vai editar o objeto inteiro ou vértices, arestas e faces.",
                 "Escolha Mover, Girar ou Escalar na coluna à esquerda e arraste uma alça colorida do gizmo.",
-                "Use o menu Adicionar para criar outras primitivas e o menu Malha para extrudar, inserir, cortar e biselar.",
+                "Use o menu Adicionar para criar outras primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera. O menu Malha extruda, insere, corta, infla, triangula, simetriza e bisela.",
                 "Salve em Arquivo > Salvar. O projeto aparece na aba Arquivo do painel e pode ser reaberto quando quiser."
             ),
             note(
@@ -171,6 +171,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Inserir região: cria um anel apenas na borda externa da seleção de faces.",
                 "Bisel: chanfra as arestas selecionadas no modo Aresta, a borda das faces no modo Face ou a malha inteira quando não há seleção. Tem largura e de 1 a 8 segmentos.",
                 "Girar perfil: revolve a seleção ao redor de X, Y ou Z em um ângulo e número de passos, criando formas como taças, vasos e colunas.",
+                "Criar face: fecha um contorno de vértices ou arestas selecionados com uma face nova, útil para tampar buracos.",
                 "Criar ponte: liga duas faces de mesmo número de vértices com um tubo de quads.",
                 "Cortar com linha: arraste uma linha sobre o objeto ativo para dividir as faces pelo plano que passa pela câmera e pela linha.",
                 "Subdividir: divide as faces selecionadas em partes menores para suavizar ou detalhar.",
@@ -179,8 +180,23 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Suavizar vértices: relaxa os vértices selecionados para reduzir quinas.",
                 "Solidificar malha: dá espessura à superfície selecionada.",
                 "Fundir por distância: junta vértices muito próximos dentro da tolerância informada.",
+                "Inflar ou encolher: move a seleção ao longo das normais. Valores positivos inflam e valores negativos encolhem.",
+                "Triangular faces: divide cada face selecionada com mais de três lados em triângulos.",
+                "Simetrizar em X: corta a malha no plano X zero, descarta o lado negativo e espelha o lado positivo para deixar o modelo simétrico.",
                 "Apagar: remove os elementos selecionados.",
                 "Inverter normais e Recalcular normais para fora: corrigem o lado visível das faces, importante para iluminação e exportação."
+            ),
+            titledSteps(
+                "Operações do menu Objeto",
+                "Aplicar transformação: grava posição, rotação e escala na malha e deixa o objeto com transformação limpa.",
+                "Redimensionar: define as dimensões da malha ativa em X, Y e Z. Use 0 em um eixo para manter o valor atual.",
+                "Origem no centro da geometria: move a origem do objeto para o centro da malha sem mudar o lugar dela na cena.",
+                "Apoiar na grade: desce o objeto até que a parte mais baixa encoste no plano da grade.",
+                "Juntar objetos visíveis: reúne todos os objetos visíveis na malha ativa, mantendo o lugar de cada um na cena.",
+                "Separar partes soltas: transforma cada pedaço desconectado da malha ativa em um objeto próprio."
+            ),
+            paragraph(
+                "O painel Objeto mostra as dimensões atuais da malha ativa, calculadas a partir da caixa que envolve a geometria."
             ),
             paragraph(
                 "Dica de fluxo: comece bloqueando a forma com primitivas e transformações, depois use Extrudar e Inserir para detalhar, e deixe Bisel, Subdividir e Suavizar para o acabamento."

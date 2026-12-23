@@ -105,7 +105,7 @@ struct TransformSession {
   DocumentState base;
 };
 
-enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5 };
+enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8 };
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
 std::vector<Light> DefaultLights();
 
@@ -238,6 +238,16 @@ class Document {
   bool SmoothSelection();
   bool SolidifyMeshOp(float thickness);
   bool MergeByDistance(float tolerance);
+  bool FillFace();
+  bool Symmetrize();
+  bool Inflate(float distance);
+  bool TriangulateFaces();
+  bool JoinVisibleObjects();
+  bool SeparateLooseParts();
+  bool ApplyObjectTransform();
+  bool CenterOriginToGeometry();
+  bool DropToGround();
+  bool SetObjectDimensions(float x, float y, float z);
 
   // Transforms.
   bool BeginTransform(int kind, int axis);

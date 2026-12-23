@@ -27,12 +27,13 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 1.0.2
+## Recursos da versão 1.1.0
 
+- Novidades da 1.1.0: primitivas Círculo, Grade e Icossfera; Criar face, Inflar ou encolher, Triangular faces e Simetrizar em X; menu Objeto com aplicar transformação, redimensionar por dimensões exatas, origem no centro da geometria, apoiar na grade, juntar objetos visíveis e separar partes soltas; dimensões da malha ativa exibidas no painel Objeto.
 - Manual completo integrado em Ajuda > Manual completo, com 14 capítulos para iniciantes: primeiros passos, tela, câmera, seleção, transformação, modelagem, modificadores, cores e materiais, luzes e câmera, importar e exportar, projetos e autosave, atualizações, mouse e caneta, tutorial do primeiro modelo passo a passo e solução de problemas.
 - Exportar PNG limpo: renderização fora da tela, sem grade, gizmo, marcadores de luz, contornos de seleção ou pontos de edição. Opções de tamanho tela, 2x e 4K, fundo escuro ou transparente, vista atual ou câmera da cena, com antialiasing MSAA quando o aparelho suporta.
 - Atualizações pelo próprio aplicativo: consulta o manifesto `caligo-modeler/latest.json` do canal oficial da Kizuri Studio ao abrir e em Ajuda > Atualizações, baixa o APK com verificação SHA-256, confere pacote e assinatura de produção, pede a permissão de instalar aplicativos desconhecidos quando necessário e abre o instalador do Android via FileProvider. Projetos salvos e autosave são mantidos.
-- Versão estável 1.0.2 assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases` com manifesto separado por aplicativo. O workflow de release no repositório de releases compila, confere a assinatura com apksigner e publica o APK e o manifesto do aplicativo.
+- Distribuição estável atual (1.0.2), assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases` com manifesto separado por aplicativo. O workflow de release no repositório de releases compila, confere a assinatura com apksigner e publica o APK e o manifesto do aplicativo.
 - Animação de abertura própria do Caligo Modeler: logotipo horizontal da Kizuri Studio com o selo e o nome, aparece suavemente sobre o fundo escuro, fica na tela e some suavemente revelando o modelador. Toca em toda abertura do aplicativo, não pode ser pulada por toque ou botão voltar e respeita a escala de animação do sistema (0 mostra o quadro final por um instante).
 - Importação de modelos em segundo plano com aviso de progresso em tela cheia, sem congelar a interface.
 - Limites seguros de importação: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo e mantém a cena atual, sem fechar.
@@ -42,14 +43,15 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Autosave protegido: pausado em cenas pesadas e durante importações, limite de 96 MB na recuperação e descarte de autosaves grandes ou corrompidos para o aplicativo nunca travar na tela inicial. Pilha de desfazer limitada em quantidade e memória.
 - Avisos de erro de importação, leitura e gravação em português no núcleo C++, sem encerrar o aplicativo por falta de memória.
 
-- Primitivas: cubo, esfera, cilindro, cone, toro e plano.
+- Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
 - Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
 - Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
-- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos nas arestas selecionadas (modo Aresta), na borda das faces selecionadas (modo Face) ou na malha inteira sem seleção, girar perfil (spin em X, Y ou Z), criar ponte entre duas faces, cortar com linha (bisect arrastando uma linha no viewport), subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, solidificar malha e fundir por distância.
+- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos nas arestas selecionadas (modo Aresta), na borda das faces selecionadas (modo Face) ou na malha inteira sem seleção, girar perfil (spin em X, Y ou Z), criar face a partir de um contorno fechado de vértices ou arestas, criar ponte entre duas faces, cortar com linha (bisect arrastando uma linha no viewport), subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, inflar ou encolher ao longo das normais, triangular faces selecionadas, simetrizar em X, solidificar malha e fundir por distância.
 - Edição proporcional com raio ajustável: mover, girar e escalar puxam os vértices vizinhos com queda suave.
 - Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam hierarquia de nós e materiais PBR.
+- Operações de objeto: aplicar transformação na malha, redimensionar por dimensões exatas em X, Y e Z, mover a origem para o centro da geometria, apoiar na grade, juntar objetos visíveis na malha ativa e separar partes soltas em objetos próprios. O painel Objeto mostra as dimensões atuais da malha ativa.
 - Cena com até 8 luzes dinâmicas: luz de ponto, luz do sol e spotlight, com cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade. Marcadores de luz e câmera aparecem no viewport.
 - Câmera da cena: salve a vista atual como câmera, volte para ela quando quiser e ajuste abertura, distância e ângulos.
 - Exportação de PNG renderizado para Downloads/CaligoModeler, sem elementos de interface e com fundo opcional transparente.

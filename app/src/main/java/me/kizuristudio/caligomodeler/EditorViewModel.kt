@@ -1023,6 +1023,86 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun fillFace(): Boolean {
+        return report(
+            NativeBridge.fillFace(handle),
+            "Face criada",
+            "Selecione um contorno fechado de vértices ou arestas"
+        )
+    }
+
+    fun symmetrize(): Boolean {
+        return report(
+            NativeBridge.symmetrizeMesh(handle),
+            "Malha simetrizada em X",
+            "Não foi possível simetrizar a malha"
+        )
+    }
+
+    fun inflate(distance: Float): Boolean {
+        return report(
+            NativeBridge.inflateSelection(handle, distance),
+            "Superfície inflada em ${formatValue(distance)}",
+            "Selecione vértices, arestas ou faces para inflar"
+        )
+    }
+
+    fun triangulateFaces(): Boolean {
+        return report(
+            NativeBridge.triangulateFaces(handle),
+            "Faces trianguladas",
+            "Selecione faces com mais de três lados"
+        )
+    }
+
+    fun joinVisibleObjects(): Boolean {
+        return report(
+            NativeBridge.joinObjects(handle),
+            "Objetos visíveis juntados",
+            "Não há outros objetos visíveis para juntar"
+        )
+    }
+
+    fun separateLooseParts(): Boolean {
+        return report(
+            NativeBridge.separateLooseParts(handle),
+            "Partes soltas separadas",
+            "A malha ativa não tem partes soltas"
+        )
+    }
+
+    fun applyObjectTransform(): Boolean {
+        return report(
+            NativeBridge.applyObjectTransform(handle),
+            "Transformação aplicada à malha",
+            "A transformação já está limpa"
+        )
+    }
+
+    fun centerOrigin(): Boolean {
+        return report(
+            NativeBridge.centerOrigin(handle),
+            "Origem movida para o centro da geometria",
+            "A origem já está no centro da geometria"
+        )
+    }
+
+    fun dropToGround(): Boolean {
+        return report(
+            NativeBridge.dropToGround(handle),
+            "Objeto apoiado na grade",
+            "O objeto já está apoiado na grade"
+        )
+    }
+
+    fun setObjectDimensions(x: Float, y: Float, z: Float): Boolean {
+        return report(
+            NativeBridge.setObjectDimensions(handle, x, y, z),
+            "Dimensões definidas",
+            "Informe ao menos uma dimensão maior que zero"
+        )
+    }
+
     fun toggleProportional() {
         if (scene.mode == MODE_OBJECT) {
             showMessage("Edição proporcional funciona nos modos de malha")

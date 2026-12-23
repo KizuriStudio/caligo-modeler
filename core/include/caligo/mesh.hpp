@@ -63,6 +63,9 @@ Mesh MakeCylinder(float radius = 0.5f, float height = 1.0f, int segments = 32);
 Mesh MakeSphere(float radius = 0.5f, int segments = 32, int rings = 16);
 Mesh MakeCone(float radius = 0.5f, float height = 1.0f, int segments = 32);
 Mesh MakeTorus(float majorRadius = 0.35f, float minorRadius = 0.15f, int majorSegments = 32, int minorSegments = 16);
+Mesh MakeCircle(float radius = 0.5f, int segments = 32);
+Mesh MakeGrid(float width = 2.0f, float depth = 2.0f, int divisions = 8);
+Mesh MakeIcosphere(float radius = 0.5f, int subdivisions = 1);
 
 struct Aabb {
   Vec3 min{0.0f, 0.0f, 0.0f};

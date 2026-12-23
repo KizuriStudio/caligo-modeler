@@ -392,6 +392,23 @@ private fun ObjectProperties(vm: EditorViewModel) {
             modifier = Modifier.weight(1f)
         )
     }
+    Spacer(Modifier.height(5.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = "Dimensões",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            fontSize = 9.5.sp
+        )
+        Spacer(Modifier.weight(1f))
+        val dims = vm.scene.dims
+        Text(
+            text = "${formatDecimal(dims.getOrElse(0) { 0f }, 2)} × ${formatDecimal(dims.getOrElse(1) { 0f }, 2)} × ${formatDecimal(dims.getOrElse(2) { 0f }, 2)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.PaperDim,
+            fontSize = 9.5.sp
+        )
+    }
     Spacer(Modifier.height(10.dp))
     FieldLabel("Sombreamento")
     Spacer(Modifier.height(4.dp))

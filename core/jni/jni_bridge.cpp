@@ -403,6 +403,56 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_merge
   return Get(handle)->MergeByDistance(tolerance) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_fillFace(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->FillFace() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_symmetrizeMesh(JNIEnv*, jobject,
+                                                                                          jlong handle) {
+  return Get(handle)->Symmetrize() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_inflateSelection(JNIEnv*, jobject,
+                                                                                            jlong handle,
+                                                                                            jfloat distance) {
+  return Get(handle)->Inflate(distance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_triangulateFaces(JNIEnv*, jobject,
+                                                                                            jlong handle) {
+  return Get(handle)->TriangulateFaces() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_joinObjects(JNIEnv*, jobject,
+                                                                                       jlong handle) {
+  return Get(handle)->JoinVisibleObjects() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_separateLooseParts(JNIEnv*, jobject,
+                                                                                              jlong handle) {
+  return Get(handle)->SeparateLooseParts() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_applyObjectTransform(JNIEnv*, jobject,
+                                                                                                jlong handle) {
+  return Get(handle)->ApplyObjectTransform() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_centerOrigin(JNIEnv*, jobject,
+                                                                                        jlong handle) {
+  return Get(handle)->CenterOriginToGeometry() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_dropToGround(JNIEnv*, jobject,
+                                                                                        jlong handle) {
+  return Get(handle)->DropToGround() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectDimensions(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jfloat z) {
+  return Get(handle)->SetObjectDimensions(x, y, z) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setProportional(JNIEnv*, jobject, jlong handle,
                                                                                       jboolean on, jfloat radius) {
   Get(handle)->SetProportional(on == JNI_TRUE, radius);

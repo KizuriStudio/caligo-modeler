@@ -44,6 +44,12 @@ bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, b
 bool RecalculateNormals(Mesh& mesh);
 bool BisectMesh(Mesh& mesh, Selection& sel, const Vec3& planePoint, const Vec3& planeNormal);
 
+// Fill, inflate, triangulate and symmetrize.
+bool FillSelectedFace(Mesh& mesh, Selection& sel, SelectionMode mode, int* outFace = nullptr);
+bool InflateSelection(Mesh& mesh, Selection& sel, SelectionMode mode, float distance);
+bool TriangulateSelectedFaces(Mesh& mesh, Selection& sel);
+bool SymmetrizeMesh(Mesh& mesh, int axis);
+
 // Any mesh mode.
 bool MergeSelected(Mesh& mesh, Selection& sel, SelectionMode mode, int* outVertex);
 bool DeleteSelected(Mesh& mesh, Selection& sel, SelectionMode mode);

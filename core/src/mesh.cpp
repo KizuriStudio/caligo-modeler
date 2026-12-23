@@ -397,4 +397,90 @@ Mesh MakeTorus(float majorRadius, float minorRadius, int majorSegments, int mino
   return m;
 }
 
+Mesh MakeCircle(float radius, int segments) {
+  Mesh m;
+  segments = ClampInt(segments, 3, 256);
+  m.positions.reserve(segments);
+  for (int i = 0; i < segments; ++i) {
+    const float a = 2.0f * kPi * static_cast<float>(i) / static_cast<float>(segments);
+    m.positions.push_back({radius * std::cos(a), 0.0f, radius * std::sin(a)});
+  }
+  Face face;
+  face.v.reserve(segments);
+  for (int i = segments - 1; i >= 0; --i) face.v.push_back(i);
+  m.faces.push_back(std::move(face));
+  return m;
+}
+
+Mesh MakeGrid(float width, float depth, int divisions) {
+  Mesh m;
+  divisions = ClampInt(divisions, 1, 128);
+  const float hw = width * 0.5f;
+  const float hd = depth * 0.5f;
+  const int row = divisions + 1;
+  m.positions.reserve(static_cast<size_t>(row) * static_cast<size_t>(row));
+  for (int r = 0; r < row; ++r) {
+    const float z = hd - depth * static_cast<float>(r) / static_cast<float>(divisions);
+    for (int c = 0; c < row; ++c) {
+      const float x = -hw + width * static_cast<float>(c) / static_cast<float>(divisions);
+      m.positions.push_back({x, 0.0f, z});
+    }
+  }
+  auto idx = [row](int r, int c) { return r * row + c; };
+  m.faces.reserve(static_cast<size_t>(divisions) * static_cast<size_t>(divisions));
+  for (int r = 0; r < divisions; ++r) {
+    for (int c = 0; c < divisions; ++c) {
+      m.faces.push_back({{idx(r, c), idx(r, c + 1), idx(r + 1, c + 1), idx(r + 1, c)}});
+    }
+  }
+  return m;
+}
+
+Mesh MakeIcosphere(float radius, int subdivisions) {
+  Mesh m;
+  subdivisions = ClampInt(subdivisions, 0, 3);
+  const float t = (1.0f + std::sqrt(5.0f)) * 0.5f;
+  std::vector<Vec3> verts = {
+      {-1.0f, t, 0.0f},  {1.0f, t, 0.0f},   {-1.0f, -t, 0.0f},  {1.0f, -t, 0.0f},
+      {0.0f, -1.0f, t},  {0.0f, 1.0f, t},   {0.0f, -1.0f, -t},  {0.0f, 1.0f, -t},
+      {t, 0.0f, -1.0f},  {t, 0.0f, 1.0f},   {-t, 0.0f, -1.0f},  {-t, 0.0f, 1.0f},
+  };
+  for (Vec3& p : verts) p = Normalize(p);
+  std::vector<std::array<int, 3>> tris = {
+      {0, 11, 5}, {0, 5, 1},   {0, 1, 7},   {0, 7, 10},  {0, 10, 11},
+      {1, 5, 9},  {5, 11, 4},  {11, 10, 2}, {10, 7, 6},  {7, 1, 8},
+      {3, 9, 4},  {3, 4, 2},   {3, 2, 6},   {3, 6, 8},   {3, 8, 9},
+      {4, 9, 5},  {2, 4, 11},  {6, 2, 10},  {8, 6, 7},   {9, 8, 1},
+  };
+  for (int level = 0; level < subdivisions; ++level) {
+    std::unordered_map<uint64_t, int> cache;
+    auto midpoint = [&](int a, int b) -> int {
+      const uint64_t key = EdgeKey(a, b);
+      const auto it = cache.find(key);
+      if (it != cache.end()) return it->second;
+      const int id = static_cast<int>(verts.size());
+      verts.push_back(Normalize((verts[a] + verts[b]) * 0.5f));
+      cache.emplace(key, id);
+      return id;
+    };
+    std::vector<std::array<int, 3>> next;
+    next.reserve(tris.size() * 4);
+    for (const auto& tri : tris) {
+      const int a = midpoint(tri[0], tri[1]);
+      const int b = midpoint(tri[1], tri[2]);
+      const int c = midpoint(tri[2], tri[0]);
+      next.push_back({tri[0], a, c});
+      next.push_back({tri[1], b, a});
+      next.push_back({tri[2], c, b});
+      next.push_back({a, b, c});
+    }
+    tris.swap(next);
+  }
+  m.positions.reserve(verts.size());
+  for (const Vec3& p : verts) m.positions.push_back({p.x * radius, p.y * radius + radius, p.z * radius});
+  m.faces.reserve(tris.size());
+  for (const auto& tri : tris) m.faces.push_back({{tri[0], tri[1], tri[2]}});
+  return m;
+}
+
 }  // namespace caligo
