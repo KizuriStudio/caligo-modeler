@@ -422,7 +422,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 initial = vm.proportionalRadius,
                 range = 0.1f..10f,
                 onConfirm = { value ->
-                    vm.setProportionalRadius(value)
+                    vm.applyProportionalRadius(value)
                     opDialog = null
                 },
                 onDismiss = { opDialog = null }

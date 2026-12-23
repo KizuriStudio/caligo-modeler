@@ -723,7 +723,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    fun setProportionalRadius(value: Float) {
+    fun applyProportionalRadius(value: Float) {
         proportionalRadius = value.coerceIn(0.1f, 10f)
         NativeBridge.setProportional(handle, proportionalEnabled, proportionalRadius)
     }
