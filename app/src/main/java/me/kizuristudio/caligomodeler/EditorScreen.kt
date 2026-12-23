@@ -88,6 +88,8 @@ fun EditorScreen(vm: EditorViewModel) {
     var marquee by remember { mutableStateOf<MarqueeRect?>(null) }
     var showAbout by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
+    var showManual by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
     var opDialog by remember { mutableStateOf<ValueOp?>(null) }
     var transformDialog by remember { mutableStateOf(false) }
@@ -135,6 +137,11 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
 
+    val openUpdates: () -> Unit = {
+        showUpdate = true
+        vm.checkForUpdates(false)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -147,6 +154,8 @@ fun EditorScreen(vm: EditorViewModel) {
                 onImport = { importLauncher.launch(arrayOf("*/*")) },
                 onAbout = { showAbout = true },
                 onHelp = { showHelp = true },
+                onManual = { showManual = true },
+                onUpdates = openUpdates,
                 onOpenOp = { opDialog = it }
             )
             HDivider()
@@ -335,6 +344,8 @@ fun EditorScreen(vm: EditorViewModel) {
                                 onImport = { importLauncher.launch(arrayOf("*/*")) },
                                 onAbout = { showAbout = true },
                                 onHelp = { showHelp = true },
+                                onManual = { showManual = true },
+                                onUpdates = openUpdates,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f - safeSplit)
@@ -357,16 +368,29 @@ fun EditorScreen(vm: EditorViewModel) {
                 onFinished = {
                     showSplash = false
                     vm.consumeStartupMessage()?.let { vm.showMessage(it) }
+                    vm.checkForUpdates(silent = true)
                 }
             )
         }
     }
 
     if (showAbout) {
-        AboutDialog(onDismiss = { showAbout = false })
+        AboutDialog(
+            onDismiss = { showAbout = false },
+            onUpdates = {
+                showAbout = false
+                openUpdates()
+            }
+        )
     }
     if (showHelp) {
         HelpDialog(onDismiss = { showHelp = false })
+    }
+    if (showManual) {
+        ManualDialog(onDismiss = { showManual = false })
+    }
+    if (showUpdate) {
+        UpdateDialog(vm = vm, onDismiss = { showUpdate = false })
     }
     if (confirmNew) {
         KzAlert(
@@ -711,6 +735,8 @@ private fun MenuBar(
     onImport: () -> Unit,
     onAbout: () -> Unit,
     onHelp: () -> Unit,
+    onManual: () -> Unit,
+    onUpdates: () -> Unit,
     onOpenOp: (ValueOp) -> Unit
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
@@ -924,7 +950,9 @@ private fun MenuBar(
                 onDismissRequest = { close() },
                 modifier = Modifier.background(Kz.Panel)
             ) {
+                MenuAction("Manual completo", onClick = { close(); onManual() })
                 MenuAction("Guia rápido", onClick = { close(); onHelp() })
+                MenuAction("Atualizações...", onClick = { close(); onUpdates() })
                 MenuAction("Sobre o Caligo Modeler", onClick = { close(); onAbout() })
             }
         }
@@ -1732,7 +1760,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.11.0-dev",
+            text = "Caligo Modeler ${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

@@ -2,6 +2,7 @@ package me.kizuristudio.caligomodeler
 
 import android.app.Application
 import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -10,14 +11,19 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.ByteBuffer
+import java.security.MessageDigest
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -83,6 +89,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var importState by mutableStateOf<String?>(null)
         private set
     var heavyScene by mutableStateOf(false)
+        private set
+    var update by mutableStateOf(UpdateUi())
         private set
 
     private var geometryVersion = 0
@@ -1496,6 +1504,195 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }.start()
     }
 
+    fun checkForUpdates(silent: Boolean = false) {
+        if (update.checking || update.downloading) return
+        update = update.copy(checking = true, error = null, status = "Verificando atualizações...")
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread {
+            var info: UpdateInfo? = null
+            var failure: String? = null
+            try {
+                val conn = (URL(UPDATE_MANIFEST_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "CaligoModeler/${BuildConfig.VERSION_NAME}")
+                    setRequestProperty("Accept", "application/json")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+                    val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                        val sb = StringBuilder()
+                        val buf = CharArray(4096)
+                        while (true) {
+                            val n = reader.read(buf)
+                            if (n < 0) break
+                            sb.append(buf, 0, n)
+                            if (sb.length > 65536) throw IllegalStateException("Resposta grande demais")
+                        }
+                        sb.toString()
+                    }
+                    info = parseUpdateJson(text)
+                    if (info == null) failure = "Resposta do servidor inválida"
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                failure = e.message ?: "sem conexão"
+            }
+            mainHandler.post {
+                val result = info
+                if (result == null) {
+                    update = update.copy(
+                        checking = false,
+                        checked = !silent,
+                        status = if (silent) "" else update.status,
+                        error = if (silent) null else "Não foi possível verificar atualizações: ${failure ?: "sem conexão"}"
+                    )
+                } else {
+                    val newer = result.versionCode > BuildConfig.VERSION_CODE
+                    update = update.copy(
+                        checking = false,
+                        checked = true,
+                        available = if (newer) result else null,
+                        status = if (newer) "Atualização ${result.versionName} disponível" else "Você está na versão mais recente",
+                        error = null
+                    )
+                    if (newer && silent) {
+                        showMessage("Atualização ${result.versionName} disponível em Ajuda > Atualizações")
+                    }
+                }
+            }
+        }.start()
+    }
+
+    fun downloadAndInstallUpdate() {
+        val info = update.available ?: return
+        if (update.downloading) return
+        val app = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
+            update = update.copy(
+                error = "Permita instalar aplicativos desconhecidos para o Caligo Modeler e toque em Baixar e instalar novamente."
+            )
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                    data = Uri.parse("package:${app.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                app.startActivity(intent)
+            } catch (e: Exception) {
+                update = update.copy(
+                    error = "Abra as configurações do Android e permita instalar apps desconhecidos para o Caligo Modeler."
+                )
+            }
+            return
+        }
+        update = update.copy(downloading = true, progress = 0f, error = null, status = "Baixando ${info.versionName}...")
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread {
+            var file: File? = null
+            var failure: String? = null
+            try {
+                val dir = File(app.cacheDir, "update")
+                if (!dir.exists()) dir.mkdirs()
+                dir.listFiles()?.forEach { old ->
+                    if (old.isFile && old.name.endsWith(".apk")) old.delete()
+                }
+                val safeVersion = sanitizeName(info.versionName).ifEmpty { "update" }
+                val target = File(dir, "CaligoModeler-$safeVersion.apk")
+                val conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 30000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "CaligoModeler/${BuildConfig.VERSION_NAME}")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) throw IllegalStateException("HTTP ${conn.responseCode}")
+                    val total = conn.contentLengthLong
+                    if (total > MAX_IMPORT_BYTES) throw IllegalStateException("Arquivo de atualização grande demais")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var copied = 0L
+                    var lastReport = 0L
+                    conn.inputStream.use { input ->
+                        target.outputStream().use { output ->
+                            val buffer = ByteArray(128 * 1024)
+                            while (true) {
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                copied += n
+                                if (copied > MAX_IMPORT_BYTES) throw IllegalStateException("Arquivo de atualização grande demais")
+                                output.write(buffer, 0, n)
+                                digest.update(buffer, 0, n)
+                                if (copied - lastReport >= 512L * 1024L || copied == total) {
+                                    lastReport = copied
+                                    val progress = if (total > 0L) {
+                                        (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        -1f
+                                    }
+                                    mainHandler.post {
+                                        if (update.downloading) {
+                                            update = update.copy(progress = progress)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (copied <= 0L) throw IllegalStateException("Download vazio")
+                    if (info.sha256.isNotBlank()) {
+                        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (!actual.equals(info.sha256, ignoreCase = true)) {
+                            target.delete()
+                            throw IllegalStateException("O arquivo baixado não confere com a verificação de integridade")
+                        }
+                    }
+                    file = target
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                failure = e.message ?: "erro desconhecido"
+            }
+            mainHandler.post {
+                val downloaded = file
+                if (downloaded != null) {
+                    update = update.copy(
+                        downloading = false,
+                        progress = 1f,
+                        status = "Download concluído",
+                        error = null
+                    )
+                    installApk(downloaded)
+                } else {
+                    update = update.copy(
+                        downloading = false,
+                        progress = 0f,
+                        status = "",
+                        error = "Falha ao baixar: ${failure ?: "erro desconhecido"}"
+                    )
+                }
+            }
+        }.start()
+    }
+
+    private fun installApk(file: File) {
+        val app = getApplication<Application>()
+        try {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+            update = update.copy(status = "Confirme a instalação na tela do sistema")
+        } catch (e: Exception) {
+            update = update.copy(
+                error = "Não foi possível abrir o instalador: ${e.message ?: "erro desconhecido"}"
+            )
+        }
+    }
+
     fun onboardingDone(): Boolean {
         return getApplication<Application>()
             .getSharedPreferences("caligo_prefs", 0)
@@ -1513,6 +1710,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     companion object {
         private const val MAX_IMPORT_BYTES = 384L * 1024L * 1024L
         private const val MAX_AUTOSAVE_BYTES = 96L * 1024L * 1024L
+        private const val UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/KizuriStudio/releases/main/latest.json"
 
         fun formatValue(value: Float): String {
             val rounded = Math.round(value * 100f) / 100f

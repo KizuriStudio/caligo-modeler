@@ -263,6 +263,8 @@ fun PropertiesPanel(
     onImport: () -> Unit,
     onAbout: () -> Unit,
     onHelp: () -> Unit,
+    onManual: () -> Unit,
+    onUpdates: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tab by remember { mutableStateOf(PropTab.OBJECT) }
@@ -293,7 +295,7 @@ fun PropertiesPanel(
                     PropTab.OBJECT -> ObjectProperties(vm)
                     PropTab.MODIFIERS -> ModifierProperties(vm)
                     PropTab.SCENE -> SceneProperties(vm)
-                    PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp)
+                    PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates)
                 }
             }
         }
@@ -1205,7 +1207,14 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
 }
 
 @Composable
-private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: () -> Unit, onHelp: () -> Unit) {
+private fun FileProperties(
+    vm: EditorViewModel,
+    onImport: () -> Unit,
+    onAbout: () -> Unit,
+    onHelp: () -> Unit,
+    onManual: () -> Unit,
+    onUpdates: () -> Unit
+) {
     var nameText by remember(vm.scene.name) { mutableStateOf(vm.scene.name) }
     var confirmNew by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<ProjectInfo?>(null) }
@@ -1361,6 +1370,21 @@ private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: (
             text = "Sobre",
             onClick = onAbout,
             icon = KIconKind.Info,
+            modifier = Modifier.weight(1f)
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Manual completo",
+            onClick = onManual,
+            icon = KIconKind.Info,
+            modifier = Modifier.weight(1f)
+        )
+        FlatButton(
+            text = "Atualizações",
+            onClick = onUpdates,
+            icon = KIconKind.Frame,
             modifier = Modifier.weight(1f)
         )
     }
@@ -1882,6 +1906,11 @@ fun HelpDialog(onDismiss: () -> Unit) {
                             "Para recomeçar do zero: Arquivo > Novo projeto. O projeto atual pode ser salvo antes."
                         )
                     )
+                    Text(
+                        text = "Para o passo a passo completo, com tutorial e todos os comandos, abra Ajuda > Manual completo.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Kz.Ember
+                    )
                 }
                 HDivider()
                 Row(
@@ -1898,7 +1927,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
-fun AboutDialog(onDismiss: () -> Unit) {
+fun AboutDialog(onDismiss: () -> Unit, onUpdates: (() -> Unit)? = null) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = FlatShape,
@@ -1923,7 +1952,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.11.0-dev",
+                        text = "Caligo Modeler ${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )
@@ -1935,7 +1964,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, corte por linha, loop cut, modificadores não destrutivos incluindo Booleano, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e imagem do viewport.",
+                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, corte por linha, loop cut, modificadores não destrutivos incluindo Booleano, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e imagem do viewport, manual completo integrado e atualizações pelo próprio aplicativo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.PaperDim
                     )
@@ -1947,7 +1976,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Software proprietário da Kizuri Studio. Site: kizuri-studio.me. O aplicativo não coleta dados pessoais e funciona sem conexão.",
+                        text = "Software proprietário da Kizuri Studio. Site: kizuri-studio.me. O aplicativo não coleta dados pessoais e funciona sem conexão; a verificação de atualizações acessa apenas o canal oficial de releases da Kizuri Studio.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.PaperDim
                     )
@@ -1959,6 +1988,10 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .padding(10.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
+                    if (onUpdates != null) {
+                        FlatButton(text = "Verificar atualizações", onClick = onUpdates, icon = KIconKind.Frame)
+                        Spacer(Modifier.width(6.dp))
+                    }
                     FlatButton(text = "Fechar", onClick = onDismiss)
                 }
             }

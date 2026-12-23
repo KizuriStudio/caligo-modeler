@@ -13,8 +13,8 @@ android {
         applicationId = "me.kizuristudio.caligomodeler"
         minSdk = 26
         targetSdk = 34
-        versionCode = 11
-        versionName = "0.11.0-dev"
+        versionCode = (System.getenv("CALIGO_VERSION_CODE") ?: "12").toInt()
+        versionName = System.getenv("CALIGO_VERSION_NAME") ?: "1.0.0-dev"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
@@ -28,7 +28,12 @@ android {
 
     signingConfigs {
         create("release") {
-            val storePath = System.getenv("CALIGO_KEYSTORE_PATH") ?: "../keystore/debug.keystore"
+            val production = System.getenv("CALIGO_REQUIRE_PRODUCTION_SIGNING") == "true"
+            val envStore = System.getenv("CALIGO_KEYSTORE_PATH")
+            if (production && envStore.isNullOrBlank()) {
+                error("CALIGO_KEYSTORE_PATH é obrigatório para builds de produção")
+            }
+            val storePath = envStore ?: "../keystore/debug.keystore"
             storeFile = file(storePath)
             storePassword = System.getenv("CALIGO_KEYSTORE_PASSWORD") ?: "android"
             keyAlias = System.getenv("CALIGO_KEY_ALIAS") ?: "androiddebugkey"
@@ -56,6 +61,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

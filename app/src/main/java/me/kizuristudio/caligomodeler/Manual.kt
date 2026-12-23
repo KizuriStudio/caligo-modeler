@@ -1,0 +1,630 @@
+package me.kizuristudio.caligomodeler
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+
+sealed class ManualBlock {
+    data class Paragraph(val text: String) : ManualBlock()
+    data class Steps(val title: String? = null, val items: List<String>) : ManualBlock()
+    data class Bullets(val items: List<String>) : ManualBlock()
+    data class Note(val text: String) : ManualBlock()
+    data class Shortcut(val rows: List<Pair<String, String>>) : ManualBlock()
+}
+
+data class ManualChapter(
+    val title: String,
+    val summary: String,
+    val blocks: List<ManualBlock>
+)
+
+private fun paragraph(text: String) = ManualBlock.Paragraph(text)
+private fun steps(vararg items: String) = ManualBlock.Steps(items = items.toList())
+private fun steps(title: String, vararg items: String) = ManualBlock.Steps(title = title, items = items.toList())
+private fun bullets(vararg items: String) = ManualBlock.Bullets(items = items.toList())
+private fun note(text: String) = ManualBlock.Note(text)
+private fun shortcut(vararg rows: Pair<String, String>) = ManualBlock.Shortcut(rows = rows.toList())
+
+val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
+    ManualChapter(
+        title = "Primeiros passos",
+        summary = "O que é o Caligo Modeler e como dar os primeiros passos.",
+        blocks = listOf(
+            paragraph(
+                "O Caligo Modeler é um modelador 3D poligonal para Android, feito para trabalhar em modo paisagem com a lógica de um modelador de computador: você cria primitivas, edita vértices, arestas e faces, aplica modificadores, ilumina a cena e exporta o resultado."
+            ),
+            paragraph(
+                "Ao abrir o aplicativo, a cena começa com um cubo. O projeto fica no aparelho e o trabalho não salvo é gravado automaticamente com segurança. Você pode fechar o aplicativo e continuar depois."
+            ),
+            steps(
+                "Seu primeiro contato em cinco passos",
+                "Gire a cena arrastando um dedo fora do gizmo e aproxime com dois dedos para enxergar o cubo por todos os lados.",
+                "Toque em um objeto para selecioná-lo. Escolha acima do viewport se vai editar o objeto inteiro ou vértices, arestas e faces.",
+                "Escolha Mover, Girar ou Escalar na coluna à esquerda e arraste uma alça colorida do gizmo.",
+                "Use o menu Adicionar para criar outras primitivas e o menu Malha para extrudar, inserir, cortar e biselar.",
+                "Salve em Arquivo > Salvar. O projeto aparece na aba Arquivo do painel e pode ser reaberto quando quiser."
+            ),
+            note(
+                "Se você nunca modelou em 3D, faça o capítulo Primeiro modelo passo a passo antes de explorar todas as ferramentas. Ele mostra um fluxo completo do cubo até a exportação."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Conhecendo a tela",
+        summary = "Menus, ferramentas, viewport, painel lateral e barra de status.",
+        blocks = listOf(
+            bullets(
+                "Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha, Objeto, Cena e Ajuda.",
+                "Coluna de ferramentas à esquerda do viewport: Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
+                "Viewport central: é a área 3D onde você vê, seleciona e manipula a cena. No topo ficam o seletor de modo e as opções da ferramenta ativa.",
+                "Canto superior direito do viewport: gizmo de navegação com os eixos X, Y e Z e botões redondos de aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva e ortográfica.",
+                "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena e Arquivo. Arraste a divisória para redimensionar ou recolher o painel.",
+                "Barra de status inferior: dica da ferramenta ativa, contagem de vértices, arestas, faces e triângulos e a versão instalada."
+            ),
+            paragraph(
+                "As contagens no canto inferior esquerdo do viewport mostram V de vértices, A de arestas, F de faces e T de triângulos. Elas ajudam a perceber o peso da malha antes de subdividir ou importar arquivos grandes."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Câmera e navegação",
+        summary = "Orbitar, deslocar, aproximar e usar as vistas prontas.",
+        blocks = listOf(
+            bullets(
+                "Um dedo fora do gizmo: orbita a câmera ao redor do ponto de foco.",
+                "Dois dedos: deslocam a vista e pinçam para aproximar ou afastar.",
+                "Toque em uma bolinha X, Y ou Z do gizmo de navegação para alinhar a vista àquele eixo. Toque na bolinha oposta para ver o outro lado. Arraste sobre o gizmo para orbitar.",
+                "Botões redondos abaixo do gizmo: aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar entre perspectiva e ortográfica.",
+                "Menu Visualizar: vistas Perspectiva, Topo, Frente, Costas, Lado direito, Lado esquerdo e Base, além de enquadrar tudo, enquadrar seleção e controlar a câmera da cena."
+            ),
+            paragraph(
+                "Enquadrar tudo é útil quando um modelo importado parece pequeno ou fora da tela. Enquadrar seleção aproxima apenas o objeto ou os elementos selecionados."
+            ),
+            note(
+                "A câmera da cena é diferente da câmera de visualização. Use Visualizar > Usar vista atual como câmera para guardar o ângulo bonito e Visualizar > Ir para câmera da cena para voltar a ele quando quiser."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Seleção",
+        summary = "Modos de seleção, caixa, operações de seleção e atalhos do menu Editar.",
+        blocks = listOf(
+            paragraph(
+                "Acima do viewport fica o seletor de modo: Objeto, Vértice, Aresta e Face. No modo Objeto você move a peça inteira. Nos modos de malha você edita partes do objeto ativo."
+            ),
+            bullets(
+                "Com a ferramenta Selecionar, toque em um elemento para selecioná-lo.",
+                "Ative Caixa na coluna de ferramentas para arrastar um retângulo e marcar vários elementos de uma vez.",
+                "O botão Substituir, Somar ou Subtrair define se cada toque ou caixa troca, adiciona ou remove da seleção.",
+                "Menu Editar: Selecionar tudo, Limpar seleção, Inverter seleção, Selecionar encadeado, Expandir seleção, Encolher seleção, Loop de arestas e Anel de arestas.",
+                "Na lista Cena, toque em um objeto para ativá-lo. Toque e segure para abrir o menu de contexto com duplicar, ocultar, aplicar modificadores e apagar."
+            ),
+            paragraph(
+                "Selecionar encadeado pega todos os elementos conectados ao que está selecionado. Expandir e encolher crescem ou diminuem a seleção pelos vizinhos. Loop e anel de arestas funcionam no modo Aresta e ajudam a marcar faixas inteiras de uma malha."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Transformar",
+        summary = "Mover, girar, escalar, gizmo, snap, valor exato e edição proporcional.",
+        blocks = listOf(
+            bullets(
+                "Escolha Mover, Girar ou Escalar na coluna à esquerda e arraste uma alça colorida do gizmo para trabalhar em um eixo só.",
+                "As cores seguem o padrão dos modeladores: vermelho para X, verde para Y e azul para Z.",
+                "O cubo branco no centro do Escalar aumenta ou reduz tudo proporcionalmente, em todos os eixos.",
+                "O círculo central do Mover desloca no plano da tela e o anel externo do Girar gira livre.",
+                "O botão Valor abre a entrada numérica exata para a operação atual.",
+                "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport."
+            ),
+            paragraph(
+                "No painel Objeto, os campos de Posição, Rotação (em graus) e Escala também podem ser digitados diretamente. Use isso quando precisar de um número exato."
+            ),
+            paragraph(
+                "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave. O botão R ajusta o raio de influência. A edição proporcional é ótima para curvar superfícies e arredondar formas."
+            ),
+            note(
+                "O gizmo só aparece nas ferramentas Mover, Girar e Escalar, com um objeto visível selecionado. Se ele sumir, confira a ferramenta ativa e a seleção."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Modelagem de malha",
+        summary = "Todas as operações do menu Malha explicadas em linguagem simples.",
+        blocks = listOf(
+            paragraph(
+                "As operações de malha trabalham sobre o objeto ativo e os elementos selecionados no modo correspondente. Quase tudo pode ser desfeito em Editar > Desfazer."
+            ),
+            steps(
+                "Operações principais",
+                "Extrudar: empurra faces ou arestas selecionadas ao longo da normal, criando volume novo.",
+                "Extrudar individual: cada face selecionada sobe na própria normal, separada das vizinhas.",
+                "Inserir face: cria um anel interno nas faces selecionadas, útil para dar bordas e painéis.",
+                "Inserir região: cria um anel apenas na borda externa da seleção de faces.",
+                "Bisel: chanfra as arestas selecionadas no modo Aresta, a borda das faces no modo Face ou a malha inteira quando não há seleção. Tem largura e de 1 a 8 segmentos.",
+                "Girar perfil: revolve a seleção ao redor de X, Y ou Z em um ângulo e número de passos, criando formas como taças, vasos e colunas.",
+                "Criar ponte: liga duas faces de mesmo número de vértices com um tubo de quads.",
+                "Cortar com linha: arraste uma linha sobre o objeto ativo para dividir as faces pelo plano que passa pela câmera e pela linha.",
+                "Subdividir: divide as faces selecionadas em partes menores para suavizar ou detalhar.",
+                "Loop cut: toque em uma aresta para inserir um corte paralelo ao redor da malha.",
+                "Mesclar e Dissolver: juntam elementos selecionados removendo geometria interna desnecessária.",
+                "Suavizar vértices: relaxa os vértices selecionados para reduzir quinas.",
+                "Solidificar malha: dá espessura à superfície selecionada.",
+                "Fundir por distância: junta vértices muito próximos dentro da tolerância informada.",
+                "Apagar: remove os elementos selecionados.",
+                "Inverter normais e Recalcular normais para fora: corrigem o lado visível das faces, importante para iluminação e exportação."
+            ),
+            paragraph(
+                "Dica de fluxo: comece bloqueando a forma com primitivas e transformações, depois use Extrudar e Inserir para detalhar, e deixe Bisel, Subdividir e Suavizar para o acabamento."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Modificadores",
+        summary = "Pilha não destrutiva, reordenação e aplicação.",
+        blocks = listOf(
+            paragraph(
+                "Os modificadores ficam na aba Modificadores do painel e alteram o resultado sem apagar a malha original. Você pode ativar, desativar, reordenar e remover até decidir aplicar."
+            ),
+            bullets(
+                "Espelho: reflete o objeto em um dos eixos, com opção de cortar no plano para não duplicar a parte central.",
+                "Array: repete o objeto em linha ao longo de um eixo, com quantidade e deslocamento.",
+                "Subdivisão: suaviza a malha com Catmull-Clark em níveis de 1 a 4.",
+                "Solidificar: dá espessura à superfície do objeto.",
+                "Triangular: transforma as faces em triângulos para exportação ou acabamento.",
+                "Bisel: chanfra as arestas do objeto inteiro com largura e segmentos.",
+                "Booleano: combina o objeto ativo com outro objeto da cena por união, diferença ou interseção, respeitando a transformação do alvo."
+            ),
+            paragraph(
+                "Na pilha, as setas mudam a ordem em que os modificadores são calculados, o quadrado liga e desliga cada um e Aplicar todos grava o resultado na malha de uma vez."
+            ),
+            note(
+                "Se um Booleano ficar sem efeito, escolha o objeto alvo no painel do modificador. Se o alvo for apagado, o modificador é desligado automaticamente."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Cores e materiais",
+        summary = "Cor por objeto, seletor HSV, rugosidade, metalicidade e sombreamento.",
+        blocks = listOf(
+            paragraph(
+                "Cada objeto tem cor própria, rugosidade, metalicidade e modo de sombreamento. Ajuste tudo na aba Objeto do painel de propriedades."
+            ),
+            bullets(
+                "O seletor de cor tem roda de matiz e saturação, barra de valor, campos hexadecimal e RGB/HSV editáveis e comparação antes e depois.",
+                "A prévia muda no objeto em tempo real. Cancelar restaura a cor original e Aplicar confirma.",
+                "Cores recentes ficam guardadas para reutilizar a mesma paleta entre objetos.",
+                "Rugosidade controla o quanto a superfície espalha a luz. Valores baixos deixam reflexos mais definidos.",
+                "Metalicidade deixa a superfície com aparência metálica.",
+                "Sombreamento: Plano mostra as faces sem suavizar, Automático suaviza ângulos até 40 graus e Suave suaviza toda a malha."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Luzes e câmera",
+        summary = "Luz de ponto, sol, spotlight, marcadores e câmera da cena.",
+        blocks = listOf(
+            paragraph(
+                "A cena aceita até 8 luzes dinâmicas. Adicione pelo menu Cena ou pela aba Cena do painel e ajuste os parâmetros de cada uma."
+            ),
+            bullets(
+                "Luz de ponto: brilha em todas as direções a partir de uma posição, com alcance e intensidade.",
+                "Luz do sol: ilumina de uma direção, como luz externa, com direção e intensidade.",
+                "Spotlight: projeta um facho em uma direção, com abertura, alcance e intensidade.",
+                "Cada luz tem cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade.",
+                "Luzes e câmera aparecem como marcadores no viewport para você posicionar com precisão. Ocultar uma luz no painel desliga a iluminação dela.",
+                "Usar vista atual salva o ângulo em que você está como câmera da cena. Ajuste abertura, distância e ângulos pelos controles e use Ir para câmera para voltar ao enquadramento."
+            ),
+            note(
+                "Para renderizar uma imagem da cena, use Arquivo > Exportar PNG do viewport. A imagem sai sem o gizmo e sem os marcadores de luz."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Importar e exportar",
+        summary = "Formatos aceitos, limites de modelos pesados e onde os arquivos ficam.",
+        blocks = listOf(
+            paragraph(
+                "O Caligo Modeler importa OBJ, STL, GLB e GLTF com buffers embutidos, e exporta OBJ, STL, GLB e PNG do viewport."
+            ),
+            bullets(
+                "Importar modelo aceita arquivos do armazenamento do aparelho. O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
+                "GLB e GLTF preservam hierarquia de nós e materiais PBR, incluindo cor, rugosidade e metalicidade.",
+                "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
+                "Exportar PNG do viewport grava uma imagem da cena em Downloads/CaligoModeler.",
+                "A importação roda em segundo plano com aviso de progresso. Você pode continuar acompanhando a tela sem o aplicativo congelar.",
+                "Limites de segurança: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo, mantém a cena atual e não fecha."
+            ),
+            note(
+                "Malhas muito densas continuam editáveis, mas o wireframe, as silhuetas e os pontos ficam limitados à seleção para manter a navegação fluida. Para detalhar ainda mais, use Subdividir ou modificadores com moderação."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Projetos e autosave",
+        summary = "Salvar, reabrir, recuperar sessão e entender o autosave.",
+        blocks = listOf(
+            bullets(
+                "Arquivo > Salvar guarda o projeto no aparelho. Salvar como cria uma cópia com outro nome.",
+                "A aba Arquivo do painel lista os projetos salvos com data e hora. Toque para abrir, use a lixeira para apagar.",
+                "O título na barra superior mostra um ponto quando há alterações não salvas.",
+                "Alterações não salvas são gravadas automaticamente após 1,5 s de pausa e recuperadas na próxima abertura.",
+                "Em cenas muito pesadas o autosave automático é pausado para não travar o aparelho. Salve manualmente em Arquivo > Salvar.",
+                "Autosaves acima de 96 MB ou corrompidos são descartados na abertura para o aplicativo nunca ficar preso na tela inicial."
+            ),
+            paragraph(
+                "O histórico de desfazer e refazer guarda até 64 passos e tem limite de memória. Em sessões muito longas, passos antigos podem sair do histórico para manter o aplicativo estável."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Atualizações",
+        summary = "Como verificar e instalar versões novas pelo próprio aplicativo.",
+        blocks = listOf(
+            paragraph(
+                "O Caligo Modeler verifica o canal oficial de releases da Kizuri Studio e avisa quando existe uma versão mais nova. A verificação silenciosa acontece ao abrir o aplicativo e não atrapalha quem está offline."
+            ),
+            steps(
+                "Como atualizar",
+                "Abra Ajuda > Atualizações ou toque em Verificar atualizações na janela Sobre.",
+                "Se houver uma versão nova, leia as novidades e toque em Baixar e instalar.",
+                "Na primeira vez, o Android pede permissão para instalar aplicativos desconhecidos do Caligo Modeler. Ative a permissão e toque em Baixar e instalar novamente.",
+                "Confirme a instalação na tela do sistema. Seus projetos salvos e o autosave são mantidos."
+            ),
+            note(
+                "Se você está testando uma versão de desenvolvimento assinada com outra chave, o Android pode recusar a instalação por diferença de assinatura. Nesse caso, desinstale a versão de desenvolvimento antes de instalar a versão estável. Projetos salvos em Downloads/CaligoModeler não são apagados."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Mouse, caneta e gestos",
+        summary = "Controles alternativos e atalhos de produtividade.",
+        blocks = listOf(
+            shortcut(
+                "Arrastar um dedo fora do gizmo" to "Orbitar a câmera",
+                "Dois dedos" to "Deslocar e aproximar",
+                "Roda do mouse" to "Aproximar ou afastar",
+                "Botão direito arrastando" to "Orbitar",
+                "Botão do meio arrastando" to "Deslocar",
+                "Toque em X, Y ou Z no gizmo" to "Alinhar a vista ao eixo",
+                "Toque longo na lista Cena" to "Abrir ações do objeto"
+            ),
+            bullets(
+                "Use o modo Objeto para posicionar peças inteiras e só depois entre em Vértice, Aresta ou Face para detalhar.",
+                "Salve antes de operações grandes, como Subdividir em nível alto ou Booleano.",
+                "Ative Snap para trabalhar em medidas redondas e desligue para ajustes finos.",
+                "O botão de enquadrar seleção ajuda a inspecionar detalhes sem perder a referência do todo."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Primeiro modelo passo a passo",
+        summary = "Um tutorial completo: de um cubo a uma peça com luz, câmera e exportação.",
+        blocks = listOf(
+            paragraph(
+                "Vamos construir um suporte simples para celular: uma base achatada, um apoio inclinado e um detalhe chanfrado. O objetivo é praticar o ciclo completo sem pressa."
+            ),
+            steps(
+                "Construindo o suporte",
+                "Comece com o cubo inicial. No painel Objeto, ajuste a Escala para achatar a base: X 1,2, Y 0,12 e Z 0,8.",
+                "Use Arquivo > Novo projeto para limpar a cena e Adicionar > Cubo para criar o apoio. Mude a Escala para X 1,0, Y 0,5 e Z 0,12.",
+                "No painel Objeto, ajuste a Rotação em X para inclinar o apoio em cerca de 20 graus e posicione sobre a base.",
+                "Entre no modo Face, selecione a face de cima do apoio e use Malha > Inserir face para criar uma borda interna.",
+                "Com a face interna selecionada, use Malha > Extrudar para afundar levemente e criar um encaixe.",
+                "No modo Aresta, selecione as arestas externas do apoio e use Malha > Bisel com largura pequena e 2 segmentos para arredondar as quinas.",
+                "Adicione um modificador Espelho se quiser criar uma versão simétrica, ou Subdivisão nível 1 para suavizar o conjunto.",
+                "Abra a aba Cena, adicione uma luz de ponto acima do suporte e um spotlight lateral para dar destaque. Ajuste intensidade e cor.",
+                "Use Visualizar > Usar vista atual como câmera para guardar o melhor ângulo e depois exporte em Arquivo > Exportar PNG do viewport.",
+                "Por fim, exporte o modelo em Arquivo > Exportar GLB e confira o arquivo em Downloads/CaligoModeler."
+            ),
+            note(
+                "Não se preocupe em acertar tudo na primeira tentativa. Use Editar > Desfazer sempre que precisar e experimente os modificadores sem medo, porque eles não apagam a malha original."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Solução de problemas",
+        summary = "Respostas para as dúvidas mais comuns durante o uso.",
+        blocks = listOf(
+            bullets(
+                "O gizmo não aparece: ele só fica ativo nas ferramentas Mover, Girar e Escalar, com um objeto visível selecionado.",
+                "Uma operação não faz nada: confira o modo ativo e se há elementos selecionados. Bisel, Loop cut, Girar perfil e Ponte precisam de arestas ou faces selecionadas.",
+                "O modelo importado parece grande ou fora da tela: use Visualizar > Enquadrar tudo ou o botão de enquadramento no canto do viewport.",
+                "A importação foi recusada: o arquivo passou de 384 MB ou a malha passou de 2 milhões de vértices ou 1,5 milhão de triângulos. Reduza o modelo no aplicativo de origem e tente de novo.",
+                "Um modificador Booleano ficou sem efeito: escolha o objeto alvo no painel Modificadores. Se o alvo for apagado, o modificador é desligado.",
+                "Uma luz não ilumina: verifique se ela está visível na aba Cena e se a intensidade não está em zero.",
+                "O autosave foi descartado: o arquivo anterior era grande demais ou estava corrompido. O aplicativo abre uma cena nova para não travar; seus projetos salvos manualmente continuam na aba Arquivo.",
+                "A atualização não instala: ative a permissão de instalar aplicativos desconhecidos para o Caligo Modeler. Se a versão instalada for de desenvolvimento, desinstale-a antes por causa da assinatura diferente.",
+                "Para recomeçar do zero: Arquivo > Novo projeto. Salve o projeto atual antes se quiser guardá-lo."
+            ),
+            note(
+                "Se algo continuar estranho, feche e abra o aplicativo. O autosave recupera a última sessão e o histórico de desfazer é limpo, mas os projetos salvos ficam intactos."
+            )
+        )
+    )
+)
+
+@Composable
+fun ManualDialog(onDismiss: () -> Unit) {
+    var chapter by remember { mutableIntStateOf(0) }
+    val scroll = rememberScrollState()
+    val current = MANUAL_CHAPTERS[chapter.coerceIn(0, MANUAL_CHAPTERS.size - 1)]
+
+    LaunchedEffect(chapter) {
+        scroll.scrollTo(0)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(start = 14.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Manual do Caligo Modeler",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Kz.Paper
+                        )
+                        Text(
+                            text = "Guia completo para começar do zero",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Kz.Muted
+                        )
+                    }
+                    FlatButton(text = "Fechar", onClick = onDismiss)
+                }
+                HDivider()
+                Row(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .width(196.dp)
+                            .fillMaxHeight()
+                            .background(Kz.InkLift)
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp)
+                    ) {
+                        MANUAL_CHAPTERS.forEachIndexed { index, item ->
+                            val selected = index == chapter
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(if (selected) Kz.PanelHigher else Kz.InkLift)
+                                    .clickable { chapter = index }
+                                    .padding(start = 0.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(3.dp)
+                                        .height(20.dp)
+                                        .background(if (selected) Kz.Ember else Kz.InkLift)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "${index + 1}".padStart(2, '0'),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                                    color = if (selected) Kz.Ember else Kz.MutedDark
+                                )
+                                Spacer(Modifier.width(7.dp))
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                    ),
+                                    color = if (selected) Kz.Paper else Kz.PaperDim,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight()
+                            .background(Kz.Border)
+                    )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .verticalScroll(scroll)
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Text(
+                            text = current.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Kz.Paper
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = current.summary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Kz.Muted
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        current.blocks.forEach { block ->
+                            ManualBlockView(block)
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                HDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FlatButton(
+                        text = "Anterior",
+                        onClick = { if (chapter > 0) chapter -= 1 },
+                        enabled = chapter > 0
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    FlatButton(
+                        text = "Próximo",
+                        onClick = { if (chapter < MANUAL_CHAPTERS.size - 1) chapter += 1 },
+                        enabled = chapter < MANUAL_CHAPTERS.size - 1,
+                        primary = chapter < MANUAL_CHAPTERS.size - 1
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "Capítulo ${chapter + 1} de ${MANUAL_CHAPTERS.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                        color = Kz.Muted
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManualBlockView(block: ManualBlock) {
+    when (block) {
+        is ManualBlock.Paragraph -> {
+            Text(
+                text = block.text,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                color = Kz.PaperDim
+            )
+        }
+        is ManualBlock.Steps -> {
+            if (block.title != null) {
+                Text(
+                    text = block.title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Kz.Paper
+                )
+                Spacer(Modifier.height(5.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                block.items.forEachIndexed { index, item ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "${index + 1}.",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = PlexMono,
+                                fontWeight = FontWeight.SemiBold
+                            ),
+                            color = Kz.Ember,
+                            modifier = Modifier.width(22.dp)
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = Kz.PaperDim,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+        is ManualBlock.Bullets -> {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                block.items.forEach { item ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "•",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Kz.Ember,
+                            modifier = Modifier.width(16.dp)
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                            color = Kz.PaperDim,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+        is ManualBlock.Note -> {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Kz.InkLift, FlatShape)
+                    .border(1.dp, Kz.BorderSoft, FlatShape)
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
+                Text(
+                    text = block.text,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                    color = Kz.PaperDim
+                )
+            }
+        }
+        is ManualBlock.Shortcut -> {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                block.rows.forEach { (key, description) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Kz.InkLift, FlatShape)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = key,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                            color = Kz.Ember,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Kz.PaperDim,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

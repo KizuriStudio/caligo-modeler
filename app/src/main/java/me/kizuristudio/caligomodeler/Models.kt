@@ -166,6 +166,50 @@ data class ProjectInfo(
     val modified: Long
 )
 
+data class UpdateInfo(
+    val versionCode: Int = 0,
+    val versionName: String = "",
+    val apkUrl: String = "",
+    val sha256: String = "",
+    val notes: List<String> = emptyList()
+)
+
+data class UpdateUi(
+    val checking: Boolean = false,
+    val downloading: Boolean = false,
+    val progress: Float = 0f,
+    val available: UpdateInfo? = null,
+    val status: String = "",
+    val error: String? = null,
+    val checked: Boolean = false
+)
+
+fun parseUpdateJson(json: String): UpdateInfo? {
+    return try {
+        val root = JSONObject(json)
+        val code = root.optInt("versionCode", 0)
+        val name = root.optString("versionName", "").trim()
+        val url = root.optString("apkUrl", "").trim()
+        if (code <= 0 || name.isEmpty() || url.isEmpty()) return null
+        val notes = ArrayList<String>()
+        root.optJSONArray("notes")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val line = arr.optString(i, "").trim()
+                if (line.isNotEmpty()) notes.add(line)
+            }
+        }
+        UpdateInfo(
+            versionCode = code,
+            versionName = name,
+            apkUrl = url,
+            sha256 = root.optString("sha256", "").trim().lowercase(),
+            notes = notes
+        )
+    } catch (e: Exception) {
+        null
+    }
+}
+
 fun parseSceneJson(json: String): SceneUi {
     return try {
         val root = JSONObject(json)

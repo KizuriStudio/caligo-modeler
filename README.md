@@ -4,13 +4,13 @@ Modelador 3D poligonal para Android, feito pela Kizuri Studio. Aplicativo nativo
 
 ## Baixar e instalar
 
-O APK de desenvolvimento mais recente fica na release `dev`:
+A versão estável é publicada no canal oficial de releases da Kizuri Studio:
 
-https://github.com/KizuriStudio/caligo-modeler/releases/download/dev/CaligoModeler-dev.apk
+https://github.com/KizuriStudio/releases/releases/latest
 
 Requisitos: Android 8.0 (API 26) ou superior com OpenGL ES 3.2. O aplicativo abre em modo paisagem.
 
-Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas para o navegador ou gerenciador de arquivos usado no download. Atualizações posteriores instalam por cima sem perder os projetos salvos.
+Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas para o navegador ou gerenciador de arquivos usado no download. Quem vem das builds de desenvolvimento precisa desinstalar a versão de teste antes de instalar a estável, porque a assinatura de produção é diferente. Depois de instalada a versão estável, as atualizações podem ser baixadas e instaladas pelo próprio aplicativo em Ajuda > Atualizações.
 
 ## Interface
 
@@ -25,8 +25,11 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.11
+## Recursos da versão 1.0
 
+- Manual completo integrado em Ajuda > Manual completo, com 14 capítulos para iniciantes: primeiros passos, tela, câmera, seleção, transformação, modelagem, modificadores, cores e materiais, luzes e câmera, importar e exportar, projetos e autosave, atualizações, mouse e caneta, tutorial do primeiro modelo passo a passo e solução de problemas.
+- Atualizações pelo próprio aplicativo: verifica o canal oficial de releases da Kizuri Studio ao abrir e em Ajuda > Atualizações, mostra as novidades, baixa o APK com verificação SHA-256, pede a permissão de instalar aplicativos desconhecidos quando necessário e abre o instalador do Android via FileProvider. Projetos salvos e autosave são mantidos.
+- Versão estável 1.0.0 assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases`. O workflow de release compila, confere a assinatura com apksigner e publica o artefato.
 - Animação de abertura própria do Caligo Modeler: grade em perspectiva, cubo wireframe montado aresta por aresta com vértices, anéis de gizmo e assinatura Kizuri Studio. Toca em toda abertura do aplicativo, não pode ser pulada por toque ou botão voltar e respeita a escala de animação do sistema (0 mostra o quadro final por um instante).
 - Importação de modelos em segundo plano com aviso de progresso em tela cheia, sem congelar a interface.
 - Limites seguros de importação: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo e mantém a cena atual, sem fechar.
