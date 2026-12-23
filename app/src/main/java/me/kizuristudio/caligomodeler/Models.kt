@@ -15,6 +15,8 @@ const val MODE_FACE = 3
 const val MODIFIER_MIRROR = 0
 const val MODIFIER_ARRAY = 1
 const val MODIFIER_SUBDIVISION = 2
+const val MODIFIER_SOLIDIFY = 3
+const val MODIFIER_TRIANGULATE = 4
 
 const val PRIMITIVE_BOX = 0
 const val PRIMITIVE_SPHERE = 1
@@ -31,7 +33,7 @@ val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
 val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano")
-val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão")
+val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular")
 
 data class ModifierUi(
     val type: Int,
@@ -48,6 +50,7 @@ data class ObjectUi(
     val verts: Int,
     val faces: Int,
     val pos: FloatArray,
+    val rot: FloatArray,
     val scale: FloatArray,
     val modifiers: List<ModifierUi>
 )
@@ -159,6 +162,11 @@ fun parseSceneJson(json: String): SceneUi {
                 if (posJson != null) {
                     for (k in 0 until minOf(3, posJson.length())) pos[k] = posJson.optDouble(k, 0.0).toFloat()
                 }
+                val rotJson = o.optJSONArray("rot")
+                val rot = FloatArray(3)
+                if (rotJson != null) {
+                    for (k in 0 until minOf(3, rotJson.length())) rot[k] = rotJson.optDouble(k, 0.0).toFloat()
+                }
                 val scaleJson = o.optJSONArray("scale")
                 val scale = floatArrayOf(1f, 1f, 1f)
                 if (scaleJson != null) {
@@ -174,6 +182,7 @@ fun parseSceneJson(json: String): SceneUi {
                         verts = o.optInt("verts", 0),
                         faces = o.optInt("faces", 0),
                         pos = pos,
+                        rot = rot,
                         scale = scale,
                         modifiers = modifiers
                     )

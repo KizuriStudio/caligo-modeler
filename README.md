@@ -25,14 +25,16 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.3
+## Recursos da versão 0.4
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
-- Transformação: mover, girar e escalar com alças 3D, trava de eixo e entrada de valor exato.
-- Operações de malha: extrudar, inserir face, bisel, subdividir, loop cut, mesclar, dissolver, duplicar e deletar.
-- Modificadores não destrutivos: Espelho, Array e Subdivisão (Catmull-Clark, níveis 1 e 2).
+- Transformação: mover, girar e escalar com alças 3D, trava de eixo, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
+- Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
+- Operações de malha: extrudar, inserir face, bisel, subdividir, loop cut, mesclar, dissolver, duplicar, deletar e inverter normais.
+- Seleção: modo substituir, somar ou subtrair, seleção encadeada, expandir, encolher, loop de arestas e anel de arestas.
+- Modificadores não destrutivos: Espelho, Array, Subdivisão (Catmull-Clark, níveis 1 a 3), Solidificar e Triangular.
 - Cor por objeto com seletor HSV: roda de matiz, círculo de saturação e valor, barra de valor, campos hexadecimais e RGB/HSV editáveis, comparação antes/depois, aplicação ao vivo, cancelar e cores recentes.
 - Rugosidade e metalicidade por material.
 - Desfazer e refazer.
@@ -50,6 +52,9 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Caixa armada: arraste com um dedo para marcar uma região.
 - Loop cut: toque em uma aresta para inserir o corte; o campo T define a posição.
 - Valor exato: use o botão Valor na faixa de opções para digitar o deslocamento, ângulo ou fator de escala.
+- Snap: nas ferramentas Mover, Girar e Escalar, toque em Snap para arredondar o arraste para a grade, o ângulo ou o fator; o valor atual aparece no centro inferior do viewport.
+- Campos de transformação: no painel Propriedades, aba Objeto, toque em um campo de Posição, Rotação ou Escala, digite o valor e confirme no teclado.
+- Modo de seleção: no modo Selecionar com edição de malha, o botão Substituir/Somar/Subtrair alterna como cada toque ou caixa altera a seleção. Os comandos de seleção encadeada, expandir, encolher, loop e anel ficam no menu Editar.
 - Gizmo de navegação: toque em uma esfera para alinhar a vista àquele eixo; toque de novo na esfera oposta para ver o outro lado; arraste sobre o gizmo para orbitar.
 - Seletor de cor: ajuste a roda (matiz e saturação), a barra de valor, o campo hexadecimal ou os canais RGB/HSV; a prévia muda no objeto em tempo real e Cancelar restaura a cor original.
 - Painel lateral: arraste a alça à esquerda para redimensionar; solte perto do mínimo ou toque na alça para recolher; toque na aba PAINEL para reabrir.

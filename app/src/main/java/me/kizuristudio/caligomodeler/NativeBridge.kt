@@ -22,15 +22,20 @@ object NativeBridge {
     external fun getProjectionMatrix(handle: Long): FloatArray
     external fun getCameraInfo(handle: Long): FloatArray
 
-    external fun pick(handle: Long, x: Float, y: Float, additive: Boolean, threshold: Float): Boolean
+    external fun pick(handle: Long, x: Float, y: Float, op: Int, threshold: Float): Boolean
     external fun boxSelect(
-        handle: Long, x0: Float, y0: Float, x1: Float, y1: Float, additive: Boolean
+        handle: Long, x0: Float, y0: Float, x1: Float, y1: Float, op: Int
     ): Boolean
 
     external fun setSelectionMode(handle: Long, mode: Int)
     external fun selectAll(handle: Long)
     external fun clearSelection(handle: Long)
     external fun invertSelection(handle: Long)
+    external fun selectLinked(handle: Long)
+    external fun selectMore(handle: Long)
+    external fun selectLess(handle: Long)
+    external fun selectEdgeLoop(handle: Long): Boolean
+    external fun selectEdgeRing(handle: Long): Boolean
 
     external fun addPrimitive(handle: Long, type: Int): Int
     external fun deleteSelection(handle: Long): Boolean
@@ -39,6 +44,7 @@ object NativeBridge {
     external fun inset(handle: Long, amount: Float): Boolean
     external fun bevel(handle: Long, width: Float): Boolean
     external fun subdivide(handle: Long): Boolean
+    external fun flipNormals(handle: Long): Boolean
     external fun mergeSelection(handle: Long): Boolean
     external fun dissolveSelection(handle: Long): Boolean
     external fun loopCutAt(handle: Long, x: Float, y: Float, threshold: Float, position: Float): Boolean
@@ -48,6 +54,8 @@ object NativeBridge {
     external fun dragTransform(handle: Long, dx: Float, dy: Float)
     external fun endTransform(handle: Long, commit: Boolean)
     external fun applyTransform(handle: Long, kind: Int, axis: Int, value: Float): Boolean
+    external fun setSnap(handle: Long, snap: Boolean)
+    external fun getTransformValue(handle: Long): Float
 
     external fun undo(handle: Long): Boolean
     external fun redo(handle: Long): Boolean
@@ -56,6 +64,12 @@ object NativeBridge {
     external fun setObjectMaterial(handle: Long, roughness: Float, metalness: Float)
     external fun renameActiveObject(handle: Long, name: String)
     external fun resetActiveTransform(handle: Long)
+    external fun setActiveTransform(
+        handle: Long,
+        px: Float, py: Float, pz: Float,
+        rx: Float, ry: Float, rz: Float,
+        sx: Float, sy: Float, sz: Float
+    )
     external fun toggleObjectVisibility(handle: Long, index: Int)
     external fun selectObject(handle: Long, index: Int)
     external fun deleteObject(handle: Long, index: Int)

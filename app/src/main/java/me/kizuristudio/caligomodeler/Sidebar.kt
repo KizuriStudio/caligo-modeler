@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,8 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +51,7 @@ import androidx.compose.ui.window.Dialog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 val OBJECT_PALETTE = listOf(
     "#CCCCCC", "#9A9A9A", "#5C5C5C", "#2E2E2E", "#FF8C1A", "#4772B3",
@@ -284,18 +294,36 @@ private fun ObjectProperties(vm: EditorViewModel) {
     Spacer(Modifier.height(10.dp))
     FieldLabel("Transformação")
     Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        ValueField("X ${formatSigned(active.pos[0])}", Modifier.weight(1f))
-        ValueField("Y ${formatSigned(active.pos[1])}", Modifier.weight(1f))
-        ValueField("Z ${formatSigned(active.pos[2])}", Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        ValueField("X ${formatDecimal(active.scale[0])}", Modifier.weight(1f))
-        ValueField("Y ${formatDecimal(active.scale[1])}", Modifier.weight(1f))
-        ValueField("Z ${formatDecimal(active.scale[2])}", Modifier.weight(1f))
-    }
-    Spacer(Modifier.height(6.dp))
+    TransformRow(
+        caption = "Posição",
+        values = active.pos,
+        onCommit = { axis, x ->
+            val next = active.pos.copyOf()
+            next[axis] = x
+            vm.setActiveTransform(next, active.rot.copyOf(), active.scale.copyOf())
+        }
+    )
+    Spacer(Modifier.height(3.dp))
+    TransformRow(
+        caption = "Rotação",
+        values = active.rot,
+        onCommit = { axis, x ->
+            val next = active.rot.copyOf()
+            next[axis] = x
+            vm.setActiveTransform(active.pos.copyOf(), next, active.scale.copyOf())
+        }
+    )
+    Spacer(Modifier.height(3.dp))
+    TransformRow(
+        caption = "Escala",
+        values = active.scale,
+        onCommit = { axis, x ->
+            val next = active.scale.copyOf()
+            next[axis] = x
+            vm.setActiveTransform(active.pos.copyOf(), active.rot.copyOf(), next)
+        }
+    )
+    Spacer(Modifier.height(5.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         FlatButton(
             text = "Limpar transformação",
@@ -303,7 +331,6 @@ private fun ObjectProperties(vm: EditorViewModel) {
             modifier = Modifier.weight(1f)
         )
     }
-
     Spacer(Modifier.height(10.dp))
     FieldLabel("Cor do objeto")
     Spacer(Modifier.height(4.dp))
@@ -425,6 +452,108 @@ private fun ObjectProperties(vm: EditorViewModel) {
 }
 
 @Composable
+private fun TransformRow(
+    caption: String,
+    values: FloatArray,
+    onCommit: (Int, Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = caption,
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            fontSize = 9.5.sp,
+            maxLines = 1
+        )
+        Spacer(Modifier.height(2.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            for (axis in 0..2) {
+                TransformNumberField(
+                    label = AXIS_NAMES[axis + 1],
+                    value = values[axis],
+                    modifier = Modifier.weight(1f),
+                    onCommit = { onCommit(axis, it) }
+                )
+            }
+        }
+    }
+}
+
+private fun formatEditNumber(value: Float): String {
+    val rounded = (value * 1000f).roundToInt() / 1000f
+    if (rounded == 0f) return "0"
+    val whole = rounded.roundToInt()
+    if (kotlin.math.abs(rounded - whole.toFloat()) < 0.0005f) return whole.toString()
+    return String.format(Locale.US, "%.3f", rounded).trimEnd('0').trimEnd('.')
+}
+
+@Composable
+private fun TransformNumberField(
+    label: String,
+    value: Float,
+    modifier: Modifier = Modifier,
+    onCommit: (Float) -> Unit
+) {
+    var text by remember(value) { mutableStateOf(formatEditNumber(value)) }
+    var focused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    fun parse(): Float? = text.trim().replace(',', '.').toFloatOrNull()
+
+    Row(
+        modifier = modifier
+            .height(24.dp)
+            .background(Kz.Input, FlatShape)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = Kz.Muted,
+            fontSize = 9.sp
+        )
+        Spacer(Modifier.width(3.dp))
+        BasicTextField(
+            value = text,
+            onValueChange = { raw ->
+                text = raw.filter { it.isDigit() || it == '.' || it == ',' || it == '-' }.take(9)
+            },
+            modifier = Modifier
+                .weight(1f)
+                .onFocusChanged { state ->
+                    if (focused && !state.isFocused) {
+                        val parsed = parse()
+                        if (parsed != null) {
+                            text = formatEditNumber(parsed)
+                            onCommit(parsed)
+                        } else {
+                            text = formatEditNumber(value)
+                        }
+                    }
+                    focused = state.isFocused
+                },
+            singleLine = true,
+            textStyle = TextStyle(
+                fontFamily = PlexMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.sp,
+                color = Kz.Paper
+            ),
+            cursorBrush = SolidColor(Kz.Ember),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) { inner() }
+            }
+        )
+    }
+}
+
+@Composable
 private fun ModifierProperties(vm: EditorViewModel) {
     val active = vm.scene.objects.getOrNull(vm.scene.active)
     if (active == null) {
@@ -452,13 +581,14 @@ private fun ModifierProperties(vm: EditorViewModel) {
     Spacer(Modifier.height(8.dp))
     FieldLabel("Adicionar modificador")
     Spacer(Modifier.height(4.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (type in 0..2) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (type in MODIFIER_NAMES.indices) {
             FlatButton(
                 text = MODIFIER_NAMES[type],
                 onClick = { vm.addModifier(type) },
-                modifier = Modifier.weight(1f),
-                icon = KIconKind.Plus
+                modifier = Modifier.fillMaxWidth(),
+                icon = KIconKind.Plus,
+                height = 24
             )
         }
     }
@@ -535,13 +665,13 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi)
                 }
             }
             MODIFIER_SUBDIVISION -> {
-                val level = modifier.params[0].toInt().coerceIn(1, 2)
+                val level = modifier.params[0].toInt().coerceIn(1, 3)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FieldLabel("Nível", Modifier.weight(1f))
-                    for (option in 1..2) {
+                    for (option in 1..3) {
                         FlatButton(
                             text = option.toString(),
                             onClick = { vm.setModifierParam(index, 0, option.toFloat()) },
@@ -550,6 +680,21 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi)
                         )
                     }
                 }
+            }
+            MODIFIER_SOLIDIFY -> {
+                ModifierParamSlider(
+                    caption = "Espessura",
+                    value = modifier.params[0],
+                    valueRange = -0.5f..0.5f,
+                    onCommit = { vm.setModifierParam(index, 0, it) }
+                )
+            }
+            MODIFIER_TRIANGULATE -> {
+                Text(
+                    text = "Converte todas as faces em triângulos.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kz.Muted
+                )
             }
         }
     }
@@ -1106,7 +1251,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.3.0-dev",
+                        text = "Caligo Modeler 0.4.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )

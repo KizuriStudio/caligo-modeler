@@ -204,13 +204,30 @@ fun EditorScreen(vm: EditorViewModel) {
                                 .padding(horizontal = 5.dp, vertical = 3.dp)
                         )
 
+                        vm.liveTransform?.let { live ->
+                            Text(
+                                text = live,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = PlexMono,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = Kz.Ember,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                                    .background(Kz.Ink.copy(alpha = 0.92f), FlatShape)
+                                    .border(1.dp, Kz.BorderStrong, FlatShape)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+
                         val selectionText = if (vm.scene.mode == MODE_OBJECT) {
                             if (vm.scene.active >= 0) "1 objeto ativo" else "Nenhum objeto"
                         } else {
                             "${vm.scene.selected} selecionados"
                         }
                         Text(
-                            text = "${vm.viewLabel} · ${MODE_NAMES.getOrElse(vm.scene.mode) { "" }} · $selectionText",
+                            text = "${vm.viewLabel} · ${MODE_NAMES.getOrElse(vm.scene.mode) { "" }} · $selectionText" + if (vm.snapEnabled) " · Snap" else "",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
                             color = Kz.PaperDim,
                             modifier = Modifier
@@ -414,6 +431,8 @@ private fun MenuBar(
     fun close() {
         openMenu = null
     }
+    val meshMode = vm.scene.mode != MODE_OBJECT
+    val selOpLabel = listOf("Substituir", "Somar", "Subtrair")[vm.selectionOp.coerceIn(0, 2)]
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -475,6 +494,12 @@ private fun MenuBar(
                 MenuAction("Selecionar tudo", onClick = { close(); vm.selectAll() })
                 MenuAction("Limpar seleção", onClick = { close(); vm.clearSelection() })
                 MenuAction("Inverter seleção", onClick = { close(); vm.invertSelection() })
+                MenuAction("Modo de seleção: $selOpLabel", enabled = meshMode, onClick = { close(); vm.cycleSelectionOp() })
+                MenuAction("Selecionar encadeado", enabled = meshMode, onClick = { close(); vm.selectLinked() })
+                MenuAction("Expandir seleção", enabled = meshMode, onClick = { close(); vm.selectMore() })
+                MenuAction("Encolher seleção", enabled = meshMode, onClick = { close(); vm.selectLess() })
+                MenuAction("Loop de arestas", enabled = vm.scene.mode == MODE_EDGE, onClick = { close(); vm.selectEdgeLoop() })
+                MenuAction("Anel de arestas", enabled = vm.scene.mode == MODE_EDGE, onClick = { close(); vm.selectEdgeRing() })
             }
         }
 
@@ -515,7 +540,6 @@ private fun MenuBar(
         }
 
         // Malha
-        val meshMode = vm.scene.mode != MODE_OBJECT
         Box {
             MenuTextButton("Malha", onClick = { openMenu = "malha" }, active = openMenu == "malha")
             DropdownMenu(
@@ -532,6 +556,7 @@ private fun MenuBar(
                 MenuAction("Mesclar", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.mergeSelection() })
                 MenuAction("Dissolver", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 1, onClick = { close(); vm.dissolveSelection() })
                 MenuAction("Apagar seleção", danger = true, enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.deleteSelection() })
+                MenuAction("Inverter normais", enabled = vm.scene.active >= 0, onClick = { close(); vm.flipNormals() })
             }
         }
 
@@ -548,6 +573,8 @@ private fun MenuBar(
                 MenuAction("Adicionar Espelho", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MIRROR) })
                 MenuAction("Adicionar Array", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_ARRAY) })
                 MenuAction("Adicionar Subdivisão", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SUBDIVISION) })
+                MenuAction("Adicionar Solidificar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SOLIDIFY) })
+                MenuAction("Adicionar Triangular", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_TRIANGULATE) })
             }
         }
 
@@ -850,6 +877,10 @@ private fun ToolOptions(
     ) {
         if (vm.tool == TOOL_SELECT) {
             HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
+            val selLabel = listOf("Substituir", "Somar", "Subtrair")[vm.selectionOp.coerceIn(0, 2)]
+            if (vm.scene.mode != MODE_OBJECT) {
+                HeaderToggle(selLabel, vm.selectionOp != 0, onClick = { vm.cycleSelectionOp() })
+            }
             if (vm.scene.mode != MODE_OBJECT) {
                 HeaderToggle("Loop cut", vm.loopArmed, onClick = { vm.toggleLoop() })
                 HeaderToggle(
@@ -867,6 +898,7 @@ private fun ToolOptions(
                 )
             }
             HeaderToggle("Valor", false, onClick = onOpenKeypad)
+            HeaderToggle("Snap", vm.snapEnabled, onClick = { vm.toggleSnap() })
         }
     }
 }
@@ -1320,7 +1352,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.3.0-dev",
+            text = "Caligo Modeler 0.4.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

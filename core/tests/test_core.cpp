@@ -216,7 +216,7 @@ void TestDocumentFlow() {
   doc.SetMode(SelectionMode::Face);
 
   // Face pick at center hits the cube.
-  Check(doc.Pick(500.0f, 400.0f, false, 24.0f), "center pick selects face");
+  Check(doc.Pick(500.0f, 400.0f, 0, 24.0f), "center pick selects face");
   Check(doc.state.sel.FaceCount() == 1, "one face selected");
 
   // Extrude and undo/redo.
@@ -274,7 +274,7 @@ void TestPickingAndLoopCut() {
   float sy = 0.0f;
   const Object& obj = doc.state.objects[0];
   Project(doc, TransformPoint(obj.position, obj.rotation, obj.scale, obj.mesh.positions[7]), &sx, &sy);
-  Check(doc.Pick(sx, sy, false, 30.0f), "vertex pick");
+  Check(doc.Pick(sx, sy, 0, 30.0f), "vertex pick");
   Check(doc.state.sel.VertexCount() == 1, "one vertex selected");
 
   // Edge pick at edge midpoint.
@@ -283,19 +283,19 @@ void TestPickingAndLoopCut() {
   const Vec3 a = obj.mesh.positions[6];
   const Vec3 b = obj.mesh.positions[7];
   Project(doc, (a + b) * 0.5f, &sx, &sy);
-  Check(doc.Pick(sx, sy, false, 20.0f), "edge pick");
+  Check(doc.Pick(sx, sy, 0, 20.0f), "edge pick");
   Check(doc.state.sel.EdgeCount() == 1, "one edge selected");
   Check(doc.LoopCutSelected(0.5f), "loop cut selected edge");
   Check(doc.state.objects[0].mesh.FaceCount() == 10, "loop cut via document");
 
   // Object pick.
   doc.SetMode(SelectionMode::Object);
-  Check(doc.Pick(450.0f, 350.0f, false, 24.0f), "object pick at center");
+  Check(doc.Pick(450.0f, 350.0f, 0, 24.0f), "object pick at center");
   Check(doc.state.active == 0, "active object");
 
   // Box select vertices.
   doc.SetMode(SelectionMode::Vertex);
-  Check(doc.BoxSelect(0.0f, 0.0f, 900.0f, 700.0f, false), "box select all vertices");
+  Check(doc.BoxSelect(0.0f, 0.0f, 900.0f, 700.0f, 0), "box select all vertices");
   Check(doc.state.sel.VertexCount() == 12, "box select selects every vertex");
 
   // Transform via drag session on selected verts.
@@ -409,6 +409,110 @@ void TestCameraAndFrames() {
   Check(!doc.camera.ortho, "perspective preset");
 }
 
+
+void TestAdvancedInteraction() {
+  Document doc;
+  doc.viewportWidth = 1000.0f;
+  doc.viewportHeight = 800.0f;
+
+  // Editable transform: position, euler rotation and scale.
+  Check(doc.ApplyTransform(0, 1, 0.5f), "move before exact transform");
+  doc.SetActiveTransform({1.0f, 2.0f, 3.0f}, {0.0f, 90.0f, 0.0f}, {2.0f, 2.0f, 2.0f});
+  const Object& o = doc.state.objects[0];
+  Check(Near(o.position.x, 1.0f) && Near(o.position.y, 2.0f) && Near(o.position.z, 3.0f), "exact transform position");
+  const Vec3 rotated = caligo::QuatRotate(o.rotation, {1.0f, 0.0f, 0.0f});
+  Check(std::fabs(rotated.x) < 1.0e-3f && std::fabs(rotated.z + 1.0f) < 1.0e-3f, "euler rotation applied");
+  Check(Near(o.scale.x, 2.0f) && Near(o.scale.z, 2.0f), "exact transform scale");
+  const std::string json = doc.SceneJson();
+  Check(json.find("\"rot\":[") != std::string::npos, "scene json exposes rotation");
+  Check(doc.Undo(), "undo exact transform");
+  Check(Near(doc.state.objects[0].position.x, 0.5f), "undo restores previous position");
+
+  // Snapping during drag sessions.
+  doc.SetActiveTransform({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+  doc.SetSnap(true);
+  Check(doc.BeginTransform(0, 1), "snap move begin");
+  doc.DragTransform(37.0f, 0.0f);
+  const float moveValue = doc.TransformValue();
+  Check(std::fabs(moveValue - std::round(moveValue / 0.25f) * 0.25f) < 1.0e-4f, "move snapped to grid");
+  doc.EndTransform(false);
+  Check(doc.BeginTransform(1, 2), "snap rotate begin");
+  doc.DragTransform(30.0f, 0.0f);
+  Check(std::fabs(doc.TransformValue() - 15.0f) < 1.0e-3f, "rotation snapped to 15 degrees");
+  doc.EndTransform(false);
+  Check(doc.BeginTransform(2, 0), "snap scale begin");
+  doc.DragTransform(40.0f, 0.0f);
+  Check(std::fabs(doc.TransformValue() - 1.3f) < 1.0e-3f, "scale snapped to 0.1");
+  doc.EndTransform(false);
+  doc.SetSnap(false);
+
+  // Selection add and subtract operations.
+  doc.SetMode(SelectionMode::Vertex);
+  Check(doc.BoxSelect(0.0f, 0.0f, 1000.0f, 800.0f, 1), "box add");
+  Check(doc.state.sel.VertexCount() == 8, "box add all vertices");
+  Check(doc.BoxSelect(0.0f, 0.0f, 1000.0f, 800.0f, 2), "box subtract");
+  Check(doc.state.sel.VertexCount() == 0, "box subtract clears vertices");
+
+  // Linked selection and grow/shrink.
+  doc.SetMode(SelectionMode::Vertex);
+  doc.ClearSelection();
+  doc.state.sel.verts[0] = 1;
+  doc.SelectLinked();
+  Check(doc.state.sel.VertexCount() == 8, "select linked on cube");
+  doc.ClearSelection();
+  doc.state.sel.verts[0] = 1;
+  doc.SelectMore();
+  Check(doc.state.sel.VertexCount() == 4, "select more adds neighbors");
+  doc.SelectLess();
+  Check(doc.state.sel.VertexCount() == 1, "select less shrinks boundary");
+  doc.SelectLess();
+  Check(doc.state.sel.VertexCount() == 0, "select less clears isolated vertex");
+
+  // Flip normals.
+  doc.SetMode(SelectionMode::Face);
+  doc.SelectAll();
+  const Vec3 beforeNormal = FaceNormal(doc.state.objects[0].mesh, 0);
+  Check(doc.FlipNormals(), "flip normals");
+  const Vec3 afterNormal = FaceNormal(doc.state.objects[0].mesh, 0);
+  Check(Dot(beforeNormal, afterNormal) < -0.99f, "normals reversed");
+  Check(doc.Undo(), "undo flip normals");
+
+  // Solidify and triangulate modifiers.
+  doc.SetMode(SelectionMode::Object);
+  doc.SelectObject(0);
+  const int baseVerts = doc.state.objects[0].mesh.VertexCount();
+  const int baseFaces = doc.state.objects[0].mesh.FaceCount();
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Triangulate)), "add triangulate modifier");
+  const Mesh tri = EvaluateObject(doc.state.objects[0]);
+  bool allTris = true;
+  for (int f = 0; f < tri.FaceCount(); ++f) {
+    if (tri.faces[f].v.size() != 3) allTris = false;
+  }
+  Check(allTris && tri.FaceCount() >= baseFaces * 2, "triangulate produces triangles");
+  Check(doc.RemoveModifier(0), "remove triangulate");
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Solidify)), "add solidify modifier");
+  const Mesh solid = EvaluateObject(doc.state.objects[0]);
+  Check(solid.VertexCount() == baseVerts * 2, "solidify doubles vertices");
+  Check(solid.FaceCount() == baseFaces * 2, "solidify duplicates closed shell faces");
+  Check(doc.SetModifierParam(0, 0, 0.2f) && Near(doc.state.objects[0].modifiers[0].params[0], 0.2f), "solidify thickness");
+  Check(doc.RemoveModifier(0), "remove solidify");
+
+  // Edge ring on cube, loop on torus.
+  doc.SetMode(SelectionMode::Edge);
+  doc.ClearSelection();
+  const Topology cubeTopo = BuildTopology(doc.state.objects[0].mesh);
+  doc.state.sel.edges.insert(EdgeKey(cubeTopo.edges[0].a, cubeTopo.edges[0].b));
+  Check(doc.SelectEdgeRing(), "edge ring select");
+  Check(doc.state.sel.EdgeCount() == 4, "cube edge ring has four edges");
+  doc.AddPrimitive(static_cast<int>(PrimitiveType::Torus));
+  doc.SetMode(SelectionMode::Edge);
+  doc.ClearSelection();
+  const Topology torusTopo = BuildTopology(doc.state.objects[1].mesh);
+  doc.state.sel.edges.insert(EdgeKey(torusTopo.edges[0].a, torusTopo.edges[0].b));
+  Check(doc.SelectEdgeLoop(), "edge loop select on torus");
+  Check(doc.state.sel.EdgeCount() >= 8, "torus edge loop spans edges");
+}
+
 }  // namespace
 
 int main() {
@@ -421,6 +525,7 @@ int main() {
   TestIO();
   TestRenderDataAndJson();
   TestCameraAndFrames();
+  TestAdvancedInteraction();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

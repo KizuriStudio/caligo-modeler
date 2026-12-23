@@ -130,15 +130,15 @@ JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_ge
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_pick(JNIEnv*, jobject, jlong handle,
-                                                                                jfloat x, jfloat y, jboolean additive,
+                                                                                jfloat x, jfloat y, jint op,
                                                                                 jfloat threshold) {
-  return Get(handle)->Pick(x, y, additive == JNI_TRUE, threshold) ? JNI_TRUE : JNI_FALSE;
+  return Get(handle)->Pick(x, y, static_cast<int>(op), threshold) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_boxSelect(JNIEnv*, jobject, jlong handle,
                                                                                      jfloat x0, jfloat y0, jfloat x1,
-                                                                                     jfloat y1, jboolean additive) {
-  return Get(handle)->BoxSelect(x0, y0, x1, y1, additive == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+                                                                                     jfloat y1, jint op) {
+  return Get(handle)->BoxSelect(x0, y0, x1, y1, static_cast<int>(op)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSelectionMode(JNIEnv*, jobject, jlong handle,
@@ -156,6 +156,26 @@ JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_clearSele
 
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_invertSelection(JNIEnv*, jobject, jlong handle) {
   Get(handle)->InvertSelection();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectLinked(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->SelectLinked();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectMore(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->SelectMore();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectLess(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->SelectLess();
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectEdgeLoop(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SelectEdgeLoop() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectEdgeRing(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SelectEdgeRing() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addPrimitive(JNIEnv*, jobject, jlong handle,
@@ -189,6 +209,10 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bevel
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_subdivide(JNIEnv*, jobject, jlong handle) {
   return Get(handle)->Subdivide() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_flipNormals(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->FlipNormals() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_mergeSelection(JNIEnv*, jobject, jlong handle) {
@@ -232,6 +256,16 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_apply
   return Get(handle)->ApplyTransform(kind, axis, value) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSnap(JNIEnv*, jobject, jlong handle,
+                                                                               jboolean snap) {
+  Get(handle)->SetSnap(snap == JNI_TRUE);
+}
+
+JNIEXPORT jfloat JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getTransformValue(JNIEnv*, jobject,
+                                                                                           jlong handle) {
+  return static_cast<jfloat>(Get(handle)->TransformValue());
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_undo(JNIEnv*, jobject, jlong handle) {
   return Get(handle)->Undo() ? JNI_TRUE : JNI_FALSE;
 }
@@ -259,6 +293,12 @@ JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_renameAct
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_resetActiveTransform(JNIEnv*, jobject,
                                                                                             jlong handle) {
   Get(handle)->ResetActiveTransform();
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setActiveTransform(
+    JNIEnv*, jobject, jlong handle, jfloat px, jfloat py, jfloat pz, jfloat rx, jfloat ry, jfloat rz,
+    jfloat sx, jfloat sy, jfloat sz) {
+  Get(handle)->SetActiveTransform({px, py, pz}, {rx, ry, rz}, {sx, sy, sz});
 }
 
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_toggleObjectVisibility(JNIEnv*, jobject,

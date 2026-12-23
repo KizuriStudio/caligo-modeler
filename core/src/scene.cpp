@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <queue>
 #include <sstream>
 #include <unordered_set>
 
@@ -94,6 +95,53 @@ std::string UniqueName(const std::vector<Object>& objects, const std::string& ba
     if (!used) return candidate;
   }
   return base;
+}
+
+Quat QuatFromEulerDeg(float xDeg, float yDeg, float zDeg) {
+  const Vec3 euler{xDeg * kPi / 180.0f, yDeg * kPi / 180.0f, zDeg * kPi / 180.0f};
+  const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x);
+  const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y);
+  const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, euler.z);
+  return QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, qx)));
+}
+
+Vec3 QuatToEulerDeg(const Quat& qIn) {
+  const Quat q = QuatNormalize(qIn);
+  const float xx = q.x * q.x;
+  const float yy = q.y * q.y;
+  const float zz = q.z * q.z;
+  const float xy = q.x * q.y;
+  const float xz = q.x * q.z;
+  const float yz = q.y * q.z;
+  const float wx = q.w * q.x;
+  const float wy = q.w * q.y;
+  const float wz = q.w * q.z;
+  const float r00 = 1.0f - 2.0f * (yy + zz);
+  const float r01 = 2.0f * (xy - wz);
+  const float r10 = 2.0f * (xy + wz);
+  const float r11 = 1.0f - 2.0f * (xx + zz);
+  const float r12 = 2.0f * (yz - wx);
+  const float r20 = 2.0f * (xz - wy);
+  const float r21 = 2.0f * (yz + wx);
+  const float r22 = 1.0f - 2.0f * (xx + yy);
+  const float sy = Clamp(-r20, -1.0f, 1.0f);
+  float x = 0.0f;
+  float y = std::asin(sy);
+  float z = 0.0f;
+  if (std::fabs(sy) < 0.99999f) {
+    x = std::atan2(r21, r22);
+    z = std::atan2(r10, r00);
+  } else {
+    x = std::atan2(-r12, r11);
+    z = 0.0f;
+  }
+  const float k = 180.0f / kPi;
+  return {x * k, y * k, z * k};
+}
+
+float SnapStep(float value, float step) {
+  if (step <= 0.0f) return value;
+  return std::round(value / step) * step;
 }
 
 }  // namespace
@@ -510,6 +558,296 @@ void Document::InvertSelection() {
   }
 }
 
+void Document::SelectLinked() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return;
+  SyncSelectionCounts();
+  const Mesh& mesh = obj->mesh;
+  const Topology topo = BuildTopology(mesh);
+  const int nv = mesh.VertexCount();
+  if (state.mode == SelectionMode::Vertex) {
+    std::vector<uint8_t> seen(nv, 0);
+    std::queue<int> q;
+    for (int v = 0; v < nv; ++v) {
+      if (state.sel.verts[v]) {
+        seen[v] = 1;
+        q.push(v);
+      }
+    }
+    if (q.empty()) return;
+    while (!q.empty()) {
+      const int v = q.front();
+      q.pop();
+      for (int e : topo.vertexEdges[v]) {
+        const int other = topo.edges[e].a == v ? topo.edges[e].b : topo.edges[e].a;
+        if (!seen[other]) {
+          seen[other] = 1;
+          q.push(other);
+        }
+      }
+    }
+    state.sel.verts = std::move(seen);
+    return;
+  }
+  if (state.mode == SelectionMode::Edge) {
+    std::vector<uint8_t> seen(nv, 0);
+    std::queue<int> q;
+    for (const Edge& e : topo.edges) {
+      if (state.sel.edges.count(EdgeKey(e.a, e.b))) {
+        if (!seen[e.a]) {
+          seen[e.a] = 1;
+          q.push(e.a);
+        }
+        if (!seen[e.b]) {
+          seen[e.b] = 1;
+          q.push(e.b);
+        }
+      }
+    }
+    if (q.empty()) return;
+    while (!q.empty()) {
+      const int v = q.front();
+      q.pop();
+      for (int e : topo.vertexEdges[v]) {
+        const int other = topo.edges[e].a == v ? topo.edges[e].b : topo.edges[e].a;
+        if (!seen[other]) {
+          seen[other] = 1;
+          q.push(other);
+        }
+      }
+    }
+    std::unordered_set<uint64_t> next;
+    for (const Edge& e : topo.edges) {
+      if (seen[e.a] && seen[e.b]) next.insert(EdgeKey(e.a, e.b));
+    }
+    state.sel.edges = std::move(next);
+    return;
+  }
+  // Face mode: connected through shared vertices.
+  const int nf = mesh.FaceCount();
+  std::vector<uint8_t> seen(nf, 0);
+  std::queue<int> q;
+  for (int f = 0; f < nf; ++f) {
+    if (state.sel.faces[f]) {
+      seen[f] = 1;
+      q.push(f);
+    }
+  }
+  if (q.empty()) return;
+  while (!q.empty()) {
+    const int f = q.front();
+    q.pop();
+    for (int v : mesh.faces[f].v) {
+      for (int nf2 : topo.vertexFaces[v]) {
+        if (!seen[nf2]) {
+          seen[nf2] = 1;
+          q.push(nf2);
+        }
+      }
+    }
+  }
+  state.sel.faces = std::move(seen);
+}
+
+void Document::SelectMore() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return;
+  SyncSelectionCounts();
+  const Mesh& mesh = obj->mesh;
+  const Topology topo = BuildTopology(mesh);
+  const int nv = mesh.VertexCount();
+  const int nf = mesh.FaceCount();
+  if (state.mode == SelectionMode::Vertex) {
+    std::vector<int> add;
+    for (int v = 0; v < nv; ++v) {
+      if (!state.sel.verts[v]) continue;
+      for (int e : topo.vertexEdges[v]) {
+        const int other = topo.edges[e].a == v ? topo.edges[e].b : topo.edges[e].a;
+        if (!state.sel.verts[other]) add.push_back(other);
+      }
+    }
+    for (int v : add) state.sel.verts[v] = 1;
+  } else if (state.mode == SelectionMode::Edge) {
+    std::vector<uint8_t> verts(nv, 0);
+    for (const Edge& e : topo.edges) {
+      if (state.sel.edges.count(EdgeKey(e.a, e.b))) {
+        verts[e.a] = 1;
+        verts[e.b] = 1;
+      }
+    }
+    for (const Edge& e : topo.edges) {
+      if (verts[e.a] || verts[e.b]) state.sel.edges.insert(EdgeKey(e.a, e.b));
+    }
+  } else if (state.mode == SelectionMode::Face) {
+    std::vector<uint8_t> add(nf, 0);
+    for (int f = 0; f < nf; ++f) {
+      if (!state.sel.faces[f]) continue;
+      for (int v : mesh.faces[f].v) {
+        for (int other : topo.vertexFaces[v]) add[other] = 1;
+      }
+    }
+    for (int f = 0; f < nf; ++f) {
+      if (add[f]) state.sel.faces[f] = 1;
+    }
+  }
+}
+
+void Document::SelectLess() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return;
+  SyncSelectionCounts();
+  const Mesh& mesh = obj->mesh;
+  const Topology topo = BuildTopology(mesh);
+  const int nv = mesh.VertexCount();
+  const int nf = mesh.FaceCount();
+  if (state.mode == SelectionMode::Vertex) {
+    std::vector<int> drop;
+    for (int v = 0; v < nv; ++v) {
+      if (!state.sel.verts[v]) continue;
+      for (int e : topo.vertexEdges[v]) {
+        const int other = topo.edges[e].a == v ? topo.edges[e].b : topo.edges[e].a;
+        if (!state.sel.verts[other]) {
+          drop.push_back(v);
+          break;
+        }
+      }
+    }
+    for (int v : drop) state.sel.verts[v] = 0;
+  } else if (state.mode == SelectionMode::Edge) {
+    std::vector<uint64_t> drop;
+    for (const Edge& e : topo.edges) {
+      const uint64_t key = EdgeKey(e.a, e.b);
+      if (!state.sel.edges.count(key)) continue;
+      bool boundary = false;
+      for (int end : {e.a, e.b}) {
+        for (int otherEdge : topo.vertexEdges[end]) {
+          const Edge& oe = topo.edges[otherEdge];
+          if (!state.sel.edges.count(EdgeKey(oe.a, oe.b))) {
+            boundary = true;
+            break;
+          }
+        }
+        if (boundary) break;
+      }
+      if (boundary) drop.push_back(key);
+    }
+    for (uint64_t key : drop) state.sel.edges.erase(key);
+  } else if (state.mode == SelectionMode::Face) {
+    std::vector<int> drop;
+    for (int f = 0; f < nf; ++f) {
+      if (!state.sel.faces[f]) continue;
+      bool boundary = false;
+      for (int e : topo.faceEdges[f]) {
+        for (int other : topo.edgeFaces[e]) {
+          if (other != f && !state.sel.faces[other]) {
+            boundary = true;
+            break;
+          }
+        }
+        if (boundary) break;
+      }
+      if (boundary) drop.push_back(f);
+    }
+    for (int f : drop) state.sel.faces[f] = 0;
+  }
+}
+
+bool Document::SelectEdgeLoop() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Edge) return false;
+  SyncSelectionCounts();
+  const Mesh& mesh = obj->mesh;
+  const Topology topo = BuildTopology(mesh);
+  if (state.sel.edges.empty()) return false;
+  std::unordered_set<uint64_t> result = state.sel.edges;
+  auto shareFace = [&](int e1, int e2) {
+    for (int f : topo.edgeFaces[e1]) {
+      for (int g : topo.edgeFaces[e2]) {
+        if (f == g) return true;
+      }
+    }
+    return false;
+  };
+  auto walk = [&](int startEdge, int startVertex) {
+    int curEdge = startEdge;
+    int v = startVertex;
+    for (int guard = 0; guard < 100000; ++guard) {
+      int next = -1;
+      int candidates = 0;
+      for (int e : topo.vertexEdges[v]) {
+        if (e == curEdge) continue;
+        if (!shareFace(e, curEdge)) {
+          ++candidates;
+          next = e;
+        }
+      }
+      if (candidates != 1) break;
+      const uint64_t key = EdgeKey(topo.edges[next].a, topo.edges[next].b);
+      if (result.count(key)) break;
+      result.insert(key);
+      v = topo.edges[next].a == v ? topo.edges[next].b : topo.edges[next].a;
+      curEdge = next;
+    }
+  };
+  std::vector<uint64_t> seeds(state.sel.edges.begin(), state.sel.edges.end());
+  for (uint64_t key : seeds) {
+    const int a = static_cast<int>(key >> 32);
+    const int b = static_cast<int>(key & 0xffffffffu);
+    const int e = topo.FindEdge(a, b);
+    if (e < 0) continue;
+    walk(e, a);
+    walk(e, b);
+  }
+  state.sel.edges = std::move(result);
+  return true;
+}
+
+bool Document::SelectEdgeRing() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Edge) return false;
+  SyncSelectionCounts();
+  const Mesh& mesh = obj->mesh;
+  const Topology topo = BuildTopology(mesh);
+  if (state.sel.edges.empty()) return false;
+  std::unordered_set<uint64_t> result = state.sel.edges;
+  std::queue<std::pair<int, int>> q;
+  std::unordered_set<int> visited;
+  for (uint64_t key : state.sel.edges) {
+    const int a = static_cast<int>(key >> 32);
+    const int b = static_cast<int>(key & 0xffffffffu);
+    const int e = topo.FindEdge(a, b);
+    if (e >= 0) q.push({e, -1});
+  }
+  while (!q.empty()) {
+    const auto step = q.front();
+    q.pop();
+    const int edge = step.first;
+    const int fromFace = step.second;
+    if (fromFace >= 0) {
+      if (!visited.insert(edge).second) continue;
+    }
+    for (int f : topo.edgeFaces[edge]) {
+      if (f == fromFace) continue;
+      if (mesh.faces[f].v.size() != 4) continue;
+      const auto& fe = topo.faceEdges[f];
+      int pos = -1;
+      for (int i = 0; i < 4; ++i) {
+        if (fe[i] == edge) {
+          pos = i;
+          break;
+        }
+      }
+      if (pos < 0) continue;
+      const int opp = fe[(pos + 2) % 4];
+      const uint64_t key = EdgeKey(topo.edges[opp].a, topo.edges[opp].b);
+      result.insert(key);
+      q.push({opp, f});
+    }
+  }
+  state.sel.edges = std::move(result);
+  return true;
+}
+
 int Document::AddPrimitive(int type) {
   const PrimitiveType primitive = static_cast<PrimitiveType>(type);
   Mesh mesh;
@@ -631,6 +969,25 @@ void Document::ResetActiveTransform() {
   PushUndo(before, "Limpar transforma\u00e7\u00e3o");
 }
 
+void Document::SetActiveTransform(const Vec3& position, const Vec3& rotationDeg, const Vec3& scale) {
+  Object* obj = ActiveObject();
+  if (!obj) return;
+  Vec3 safeScale = scale;
+  for (int i = 0; i < 3; ++i) {
+    if (std::fabs(safeScale[i]) < 0.001f) safeScale[i] = safeScale[i] < 0.0f ? -0.001f : 0.001f;
+  }
+  if (position.x == obj->position.x && position.y == obj->position.y && position.z == obj->position.z &&
+      safeScale.x == obj->scale.x && safeScale.y == obj->scale.y && safeScale.z == obj->scale.z &&
+      rotationDeg.x == 0.0f && rotationDeg.y == 0.0f && rotationDeg.z == 0.0f) {
+    // Still allow rotation reset when the stored rotation is already identity.
+  }
+  const DocumentState before = state;
+  obj->position = position;
+  obj->rotation = QuatFromEulerDeg(rotationDeg.x, rotationDeg.y, rotationDeg.z);
+  obj->scale = safeScale;
+  PushUndo(before, "Transforma\u00e7\u00e3o");
+}
+
 bool Document::AddModifier(int type) {
   Object* obj = ActiveObject();
   if (!obj) return false;
@@ -640,6 +997,8 @@ bool Document::AddModifier(int type) {
   modifier.enabled = true;
   if (modifier.type == ModifierType::Mirror) modifier.params = {1.0f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Array) modifier.params = {2.0f, 1.2f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Solidify) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Triangulate) modifier.params = {0.0f, 0.0f, 0.0f, 0.0f};
   else modifier.params = {1.0f, 0.0f, 0.0f, 0.0f};
   obj->modifiers.push_back(modifier);
   PushUndo(before, "Adicionar modificador");
@@ -666,7 +1025,11 @@ bool Document::SetModifierParam(int index, int param, float value) {
     if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 2, 64));
     else modifier.params[param] = value;
   } else if (modifier.type == ModifierType::Subdivision) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 2));
+    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 3));
+  } else if (modifier.type == ModifierType::Solidify) {
+    if (param == 0) modifier.params[0] = Clamp(value, -1.0f, 1.0f);
+  } else if (modifier.type == ModifierType::Triangulate) {
+    return false;
   }
   PushUndo(before, "Modificador");
   return true;
@@ -837,7 +1200,7 @@ int Document::PickObjectIndex(float x, float y) const {
   return best;
 }
 
-bool Document::Pick(float screenX, float screenY, bool additive, float thresholdPx) {
+bool Document::Pick(float screenX, float screenY, int op, float thresholdPx) {
   if (state.mode == SelectionMode::Object) {
     const int index = PickObjectIndex(screenX, screenY);
     if (index < 0) return false;
@@ -848,47 +1211,60 @@ bool Document::Pick(float screenX, float screenY, bool additive, float threshold
   Object* obj = ActiveObject();
   if (!obj) return false;
   SyncSelectionCounts();
+  auto apply = [&](uint8_t& flag) {
+    if (op == 0) {
+      // Cleared below before setting.
+      flag = 1;
+    } else if (op == 2) {
+      flag = 0;
+    } else {
+      flag = flag ? 0 : 1;
+    }
+  };
+  auto applyEdge = [&](uint64_t key) {
+    if (op == 0) {
+      state.sel.edges.clear();
+      state.sel.edges.insert(key);
+    } else if (op == 2) {
+      state.sel.edges.erase(key);
+    } else if (state.sel.edges.count(key)) {
+      state.sel.edges.erase(key);
+    } else {
+      state.sel.edges.insert(key);
+    }
+  };
+  auto clearForReplace = [&]() {
+    if (op != 0) return;
+    std::fill(state.sel.verts.begin(), state.sel.verts.end(), static_cast<uint8_t>(0));
+    std::fill(state.sel.faces.begin(), state.sel.faces.end(), static_cast<uint8_t>(0));
+    state.sel.edges.clear();
+  };
   if (state.mode == SelectionMode::Vertex) {
     int v = -1;
     if (PickVertex(screenX, screenY, thresholdPx, &v)) {
-      if (!additive) {
-        std::fill(state.sel.verts.begin(), state.sel.verts.end(), static_cast<uint8_t>(0));
-        state.sel.verts[v] = 1;
-      } else {
-        state.sel.verts[v] = state.sel.verts[v] ? 0 : 1;
-      }
+      clearForReplace();
+      apply(state.sel.verts[v]);
       return true;
     }
   } else if (state.mode == SelectionMode::Edge) {
     uint64_t key = 0;
     if (PickEdge(screenX, screenY, thresholdPx, &key)) {
-      if (!additive) {
-        state.sel.edges.clear();
-        state.sel.edges.insert(key);
-      } else if (state.sel.edges.count(key)) {
-        state.sel.edges.erase(key);
-      } else {
-        state.sel.edges.insert(key);
-      }
+      applyEdge(key);
       return true;
     }
   } else if (state.mode == SelectionMode::Face) {
     int f = -1;
     if (PickFace(screenX, screenY, &f)) {
-      if (!additive) {
-        std::fill(state.sel.faces.begin(), state.sel.faces.end(), static_cast<uint8_t>(0));
-        state.sel.faces[f] = 1;
-      } else {
-        state.sel.faces[f] = state.sel.faces[f] ? 0 : 1;
-      }
+      clearForReplace();
+      apply(state.sel.faces[f]);
       return true;
     }
   }
-  if (!additive) state.sel.Clear();
+  if (op == 0) state.sel.Clear();
   return false;
 }
 
-bool Document::BoxSelect(float x0, float y0, float x1, float y1, bool additive) {
+bool Document::BoxSelect(float x0, float y0, float x1, float y1, int op) {
   const float minX = std::min(x0, x1);
   const float maxX = std::max(x0, x1);
   const float minY = std::min(y0, y1);
@@ -900,6 +1276,7 @@ bool Document::BoxSelect(float x0, float y0, float x1, float y1, bool additive) 
     return sx >= minX && sx <= maxX && sy >= minY && sy <= maxY;
   };
   if (state.mode == SelectionMode::Object) {
+    if (op == 2) return false;
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
       if (state.objects[i].visible && inside(state.objects[i].position)) {
         state.active = i;
@@ -914,28 +1291,30 @@ bool Document::BoxSelect(float x0, float y0, float x1, float y1, bool additive) 
   SyncSelectionCounts();
   bool changed = false;
   if (state.mode == SelectionMode::Vertex) {
-    if (!additive) std::fill(state.sel.verts.begin(), state.sel.verts.end(), static_cast<uint8_t>(0));
+    if (op == 0) std::fill(state.sel.verts.begin(), state.sel.verts.end(), static_cast<uint8_t>(0));
     for (int v = 0; v < obj->mesh.VertexCount(); ++v) {
       if (inside(WorldPoint(*obj, obj->mesh.positions[v]))) {
-        state.sel.verts[v] = 1;
+        state.sel.verts[v] = op == 2 ? 0 : 1;
         changed = true;
       }
     }
   } else if (state.mode == SelectionMode::Edge) {
-    if (!additive) state.sel.edges.clear();
+    if (op == 0) state.sel.edges.clear();
     const Topology topo = BuildTopology(obj->mesh);
     for (const Edge& edge : topo.edges) {
       if (inside(WorldPoint(*obj, obj->mesh.positions[edge.a])) && inside(WorldPoint(*obj, obj->mesh.positions[edge.b]))) {
-        state.sel.edges.insert(EdgeKey(edge.a, edge.b));
+        const uint64_t key = EdgeKey(edge.a, edge.b);
+        if (op == 2) state.sel.edges.erase(key);
+        else state.sel.edges.insert(key);
         changed = true;
       }
     }
   } else if (state.mode == SelectionMode::Face) {
-    if (!additive) std::fill(state.sel.faces.begin(), state.sel.faces.end(), static_cast<uint8_t>(0));
+    if (op == 0) std::fill(state.sel.faces.begin(), state.sel.faces.end(), static_cast<uint8_t>(0));
     for (int f = 0; f < obj->mesh.FaceCount(); ++f) {
       const Vec3 center = FaceCentroid(obj->mesh, f);
       if (inside(WorldPoint(*obj, center))) {
-        state.sel.faces[f] = 1;
+        state.sel.faces[f] = op == 2 ? 0 : 1;
         changed = true;
       }
     }
@@ -979,6 +1358,30 @@ bool Document::Bevel(float width) {
   const DocumentState before = state;
   const bool ok = BevelAllEdges(obj->mesh, state.sel, width);
   return CommitOp(before, "Bisel", ok);
+}
+
+bool Document::FlipNormals() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  bool flipped = false;
+  bool anyFaceSelection = false;
+  if (state.mode == SelectionMode::Face) {
+    for (uint8_t f : state.sel.faces) {
+      if (f) {
+        anyFaceSelection = true;
+        break;
+      }
+    }
+  }
+  for (int f = 0; f < obj->mesh.FaceCount(); ++f) {
+    if (anyFaceSelection && !state.sel.faces[f]) continue;
+    auto& verts = obj->mesh.faces[f].v;
+    std::reverse(verts.begin(), verts.end());
+    if (verts.size() >= 3) flipped = true;
+  }
+  return CommitOp(before, "Inverter normais", flipped);
 }
 
 bool Document::Subdivide() {
@@ -1146,7 +1549,10 @@ void Document::DragTransform(float dxPixels, float dyPixels) {
     if (session.axis >= 1 && session.axis <= 3) {
       Vec3 axisVec{0.0f, 0.0f, 0.0f};
       axisVec[session.axis - 1] = 1.0f;
-      delta = axisVec * Dot(delta, axisVec);
+      const float amount = Dot(delta, axisVec);
+      delta = axisVec * (snapEnabled ? SnapStep(amount, 0.25f) : amount);
+    } else if (snapEnabled) {
+      delta = {SnapStep(delta.x, 0.25f), SnapStep(delta.y, 0.25f), SnapStep(delta.z, 0.25f)};
     }
     ApplyMove(delta);
   } else if (session.kind == 1) {
@@ -1155,12 +1561,39 @@ void Document::DragTransform(float dxPixels, float dyPixels) {
       axisVec = {0.0f, 0.0f, 0.0f};
       axisVec[session.axis - 1] = 1.0f;
     }
-    ApplyRotate(session.accumX * 0.012f, axisVec);
+    float angle = session.accumX * 0.012f;
+    if (snapEnabled) angle = SnapStep(angle, 15.0f * kPi / 180.0f);
+    ApplyRotate(angle, axisVec);
   } else if (session.kind == 2) {
-    const float factor = Clamp(std::exp((session.accumX - session.accumY) * 0.006f), 0.02f, 50.0f);
+    float factor = Clamp(std::exp((session.accumX - session.accumY) * 0.006f), 0.02f, 50.0f);
+    if (snapEnabled) factor = std::max(0.1f, SnapStep(factor, 0.1f));
     const int axis = (session.axis >= 1 && session.axis <= 3) ? session.axis - 1 : -1;
     ApplyScale(factor, axis);
   }
+}
+
+float Document::TransformValue() const {
+  if (!session.active) return 0.0f;
+  if (session.kind == 0) {
+    const float h = viewportHeight > 1.0f ? viewportHeight : 1.0f;
+    const float wpp = 2.0f * camera.distance * std::tan(camera.fovDeg * kPi / 360.0f) / h;
+    const Vec3 delta = camera.Right() * (session.accumX * wpp) + camera.Up() * (-session.accumY * wpp);
+    if (session.axis >= 1 && session.axis <= 3) {
+      Vec3 axisVec{0.0f, 0.0f, 0.0f};
+      axisVec[session.axis - 1] = 1.0f;
+      const float amount = Dot(delta, axisVec);
+      return snapEnabled ? SnapStep(amount, 0.25f) : amount;
+    }
+    return std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
+  }
+  if (session.kind == 1) {
+    float angle = session.accumX * 0.012f;
+    if (snapEnabled) angle = SnapStep(angle, 15.0f * kPi / 180.0f);
+    return angle * 180.0f / kPi;
+  }
+  float factor = Clamp(std::exp((session.accumX - session.accumY) * 0.006f), 0.02f, 50.0f);
+  if (snapEnabled) factor = std::max(0.1f, SnapStep(factor, 0.1f));
+  return factor;
 }
 
 void Document::EndTransform(bool commit) {
@@ -1421,6 +1854,9 @@ std::string Document::SceneJson() const {
     out << "\"faces\":" << o.mesh.FaceCount() << ",";
     out << "\"pos\":[" << FormatFloat(o.position.x) << "," << FormatFloat(o.position.y) << ","
         << FormatFloat(o.position.z) << "],";
+    const Vec3 euler = QuatToEulerDeg(o.rotation);
+    out << "\"rot\":[" << FormatFloat(euler.x) << "," << FormatFloat(euler.y) << ","
+        << FormatFloat(euler.z) << "],";
     out << "\"scale\":[" << FormatFloat(o.scale.x) << "," << FormatFloat(o.scale.y) << ","
         << FormatFloat(o.scale.z) << "],";
     out << "\"modifiers\":[";

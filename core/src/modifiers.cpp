@@ -134,10 +134,76 @@ static Mesh CatmullClarkOnce(const Mesh& mesh) {
 }
 
 Mesh CatmullClark(const Mesh& mesh, int levels) {
-  levels = ClampInt(levels, 1, 2);
+  levels = ClampInt(levels, 1, 3);
   Mesh current = mesh;
   for (int i = 0; i < levels; ++i) current = CatmullClarkOnce(current);
   return current;
+}
+
+static Mesh TriangulateMesh(const Mesh& mesh) {
+  Mesh out = mesh;
+  out.faces.clear();
+  out.faces.reserve(mesh.FaceCount() * 2);
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const auto tris = TriangulateFace(mesh, f);
+    for (const auto& tri : tris) {
+      Face face;
+      face.v = {tri[0], tri[1], tri[2]};
+      out.faces.push_back(std::move(face));
+    }
+  }
+  return out;
+}
+
+static Mesh SolidifyMesh(const Mesh& mesh, float thickness) {
+  if (mesh.Empty() || std::fabs(thickness) < 1.0e-5f) return mesh;
+  const int nv = mesh.VertexCount();
+  std::vector<Vec3> normals(nv, Vec3{0.0f, 0.0f, 0.0f});
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Vec3 weighted = FaceNormal(mesh, f) * FaceArea(mesh, f);
+    for (int v : mesh.faces[f].v) {
+      if (v >= 0 && v < nv) normals[v] += weighted;
+    }
+  }
+  for (int v = 0; v < nv; ++v) {
+    const Vec3& n = normals[v];
+    const float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+    normals[v] = len > 1.0e-8f ? n / len : Vec3{0.0f, 1.0f, 0.0f};
+  }
+  Mesh out;
+  out.positions.reserve(nv * 2);
+  out.faces.reserve(mesh.FaceCount() * 2 + 32);
+  for (int v = 0; v < nv; ++v) out.positions.push_back(mesh.positions[v]);
+  for (int v = 0; v < nv; ++v) out.positions.push_back(mesh.positions[v] - normals[v] * thickness);
+  for (const Face& f : mesh.faces) out.faces.push_back(f);
+  for (const Face& f : mesh.faces) {
+    Face inner;
+    inner.v.reserve(f.v.size());
+    for (int i = static_cast<int>(f.v.size()) - 1; i >= 0; --i) inner.v.push_back(nv + f.v[i]);
+    out.faces.push_back(std::move(inner));
+  }
+  const Topology topo = BuildTopology(mesh);
+  for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
+    if (topo.edgeFaces[e].size() != 1) continue;
+    const int f = topo.edgeFaces[e][0];
+    const auto& fv = mesh.faces[f].v;
+    const int n = static_cast<int>(fv.size());
+    int a = topo.edges[e].a;
+    int b = topo.edges[e].b;
+    for (int i = 0; i < n; ++i) {
+      const int u = fv[i];
+      const int v = fv[(i + 1) % n];
+      if (EdgeKey(u, v) == EdgeKey(topo.edges[e].a, topo.edges[e].b)) {
+        a = u;
+        b = v;
+        break;
+      }
+    }
+    Face rim;
+    rim.v = {b, a, nv + a, nv + b};
+    out.faces.push_back(std::move(rim));
+  }
+  return out;
 }
 
 Mesh EvaluateObject(const Object& object) {
@@ -158,6 +224,14 @@ Mesh EvaluateObject(const Object& object) {
       case ModifierType::Subdivision: {
         const int level = static_cast<int>(modifier.params[0] + 0.5f);
         if (level > 0) mesh = CatmullClark(mesh, level);
+        break;
+      }
+      case ModifierType::Solidify: {
+        mesh = SolidifyMesh(mesh, modifier.params[0]);
+        break;
+      }
+      case ModifierType::Triangulate: {
+        mesh = TriangulateMesh(mesh);
         break;
       }
     }

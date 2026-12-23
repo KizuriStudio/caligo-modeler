@@ -60,6 +60,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var recentColors by mutableStateOf(DEFAULT_RECENT_COLORS)
         private set
+    var selectionOp by mutableIntStateOf(0)
+        private set
+    var snapEnabled by mutableStateOf(false)
+        private set
+    var liveTransform by mutableStateOf<String?>(null)
+        private set
 
     private var geometryVersion = 0
     private var surfaceVerts = FloatArray(0)
@@ -70,6 +76,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var projM = RenderPacket.identityMatrix()
     private var pivotA = floatArrayOf(0f, 0f, 0f, 0f)
     private var cameraDistance = 4f
+    private var dragKind = 0
+    private var dragAxis = 0
 
     init {
         refresh()
@@ -274,6 +282,41 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refresh()
     }
 
+    fun cycleSelectionOp() {
+        selectionOp = (selectionOp + 1) % 3
+        if (selectionOp != 0 && tool != TOOL_SELECT) {
+            tool = TOOL_SELECT
+            marqueeArmed = false
+            loopArmed = false
+            publish()
+        }
+    }
+
+    fun selectLinked() {
+        NativeBridge.selectLinked(handle)
+        refresh()
+    }
+
+    fun selectMore() {
+        NativeBridge.selectMore(handle)
+        refresh()
+    }
+
+    fun selectLess() {
+        NativeBridge.selectLess(handle)
+        refresh()
+    }
+
+    fun selectEdgeLoop() {
+        if (NativeBridge.selectEdgeLoop(handle)) refresh()
+        else showMessage("Selecione uma aresta no modo Aresta")
+    }
+
+    fun selectEdgeRing() {
+        if (NativeBridge.selectEdgeRing(handle)) refresh()
+        else showMessage("Selecione uma aresta no modo Aresta")
+    }
+
     // ---- Picking -----------------------------------------------------------
 
     private fun thresholdPx(): Float = when (scene.mode) {
@@ -294,12 +337,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
-        NativeBridge.pick(handle, x, y, false, thresholdPx())
+        NativeBridge.pick(handle, x, y, selectionOp, thresholdPx())
         refresh()
     }
 
     fun boxSelect(x0: Float, y0: Float, x1: Float, y1: Float) {
-        NativeBridge.boxSelect(handle, x0, y0, x1, y1, false)
+        NativeBridge.boxSelect(handle, x0, y0, x1, y1, selectionOp)
         refresh()
     }
 
@@ -507,6 +550,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (ok) {
             isTransforming = true
             activeDragAxis = axisValue
+            dragKind = kind
+            dragAxis = axisValue
+            liveTransform = formatLiveTransform(kind, axisValue, 0f)
         }
         return ok
     }
@@ -514,6 +560,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun dragTransform(dx: Float, dy: Float) {
         if (!isTransforming) return
         NativeBridge.dragTransform(handle, dx, dy)
+        liveTransform = formatLiveTransform(dragKind, dragAxis, NativeBridge.getTransformValue(handle))
         rebuildGeometry()
         rebuildView()
     }
@@ -523,6 +570,51 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         NativeBridge.endTransform(handle, commit)
         isTransforming = false
         activeDragAxis = -1
+        liveTransform = null
+        refresh()
+    }
+
+    private fun formatLiveTransform(kind: Int, axisValue: Int, value: Float): String {
+        val axisName = when (axisValue) {
+            1 -> "X"
+            2 -> "Y"
+            3 -> "Z"
+            else -> "Livre"
+        }
+        return when (kind) {
+            0 -> {
+                if (axisValue in 1..3) "$axisName ${formatSigned(value, 2)} u"
+                else "Livre ${formatDecimal(kotlin.math.abs(value), 2)} u"
+            }
+            1 -> {
+                val name = if (axisValue in 1..3) axisName else "Câmera"
+                "$name ${formatSigned(value, 1)}°"
+            }
+            else -> "$axisName ${formatDecimal(value, 2)}x"
+        }
+    }
+
+    fun toggleSnap() {
+        snapEnabled = !snapEnabled
+        NativeBridge.setSnap(handle, snapEnabled)
+        showMessage(
+            if (snapEnabled) "Snap ativo: grade 0,25 · giro 15° · escala 0,1"
+            else "Snap desativado"
+        )
+    }
+
+    fun flipNormals() {
+        report(NativeBridge.flipNormals(handle), "Normais invertidas", "Nada para inverter")
+    }
+
+    fun setActiveTransform(pos: FloatArray, rotDeg: FloatArray, scale: FloatArray) {
+        if (scene.active < 0) return
+        NativeBridge.setActiveTransform(
+            handle,
+            pos[0], pos[1], pos[2],
+            rotDeg[0], rotDeg[1], rotDeg[2],
+            scale[0], scale[1], scale[2]
+        )
         refresh()
     }
 

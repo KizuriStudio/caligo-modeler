@@ -9,7 +9,7 @@
 
 namespace caligo {
 
-enum class ModifierType : int { Mirror = 0, Array = 1, Subdivision = 2 };
+enum class ModifierType : int { Mirror = 0, Array = 1, Subdivision = 2, Solidify = 3, Triangulate = 4 };
 
 struct Modifier {
   ModifierType type = ModifierType::Mirror;
@@ -98,6 +98,7 @@ class Document {
   std::vector<UndoEntry> undoStack;
   std::vector<UndoEntry> redoStack;
   TransformSession session;
+  bool snapEnabled = false;
   float viewportWidth = 1.0f;
   float viewportHeight = 1.0f;
 
@@ -137,6 +138,11 @@ class Document {
   void SyncSelectionCounts();
   std::vector<int> SelectedVertexIndices() const;
   int SelectionElementCount() const;
+  void SelectLinked();
+  void SelectMore();
+  void SelectLess();
+  bool SelectEdgeLoop();
+  bool SelectEdgeRing();
 
   // Scene objects.
   int AddPrimitive(int type);
@@ -148,14 +154,15 @@ class Document {
   void SetObjectMaterial(float roughness, float metalness);
   void RenameActiveObject(const std::string& newName);
   void ResetActiveTransform();
+  void SetActiveTransform(const Vec3& position, const Vec3& rotationDeg, const Vec3& scale);
   bool AddModifier(int type);
   bool RemoveModifier(int index);
   bool SetModifierParam(int index, int param, float value);
   bool SetModifierEnabled(int index, bool enabled);
 
-  // Picking and tools.
-  bool Pick(float screenX, float screenY, bool additive, float thresholdPx);
-  bool BoxSelect(float x0, float y0, float x1, float y1, bool additive);
+  // Picking and tools. op: 0 replace, 1 add, 2 subtract.
+  bool Pick(float screenX, float screenY, int op, float thresholdPx);
+  bool BoxSelect(float x0, float y0, float x1, float y1, int op);
   bool LoopCutAt(float screenX, float screenY, float thresholdPx, float t);
   bool LoopCutSelected(float t);
 
@@ -168,12 +175,16 @@ class Document {
   bool Dissolve();
   bool DeleteSelection();
   bool DuplicateSelection();
+  bool FlipNormals();
 
   // Transforms.
   bool BeginTransform(int kind, int axis);
   void DragTransform(float dxPixels, float dyPixels);
   void EndTransform(bool commit);
   bool ApplyTransform(int kind, int axis, float value);
+  void SetSnap(bool on) { snapEnabled = on; }
+  bool SnapEnabled() const { return snapEnabled; }
+  float TransformValue() const;
   Vec3 SelectionPivot(bool* visible) const;
   Vec3 SelectionCenterWorld(bool* visible) const;
 
