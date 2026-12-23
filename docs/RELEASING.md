@@ -13,6 +13,8 @@ As versões estáveis do Caligo Modeler são assinadas com a chave de produção
 
 O build de desenvolvimento continua usando `keystore/debug.keystore` no repositório de código. A chave de produção nunca é commitada em repositório público, e o repositório de código não guarda segredos de release nem cria tags de versão estável.
 
+O repositório de código é privado. Para o workflow do repositório de releases conseguir fazer checkout dele, crie um token com permissão de leitura desse repositório e salve como secret `CODE_REPO_TOKEN` no repositório `KizuriStudio/releases`. O workflow já usa esse secret quando presente.
+
 ## Estrutura por aplicativo
 
 - Manifesto do Caligo Modeler: `caligo-modeler/latest.json`. É o único manifesto do aplicativo.
