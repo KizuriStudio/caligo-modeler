@@ -910,6 +910,101 @@ void TestGltfImport() {
   }
 }
 
+void TestPartialBevel() {
+  auto volume = [](const Mesh& mesh) {
+    float total = 0.0f;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const auto& v = mesh.faces[f].v;
+      for (size_t i = 1; i + 1 < v.size(); ++i) {
+        total += Dot(mesh.positions[v[0]], Cross(mesh.positions[v[i]], mesh.positions[v[i + 1]])) / 6.0f;
+      }
+    }
+    return std::fabs(total);
+  };
+  // Bevel one selected edge of a cube: one strip, two corner caps, closed mesh.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    sel.edges.insert(EdgeKey(0, 1));
+    Check(BevelSelectedEdges(mesh, sel, 0.1f, 1, true), "partial bevel single edge");
+    Check(IsClosedManifold(mesh), "single edge bevel is closed");
+    Check(mesh.VertexCount() == 10, "single edge bevel adds two rail vertices");
+    Check(mesh.FaceCount() == 7, "single edge bevel adds one strip");
+    const float vol = volume(mesh);
+    Check(vol > 0.95f && vol < 1.0f, "single edge bevel removes a small wedge");
+  }
+  // Multi segment on a single edge.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    sel.edges.insert(EdgeKey(0, 1));
+    Check(BevelSelectedEdges(mesh, sel, 0.12f, 3, true), "partial bevel single edge with segments");
+    Check(IsClosedManifold(mesh), "segmented partial bevel is closed");
+    const float vol = volume(mesh);
+    Check(vol > 0.92f && vol < 1.0f, "segmented partial bevel volume");
+  }
+  // Bevel the perimeter of the top face in face mode.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    int topFace = -1;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      if (FaceCentroid(mesh, f).y > 0.9f) topFace = f;
+    }
+    Check(topFace >= 0, "cube has a top face");
+    Selection sel;
+    sel.Resize(mesh);
+    sel.faces[topFace] = 1;
+    Check(BevelSelectedEdges(mesh, sel, 0.12f, 2, true), "partial bevel face perimeter");
+    Check(IsClosedManifold(mesh), "face perimeter bevel is closed");
+    const float vol = volume(mesh);
+    Check(vol > 0.85f && vol < 1.0f, "face perimeter bevel volume");
+    Check(mesh.FaceCount() > 10, "face perimeter bevel adds faces");
+  }
+  // Bevel the four bottom edges: every touched vertex has two beveled edges.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    for (int i = 0; i < 4; ++i) sel.edges.insert(EdgeKey(i, (i + 1) % 4));
+    Check(BevelSelectedEdges(mesh, sel, 0.1f, 2, true), "partial bevel bottom loop");
+    Check(IsClosedManifold(mesh), "bottom loop bevel is closed");
+    const float vol = volume(mesh);
+    Check(vol > 0.85f && vol < 1.0f, "bottom loop bevel volume");
+  }
+  // Bevel a two edge chain: middle vertex has two beveled edges, ends have one.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    sel.edges.insert(EdgeKey(0, 1));
+    sel.edges.insert(EdgeKey(1, 2));
+    Check(BevelSelectedEdges(mesh, sel, 0.1f, 2, true), "partial bevel two edge chain");
+    Check(IsClosedManifold(mesh), "two edge chain bevel is closed");
+    const float vol = volume(mesh);
+    Check(vol > 0.85f && vol < 1.0f, "two edge chain bevel volume");
+  }
+  // No selection falls back to beveling all edges.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    Check(BevelSelectedEdges(mesh, sel, 0.08f, 2, true), "empty selection bevels all edges");
+    Check(IsClosedManifold(mesh), "empty selection bevel is closed");
+  }
+  // Document bevel respects the selected edge in edge mode.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Edge);
+    doc.ClearSelection();
+    doc.state.sel.edges.insert(EdgeKey(0, 1));
+    Check(doc.Bevel(0.08f, 1), "document bevel on selected edge");
+    Check(doc.state.objects[0].mesh.FaceCount() == 7, "document bevel only touched the selected edge");
+    Check(doc.Undo() && doc.state.objects[0].mesh.FaceCount() == 6, "undo partial bevel");
+  }
+}
+
 void TestBisect() {
   // Bisect a unit cube with a vertical plane at x = 0.25: volume is preserved and faces are split.
   {
@@ -1089,6 +1184,7 @@ int main() {
   TestGltfImport();
   TestBooleanBridgeAndClip();
   TestBisect();
+  TestPartialBevel();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

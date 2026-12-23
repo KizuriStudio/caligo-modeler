@@ -1843,7 +1843,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         "Modelar",
                         listOf(
                             "O menu Adicionar cria cubo, esfera, cilindro, cone, toro e plano.",
-                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos, Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Criar ponte entre faces (liga duas faces de mesmo número de vértices com um tubo de quads), Cortar com linha (arraste uma linha no viewport para dividir as faces do objeto ativo pelo plano da linha), Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
+                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos (chanfra as arestas selecionadas no modo Aresta, a borda das faces selecionadas no modo Face ou a malha inteira quando não há seleção), Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Criar ponte entre faces (liga duas faces de mesmo número de vértices com um tubo de quads), Cortar com linha (arraste uma linha no viewport para dividir as faces do objeto ativo pelo plano da linha), Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
                             "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave; o botão R ajusta o raio.",
                             "O menu Objeto adiciona modificadores (Espelho com opção de cortar no plano, Array, Subdivisão, Solidificar, Triangular, Bisel com largura e segmentos e Booleano de união, diferença ou interseção com outro objeto). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha.",
                             "Na lista Cena do painel, toque e segure um objeto para abrir as ações de duplicar, ocultar, aplicar modificadores e apagar."
@@ -1921,7 +1921,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.9.0-dev",
+                        text = "Caligo Modeler 0.10.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )

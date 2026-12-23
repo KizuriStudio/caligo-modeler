@@ -554,7 +554,7 @@ private fun BevelDialog(
                 HDivider()
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
-                        text = "Chanfra as arestas da malha ativa com largura e número de segmentos.",
+                        text = "Chanfra as arestas selecionadas no modo Aresta ou a borda das faces selecionadas no modo Face. Sem seleção, chanfra a malha inteira.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.Muted
                     )
@@ -1715,7 +1715,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.9.0-dev",
+            text = "Caligo Modeler 0.10.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

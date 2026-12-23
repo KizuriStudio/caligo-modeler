@@ -1642,7 +1642,8 @@ bool Document::Bevel(float width, int segments) {
   if (!obj || state.mode == SelectionMode::Object) return false;
   SyncSelectionCounts();
   const DocumentState before = state;
-  const bool ok = BevelAllEdges(obj->mesh, state.sel, width, segments);
+  const bool selectionOnly = state.mode == SelectionMode::Edge || state.mode == SelectionMode::Face;
+  const bool ok = BevelSelectedEdges(obj->mesh, state.sel, width, segments, selectionOnly);
   return CommitOp(before, "Bisel", ok);
 }
 

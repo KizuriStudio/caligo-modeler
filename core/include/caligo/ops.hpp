@@ -40,6 +40,7 @@ bool LoopCutAtEdge(Mesh& mesh, Selection& sel, uint64_t edgeKey, float t);
 
 // Whole mesh.
 bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments = 1);
+bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, bool selectionOnly);
 bool RecalculateNormals(Mesh& mesh);
 bool BisectMesh(Mesh& mesh, Selection& sel, const Vec3& planePoint, const Vec3& planeNormal);
 

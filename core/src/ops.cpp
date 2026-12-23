@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <tuple>
 #include <queue>
 #include <unordered_map>
 #include <unordered_set>
@@ -594,14 +596,51 @@ bool RecalculateNormals(Mesh& mesh) {
   return changed;
 }
 
-bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
+bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, bool selectionOnly) {
   if (width <= 1.0e-5f || mesh.faces.empty()) return false;
   segments = ClampInt(segments, 1, 12);
   Topology t = BuildTopology(mesh);
   const int nf = static_cast<int>(mesh.faces.size());
+  const int ne = static_cast<int>(t.edges.size());
+  std::vector<uint8_t> beveled(ne, 0);
+  std::unordered_map<uint64_t, int> edgeIndex;
+  edgeIndex.reserve(t.edges.size() * 2);
+  for (int e = 0; e < ne; ++e) {
+    edgeIndex.emplace(EdgeKey(t.edges[e].a, t.edges[e].b), e);
+    if (t.edgeFaces[e].size() == 2) beveled[e] = selectionOnly ? 0 : 1;
+  }
+  if (selectionOnly) {
+    if (!sel.edges.empty()) {
+      for (int e = 0; e < ne; ++e) {
+        if (t.edgeFaces[e].size() != 2) continue;
+        if (sel.edges.count(EdgeKey(t.edges[e].a, t.edges[e].b))) beveled[e] = 1;
+      }
+    } else if (sel.faces.size() == mesh.faces.size()) {
+      for (int e = 0; e < ne; ++e) {
+        if (t.edgeFaces[e].size() != 2) continue;
+        const bool f0 = sel.faces[t.edgeFaces[e][0]] != 0;
+        const bool f1 = sel.faces[t.edgeFaces[e][1]] != 0;
+        if (f0 != f1) beveled[e] = 1;
+      }
+    }
+    bool any = false;
+    for (uint8_t b : beveled) {
+      if (b) {
+        any = true;
+        break;
+      }
+    }
+    if (!any) {
+      for (int e = 0; e < ne; ++e) {
+        if (t.edgeFaces[e].size() == 2) beveled[e] = 1;
+      }
+    }
+  }
+
   Mesh out;
+  out.positions = mesh.positions;
   std::vector<std::vector<int>> cornerVert(nf);
-  std::unordered_map<int, std::vector<int>> vertexChain;
+  std::map<std::tuple<int, int, int>, int> cornerCache;
   for (int f = 0; f < nf; ++f) {
     const auto& verts = mesh.faces[f].v;
     const int n = static_cast<int>(verts.size());
@@ -610,23 +649,105 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
       const int v = verts[i];
       const int prev = verts[(i + n - 1) % n];
       const int next = verts[(i + 1) % n];
-      const Vec3 dp = mesh.positions[prev] - mesh.positions[v];
-      const Vec3 dn = mesh.positions[next] - mesh.positions[v];
-      const float lp = Length(dp);
-      const float ln = Length(dn);
+      auto ep = edgeIndex.find(EdgeKey(v, prev));
+      auto en = edgeIndex.find(EdgeKey(v, next));
+      if (ep == edgeIndex.end() || en == edgeIndex.end()) {
+        cornerVert[f][i] = v;
+        continue;
+      }
+      const int ePrev = ep->second;
+      const int eNext = en->second;
+      const bool movePrev = beveled[eNext] != 0;
+      const bool moveNext = beveled[ePrev] != 0;
+      if (!movePrev && !moveNext) {
+        cornerVert[f][i] = v;
+        continue;
+      }
+      int ea = movePrev ? ePrev : -1;
+      int eb = moveNext ? eNext : -1;
+      if (ea > eb) std::swap(ea, eb);
+      const auto key = std::make_tuple(v, ea, eb);
+      auto it = cornerCache.find(key);
+      if (it != cornerCache.end()) {
+        cornerVert[f][i] = it->second;
+        continue;
+      }
       Vec3 p = mesh.positions[v];
-      if (lp > 1.0e-8f) p += dp * (std::min(width, 0.45f * lp) / lp);
-      if (ln > 1.0e-8f) p += dn * (std::min(width, 0.45f * ln) / ln);
-      cornerVert[f][i] = static_cast<int>(out.positions.size());
+      if (movePrev) {
+        const Vec3 dp = mesh.positions[prev] - mesh.positions[v];
+        const float lp = Length(dp);
+        if (lp > 1.0e-8f) p += dp * (std::min(width, 0.45f * lp) / lp);
+      }
+      if (moveNext) {
+        const Vec3 dn = mesh.positions[next] - mesh.positions[v];
+        const float ln = Length(dn);
+        if (ln > 1.0e-8f) p += dn * (std::min(width, 0.45f * ln) / ln);
+      }
+      const int idx = static_cast<int>(out.positions.size());
       out.positions.push_back(p);
+      cornerCache.emplace(key, idx);
+      cornerVert[f][i] = idx;
+    }
+  }
+  std::vector<std::vector<int>> vertBeveledEdges(mesh.positions.size());
+  for (int e = 0; e < ne; ++e) {
+    if (!beveled[e]) continue;
+    vertBeveledEdges[t.edges[e].a].push_back(e);
+    vertBeveledEdges[t.edges[e].b].push_back(e);
+  }
+  // At a vertex where the bevel ends (exactly one beveled edge), faces that do not touch that edge
+  // have their corner replaced by the two rail points, in boundary order.
+  std::unordered_map<uint64_t, int> railOnEdge;
+  for (int v = 0; v < static_cast<int>(mesh.positions.size()); ++v) {
+    if (vertBeveledEdges[v].size() != 1) continue;
+    const int e = vertBeveledEdges[v][0];
+    const int other = t.edges[e].a == v ? t.edges[e].b : t.edges[e].a;
+    for (int f : t.edgeFaces[e]) {
+      const auto& fv = mesh.faces[f].v;
+      const int n = static_cast<int>(fv.size());
+      for (int i = 0; i < n; ++i) {
+        if (fv[i] != v) continue;
+        const int prev = fv[(i + n - 1) % n];
+        const int next = fv[(i + 1) % n];
+        const int neighbor = prev == other ? next : prev;
+        railOnEdge.emplace(EdgeKey(v, neighbor), cornerVert[f][i]);
+        break;
+      }
+    }
+  }
+  std::vector<std::vector<std::vector<int>>> cornerList(nf);
+  for (int f = 0; f < nf; ++f) {
+    const auto& verts = mesh.faces[f].v;
+    const int n = static_cast<int>(verts.size());
+    cornerList[f].resize(n);
+    for (int i = 0; i < n; ++i) {
+      const int v = verts[i];
+      cornerList[f][i].push_back(cornerVert[f][i]);
+      if (vertBeveledEdges[v].size() != 1) continue;
+      const int e = vertBeveledEdges[v][0];
+      if (t.edgeFaces[e][0] == f || t.edgeFaces[e][1] == f) continue;
+      const int prev = verts[(i + n - 1) % n];
+      const int next = verts[(i + 1) % n];
+      auto ip = railOnEdge.find(EdgeKey(v, prev));
+      auto in = railOnEdge.find(EdgeKey(v, next));
+      const int pPrev = ip != railOnEdge.end() ? ip->second : v;
+      const int pNext = in != railOnEdge.end() ? in->second : v;
+      cornerList[f][i].clear();
+      cornerList[f][i].push_back(pPrev);
+      if (pNext != pPrev) cornerList[f][i].push_back(pNext);
     }
   }
   for (int f = 0; f < nf; ++f) {
     Face face;
-    for (int cv : cornerVert[f]) face.v.push_back(cv);
-    out.faces.push_back(face);
+    for (const auto& corner : cornerList[f]) {
+      for (int id : corner) face.v.push_back(id);
+    }
+    out.faces.push_back(std::move(face));
   }
-  for (int e = 0; e < static_cast<int>(t.edges.size()); ++e) {
+
+  std::unordered_map<int, std::vector<int>> vertexChain;
+  for (int e = 0; e < ne; ++e) {
+    if (!beveled[e]) continue;
     if (t.edgeFaces[e].size() != 2) continue;
     int f = t.edgeFaces[e][0];
     int g = t.edgeFaces[e][1];
@@ -676,9 +797,9 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
       out.faces.push_back({{aF, aG, bG, bF}});
       continue;
     }
-    const Vec3 nf = FaceNormal(mesh, f);
-    const Vec3 ng = FaceNormal(mesh, g);
-    Vec3 outward = nf + ng;
+    const Vec3 nf2 = FaceNormal(mesh, f);
+    const Vec3 ng2 = FaceNormal(mesh, g);
+    Vec3 outward = nf2 + ng2;
     if (LengthSq(outward) > 1.0e-10f) outward = Normalize(outward);
     const float bulge = 0.2071f * width;
     std::vector<int> ringA(segments + 1);
@@ -688,10 +809,10 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
     ringB[0] = bF;
     ringB[segments] = bG;
     for (int s = 1; s < segments; ++s) {
-      const float t = static_cast<float>(s) / static_cast<float>(segments);
-      const float off = bulge * std::sin(kPi * t);
-      const Vec3 pa = Lerp(out.positions[aF], out.positions[aG], t) + outward * off;
-      const Vec3 pb = Lerp(out.positions[bF], out.positions[bG], t) + outward * off;
+      const float tt = static_cast<float>(s) / static_cast<float>(segments);
+      const float off = bulge * std::sin(kPi * tt);
+      const Vec3 pa = Lerp(out.positions[aF], out.positions[aG], tt) + outward * off;
+      const Vec3 pb = Lerp(out.positions[bF], out.positions[bG], tt) + outward * off;
       ringA[s] = static_cast<int>(out.positions.size());
       out.positions.push_back(pa);
       ringB[s] = static_cast<int>(out.positions.size());
@@ -705,27 +826,33 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
       out.faces.push_back({{ringA[s], ringA[s + 1], ringB[s + 1], ringB[s]}});
     }
   }
-  // Corner polygons at each vertex.
+
+  // Corner polygons at each beveled vertex.
   for (int v = 0; v < static_cast<int>(mesh.positions.size()); ++v) {
     const auto& incident = t.vertexFaces[v];
     if (incident.size() < 3) continue;
-    Vec3 vertexNormal{0.0f, 0.0f, 0.0f};
     std::vector<int> pts;
+    std::unordered_set<int> seen;
+    auto addPoint = [&](int p) {
+      if (seen.insert(p).second) pts.push_back(p);
+    };
+    Vec3 vertexNormal{0.0f, 0.0f, 0.0f};
     for (int f : incident) {
       vertexNormal += FaceNormal(mesh, f);
       const auto& fv = mesh.faces[f].v;
       for (int i = 0; i < static_cast<int>(fv.size()); ++i) {
         if (fv[i] == v) {
-          pts.push_back(cornerVert[f][i]);
+          for (int id : cornerList[f][i]) addPoint(id);
           break;
         }
       }
     }
     auto chain = vertexChain.find(v);
     if (chain != vertexChain.end()) {
-      for (int p : chain->second) pts.push_back(p);
+      for (int p : chain->second) addPoint(p);
     }
     if (pts.size() < 3) continue;
+    if (LengthSq(vertexNormal) < 1.0e-12f) continue;
     vertexNormal = Normalize(vertexNormal);
     Vec3 center{0.0f, 0.0f, 0.0f};
     for (int p : pts) center += out.positions[p];
@@ -767,9 +894,14 @@ bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
       out.faces.push_back(hole);
     }
   }
+  CompactMesh(out);
   mesh = std::move(out);
   sel.Resize(mesh);
   return true;
+}
+
+bool BevelAllEdges(Mesh& mesh, Selection& sel, float width, int segments) {
+  return BevelSelectedEdges(mesh, sel, width, segments, false);
 }
 
 bool SubdivideSelectedFaces(Mesh& mesh, Selection& sel) {
