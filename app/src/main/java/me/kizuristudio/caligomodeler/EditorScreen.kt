@@ -319,7 +319,7 @@ private fun ThinDivider() {
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(color)
+            .background(Kz.Border)
     )
 }
 
