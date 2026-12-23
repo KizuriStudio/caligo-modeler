@@ -54,6 +54,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var density = 3f
         private set
+    var ortho by mutableStateOf(false)
+        private set
+    var viewLabel by mutableStateOf("Perspectiva")
+        private set
+    var recentColors by mutableStateOf(DEFAULT_RECENT_COLORS)
+        private set
 
     private var geometryVersion = 0
     private var surfaceVerts = FloatArray(0)
@@ -96,7 +102,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewM = NativeBridge.getViewMatrix(handle)
         projM = NativeBridge.getProjectionMatrix(handle)
         pivotA = NativeBridge.getPivot(handle)
-        cameraDistance = NativeBridge.getCameraInfo(handle)[3]
+        val info = NativeBridge.getCameraInfo(handle)
+        cameraDistance = info[3]
+        if (info.size > 4) ortho = info[4] > 0.5f
         publish()
     }
 
@@ -150,6 +158,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun orbit(dx: Float, dy: Float) {
         NativeBridge.orbit(handle, dx, dy)
+        viewLabel = "Livre"
         rebuildView()
     }
 
@@ -165,12 +174,35 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPreset(preset: Int) {
         NativeBridge.setCameraPreset(handle, preset)
+        viewLabel = when (preset) {
+            1 -> "Topo"
+            2 -> "Frente"
+            3 -> "Lado direito"
+            4 -> "Costas"
+            5 -> "Lado esquerdo"
+            6 -> "Base"
+            else -> "Perspectiva"
+        }
         rebuildView()
     }
 
-    fun setOrtho(ortho: Boolean) {
-        NativeBridge.setOrtho(handle, ortho)
+    fun snapView(axis: Int, sign: Int) {
+        NativeBridge.snapView(handle, axis, sign)
+        viewLabel = when (axis) {
+            0 -> if (sign >= 0) "Lado direito" else "Lado esquerdo"
+            1 -> if (sign >= 0) "Topo" else "Base"
+            else -> if (sign >= 0) "Frente" else "Costas"
+        }
         rebuildView()
+    }
+
+    fun applyOrtho(value: Boolean) {
+        NativeBridge.setOrtho(handle, value)
+        rebuildView()
+    }
+
+    fun toggleOrtho() {
+        applyOrtho(!ortho)
     }
 
     fun frameAll() {
@@ -647,6 +679,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun setMaterial(roughness: Float, metalness: Float) {
         NativeBridge.setObjectMaterial(handle, roughness, metalness)
         refresh()
+    }
+
+    fun addRecentColor(hex: String) {
+        val clean = hex.uppercase()
+        val next = ArrayList<String>()
+        next.add(clean)
+        for (item in recentColors) {
+            if (!item.equals(clean, ignoreCase = true)) next.add(item)
+        }
+        recentColors = next.take(8)
     }
 
     fun renameActiveObject(name: String) {

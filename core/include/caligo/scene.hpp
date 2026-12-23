@@ -120,7 +120,9 @@ class Document {
   void FrameAll();
   void FrameSelection();
   void SetViewPreset(int preset);
+  void SetViewDirection(int axis, int sign);
   void SetOrtho(bool ortho) { camera.ortho = ortho; }
+  bool IsOrtho() const { return camera.ortho; }
   Mat4 ViewMatrix() const { return camera.View(); }
   Mat4 ProjMatrix() const;
   Vec3 CameraEye() const { return camera.Eye(); }

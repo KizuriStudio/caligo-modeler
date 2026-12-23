@@ -73,6 +73,11 @@ JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setOrtho(
   Get(handle)->SetOrtho(ortho == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_snapView(JNIEnv*, jobject, jlong handle,
+                                                                                jint axis, jint sign) {
+  Get(handle)->SetViewDirection(static_cast<int>(axis), static_cast<int>(sign));
+}
+
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_frameAll(JNIEnv*, jobject, jlong handle) {
   Get(handle)->FrameAll();
 }
@@ -116,10 +121,10 @@ JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_ge
                                                                                             jlong handle) {
   Document* doc = Get(handle);
   const caligo::Vec3 eye = doc->CameraEye();
-  jfloatArray arr = env->NewFloatArray(4);
+  jfloatArray arr = env->NewFloatArray(5);
   if (arr) {
-    const jfloat values[4] = {eye.x, eye.y, eye.z, doc->camera.distance};
-    env->SetFloatArrayRegion(arr, 0, 4, values);
+    const jfloat values[5] = {eye.x, eye.y, eye.z, doc->camera.distance, doc->IsOrtho() ? 1.0f : 0.0f};
+    env->SetFloatArrayRegion(arr, 0, 5, values);
   }
   return arr;
 }

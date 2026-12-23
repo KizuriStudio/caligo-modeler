@@ -1,5 +1,6 @@
 package me.kizuristudio.caligomodeler
 
+import android.content.Context
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
@@ -9,8 +10,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,9 +23,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,19 +41,28 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -55,6 +70,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 enum class ValueOp { EXTRUDE, INSET, BEVEL, LOOPCUT }
 
@@ -68,6 +86,25 @@ fun EditorScreen(vm: EditorViewModel) {
     var extrudeValue by remember { mutableFloatStateOf(0.25f) }
     var insetValue by remember { mutableFloatStateOf(0.12f) }
     var bevelValue by remember { mutableFloatStateOf(0.08f) }
+
+    val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences("caligo_ui", Context.MODE_PRIVATE)
+    }
+    var panelWidth by remember { mutableFloatStateOf(prefs.getFloat("panel_width", 262f)) }
+    var panelOpen by remember { mutableStateOf(prefs.getBoolean("panel_open", true)) }
+    var splitFraction by remember { mutableFloatStateOf(prefs.getFloat("split_fraction", 0.36f)) }
+    var dragStartWidth by remember { mutableFloatStateOf(panelWidth) }
+    var panelHeightPx by remember { mutableIntStateOf(1) }
+    val density = LocalDensity.current.density
+
+    LaunchedEffect(panelWidth, panelOpen, splitFraction) {
+        prefs.edit()
+            .putFloat("panel_width", panelWidth)
+            .putBoolean("panel_open", panelOpen)
+            .putFloat("split_fraction", splitFraction)
+            .apply()
+    }
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -96,119 +133,165 @@ fun EditorScreen(vm: EditorViewModel) {
                 onOpenOp = { opDialog = it }
             )
             HDivider()
-            Row(modifier = Modifier.weight(1f)) {
-                ToolRail(vm = vm, onOpenOp = { opDialog = it })
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .background(Kz.Viewport)
-                ) {
-                    Viewport(vm = vm, onMarquee = { marquee = it })
-
-                    ViewHeader(
-                        vm = vm,
-                        onOpenOp = { opDialog = it },
-                        onOpenKeypad = { transformDialog = true },
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val minPanelWidth = 200f
+                val maxPanelWidth = (maxWidth.value - 40f - 150f).coerceAtLeast(minPanelWidth).coerceAtMost(420f)
+                val shownWidth = panelWidth.coerceIn(minPanelWidth, maxPanelWidth)
+                val safeSplit = splitFraction.coerceIn(0.15f, 0.8f)
+                Row(modifier = Modifier.fillMaxSize()) {
+                    ToolRail(vm = vm)
+                    BoxWithConstraints(
                         modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp)
-                    )
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(Kz.Viewport)
+                    ) {
+                        val compactHeader = maxWidth < 420.dp
+                        Viewport(vm = vm, onMarquee = { marquee = it })
 
-                    ViewPresets(
-                        vm = vm,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 40.dp, end = 8.dp)
-                    )
-
-                    if (vm.loopArmed) {
-                        ViewHint(
-                            text = "Loop cut: toque em uma aresta",
+                        ViewHeader(
+                            vm = vm,
+                            onOpenOp = { opDialog = it },
+                            onOpenKeypad = { transformDialog = true },
+                            compact = compactHeader,
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 62.dp)
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
                         )
-                    } else if (vm.marqueeArmed && vm.tool == TOOL_SELECT) {
-                        ViewHint(
-                            text = "Caixa: arraste para marcar",
+
+                        NavControls(
+                            vm = vm,
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 62.dp)
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
                         )
-                    }
 
-                    marquee?.let { rect ->
-                        MarqueeOverlay(
-                            rect = rect,
-                            modifier = Modifier.matchParentSize()
-                        )
-                    }
+                        if (vm.loopArmed) {
+                            ViewHint(
+                                text = "Loop cut: toque em uma aresta",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
+                        } else if (vm.marqueeArmed && vm.tool == TOOL_SELECT) {
+                            ViewHint(
+                                text = "Caixa: arraste para marcar",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
+                        }
 
-                    Text(
-                        text = "${vm.scene.stats.verts} V  ${vm.scene.stats.edges} A  ${vm.scene.stats.faces} F  ${vm.scene.stats.tris} T",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
-                        color = Kz.PaperDim,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp)
-                            .background(Kz.Ink.copy(alpha = 0.45f), FlatShape)
-                            .padding(horizontal = 5.dp, vertical = 3.dp)
-                    )
+                        marquee?.let { rect ->
+                            MarqueeOverlay(
+                                rect = rect,
+                                modifier = Modifier.matchParentSize()
+                            )
+                        }
 
-                    val selectionText = if (vm.scene.mode == MODE_OBJECT) {
-                        if (vm.scene.active >= 0) "1 objeto ativo" else "Nenhum objeto"
-                    } else {
-                        "${vm.scene.selected} selecionados"
-                    }
-                    Text(
-                        text = "${MODE_NAMES.getOrElse(vm.scene.mode) { "" }} · $selectionText",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
-                        color = Kz.PaperDim,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(8.dp)
-                            .background(Kz.Ink.copy(alpha = 0.45f), FlatShape)
-                            .padding(horizontal = 5.dp, vertical = 3.dp)
-                    )
-
-                    vm.snackbar?.let { message ->
                         Text(
-                            text = message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Kz.Paper,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
+                            text = "${vm.scene.stats.verts} V  ${vm.scene.stats.edges} A  ${vm.scene.stats.faces} F  ${vm.scene.stats.tris} T",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                            color = Kz.PaperDim,
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(start = 12.dp, end = 12.dp, bottom = 34.dp)
-                                .background(Kz.Panel.copy(alpha = 0.96f), FlatShape)
-                                .border(1.dp, Kz.BorderStrong, FlatShape)
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                                .background(Kz.Ink.copy(alpha = 0.45f), FlatShape)
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
                         )
+
+                        val selectionText = if (vm.scene.mode == MODE_OBJECT) {
+                            if (vm.scene.active >= 0) "1 objeto ativo" else "Nenhum objeto"
+                        } else {
+                            "${vm.scene.selected} selecionados"
+                        }
+                        Text(
+                            text = "${vm.viewLabel} · ${MODE_NAMES.getOrElse(vm.scene.mode) { "" }} · $selectionText",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                            color = Kz.PaperDim,
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .background(Kz.Ink.copy(alpha = 0.45f), FlatShape)
+                                .padding(horizontal = 5.dp, vertical = 3.dp)
+                        )
+
+                        vm.snackbar?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Kz.Paper,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 34.dp)
+                                    .background(Kz.Panel.copy(alpha = 0.96f), FlatShape)
+                                    .border(1.dp, Kz.BorderStrong, FlatShape)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
                     }
-                }
-                VDivider()
-                Column(
-                    modifier = Modifier
-                        .width(250.dp)
-                        .fillMaxHeight()
-                ) {
-                    OutlinerPanel(
-                        vm = vm,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.34f)
+
+                    SidebarHandle(
+                        open = panelOpen,
+                        onToggle = { panelOpen = !panelOpen },
+                        onDragStart = { dragStartWidth = panelWidth },
+                        onDrag = { totalDx ->
+                            if (panelOpen) {
+                                panelWidth = (dragStartWidth - totalDx / density)
+                                    .coerceIn(minPanelWidth, maxPanelWidth)
+                            }
+                        },
+                        onDragEnd = { totalDx ->
+                            if (panelOpen) {
+                                val raw = dragStartWidth - totalDx / density
+                                if (raw < minPanelWidth - 12f) {
+                                    panelOpen = false
+                                } else {
+                                    panelWidth = raw.coerceIn(minPanelWidth, maxPanelWidth)
+                                }
+                            } else if (totalDx < -16f) {
+                                panelOpen = true
+                            }
+                        },
+                        modifier = Modifier.fillMaxHeight()
                     )
-                    HDivider()
-                    PropertiesPanel(
-                        vm = vm,
-                        onImport = { importLauncher.launch(arrayOf("*/*")) },
-                        onAbout = { showAbout = true },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(0.66f)
-                    )
+
+                    if (panelOpen) {
+                        Column(
+                            modifier = Modifier
+                                .width(shownWidth.dp)
+                                .fillMaxHeight()
+                                .onSizeChanged { panelHeightPx = it.height.coerceAtLeast(1) }
+                        ) {
+                            OutlinerPanel(
+                                vm = vm,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(safeSplit)
+                            )
+                            SplitHandle(
+                                onDrag = { dyPx ->
+                                    splitFraction = (splitFraction + dyPx / panelHeightPx.toFloat())
+                                        .coerceIn(0.15f, 0.8f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            PropertiesPanel(
+                                vm = vm,
+                                onImport = { importLauncher.launch(arrayOf("*/*")) },
+                                onAbout = { showAbout = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f - safeSplit)
+                            )
+                        }
+                    }
                 }
             }
             HDivider()
@@ -403,12 +486,15 @@ private fun MenuBar(
                 onDismissRequest = { close() },
                 modifier = Modifier.background(Kz.Panel)
             ) {
-                MenuAction("Perspectiva", onClick = { close(); vm.setPreset(0) })
-                MenuAction("Topo", onClick = { close(); vm.setPreset(1) })
-                MenuAction("Frente", onClick = { close(); vm.setPreset(2) })
-                MenuAction("Lado", onClick = { close(); vm.setPreset(3) })
-                MenuAction("Ortográfica", onClick = { close(); vm.setOrtho(true) })
-                MenuAction("Perspectiva (lente)", onClick = { close(); vm.setOrtho(false) })
+                MenuAction("Perspectiva", hint = if (vm.viewLabel == "Perspectiva") "atual" else null, onClick = { close(); vm.setPreset(0) })
+                MenuAction("Topo", hint = if (vm.viewLabel == "Topo") "atual" else null, onClick = { close(); vm.setPreset(1) })
+                MenuAction("Frente", hint = if (vm.viewLabel == "Frente") "atual" else null, onClick = { close(); vm.setPreset(2) })
+                MenuAction("Costas", hint = if (vm.viewLabel == "Costas") "atual" else null, onClick = { close(); vm.setPreset(4) })
+                MenuAction("Lado direito", hint = if (vm.viewLabel == "Lado direito") "atual" else null, onClick = { close(); vm.setPreset(3) })
+                MenuAction("Lado esquerdo", hint = if (vm.viewLabel == "Lado esquerdo") "atual" else null, onClick = { close(); vm.setPreset(5) })
+                MenuAction("Base", hint = if (vm.viewLabel == "Base") "atual" else null, onClick = { close(); vm.setPreset(6) })
+                MenuAction("Ortográfica", onClick = { close(); vm.applyOrtho(true) })
+                MenuAction("Perspectiva (lente)", onClick = { close(); vm.applyOrtho(false) })
                 MenuAction("Enquadrar tudo", onClick = { close(); vm.frameAll() })
                 MenuAction("Enquadrar seleção", onClick = { close(); vm.frameSelection() })
             }
@@ -681,81 +767,106 @@ private fun ViewHeader(
     vm: EditorViewModel,
     onOpenOp: (ValueOp) -> Unit,
     onOpenKeypad: () -> Unit,
+    compact: Boolean,
     modifier: Modifier = Modifier
 ) {
-    var modeMenu by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box {
-            Row(
-                modifier = Modifier
-                    .height(26.dp)
-                    .clip(FlatShape)
-                    .background(Kz.Panel.copy(alpha = 0.92f))
-                    .border(1.dp, Kz.Border, FlatShape)
-                    .clickable { modeMenu = true }
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" },
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = Kz.Paper
-                )
-                Spacer(Modifier.width(6.dp))
-                KIcon(kind = KIconKind.Chevron, tint = Kz.Muted, size = 11)
-            }
-            DropdownMenu(
-                expanded = modeMenu,
-                onDismissRequest = { modeMenu = false },
-                modifier = Modifier.background(Kz.Panel)
-            ) {
-                for (mode in 0..3) {
-                    MenuAction(
-                        text = MODE_NAMES[mode],
-                        hint = if (mode == vm.scene.mode) "ativo" else null,
-                        onClick = {
-                            modeMenu = false
-                            vm.setMode(mode)
-                        }
-                    )
-                }
-            }
+    if (compact) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            ModeDropdown(vm)
+            ToolOptions(vm, onOpenOp, onOpenKeypad)
         }
+    } else {
+        Row(
+            modifier = modifier,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            ModeDropdown(vm)
+            ToolOptions(vm, onOpenOp, onOpenKeypad)
+        }
+    }
+}
 
+@Composable
+private fun ModeDropdown(vm: EditorViewModel) {
+    var modeMenu by remember { mutableStateOf(false) }
+    Box {
         Row(
             modifier = Modifier
                 .height(26.dp)
                 .clip(FlatShape)
                 .background(Kz.Panel.copy(alpha = 0.92f))
                 .border(1.dp, Kz.Border, FlatShape)
-                .padding(horizontal = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                .clickable { modeMenu = true }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (vm.tool == TOOL_SELECT) {
-                HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
-                if (vm.scene.mode != MODE_OBJECT) {
-                    HeaderToggle("Loop cut", vm.loopArmed, onClick = { vm.toggleLoop() })
-                    HeaderToggle(
-                        text = "T ${formatDecimal(vm.loopT, 2)}",
-                        active = vm.loopArmed || vm.scene.mode == MODE_EDGE,
-                        onClick = { onOpenOp(ValueOp.LOOPCUT) }
-                    )
-                }
-            } else {
-                for (axisIndex in 0..3) {
-                    HeaderToggle(
-                        text = AXIS_NAMES[axisIndex],
-                        active = vm.axis == axisIndex,
-                        onClick = { vm.chooseAxis(axisIndex) }
-                    )
-                }
-                HeaderToggle("Valor...", false, onClick = onOpenKeypad)
+            Text(
+                text = MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Kz.Paper
+            )
+            Spacer(Modifier.width(6.dp))
+            KIcon(kind = KIconKind.Chevron, tint = Kz.Muted, size = 11)
+        }
+        DropdownMenu(
+            expanded = modeMenu,
+            onDismissRequest = { modeMenu = false },
+            modifier = Modifier.background(Kz.Panel)
+        ) {
+            for (mode in 0..3) {
+                MenuAction(
+                    text = MODE_NAMES[mode],
+                    hint = if (mode == vm.scene.mode) "ativo" else null,
+                    onClick = {
+                        modeMenu = false
+                        vm.setMode(mode)
+                    }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ToolOptions(
+    vm: EditorViewModel,
+    onOpenOp: (ValueOp) -> Unit,
+    onOpenKeypad: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .height(26.dp)
+            .clip(FlatShape)
+            .background(Kz.Panel.copy(alpha = 0.92f))
+            .border(1.dp, Kz.Border, FlatShape)
+            .padding(horizontal = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        if (vm.tool == TOOL_SELECT) {
+            HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
+            if (vm.scene.mode != MODE_OBJECT) {
+                HeaderToggle("Loop cut", vm.loopArmed, onClick = { vm.toggleLoop() })
+                HeaderToggle(
+                    text = "T ${formatDecimal(vm.loopT, 2)}",
+                    active = vm.loopArmed || vm.scene.mode == MODE_EDGE,
+                    onClick = { onOpenOp(ValueOp.LOOPCUT) }
+                )
+            }
+        } else {
+            for (axisIndex in 0..3) {
+                HeaderToggle(
+                    text = AXIS_NAMES[axisIndex],
+                    active = vm.axis == axisIndex,
+                    onClick = { vm.chooseAxis(axisIndex) }
+                )
+            }
+            HeaderToggle("Valor", false, onClick = onOpenKeypad)
         }
     }
 }
@@ -768,100 +879,379 @@ private fun HeaderToggle(text: String, active: Boolean, onClick: () -> Unit) {
             .clip(FlatShape)
             .background(if (active) Kz.Blue else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
+            .padding(horizontal = 5.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+            ),
             color = if (active) Kz.Paper else Kz.PaperDim,
             maxLines = 1
         )
     }
 }
 
+// ---- Navigation gizmo ------------------------------------------------------
+
+private data class NavBubble(
+    val axis: Int,
+    val sign: Int,
+    val label: String,
+    val x: Float,
+    val y: Float,
+    val depth: Float
+)
+
+private fun navBubbles(view: FloatArray): List<NavBubble> {
+    val labels = arrayOf("X", "Y", "Z")
+    val list = ArrayList<NavBubble>(6)
+    for (axis in 0..2) {
+        for (sign in intArrayOf(1, -1)) {
+            val wx = if (axis == 0) sign.toFloat() else 0f
+            val wy = if (axis == 1) sign.toFloat() else 0f
+            val wz = if (axis == 2) sign.toFloat() else 0f
+            val cx = view[0] * wx + view[4] * wy + view[8] * wz
+            val cy = view[1] * wx + view[5] * wy + view[9] * wz
+            val cz = view[2] * wx + view[6] * wy + view[10] * wz
+            list.add(NavBubble(axis, sign, labels[axis], cx, cy, cz))
+        }
+    }
+    list.sortBy { it.depth }
+    return list
+}
+
 @Composable
-private fun ViewPresets(vm: EditorViewModel, modifier: Modifier = Modifier) {
-    var preset by remember { mutableIntStateOf(0) }
-    var ortho by remember { mutableStateOf(false) }
-    Row(
-        modifier = modifier
-            .height(26.dp)
-            .clip(FlatShape)
-            .background(Kz.Panel.copy(alpha = 0.92f))
-            .border(1.dp, Kz.Border, FlatShape)
-            .padding(horizontal = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
+private fun NavControls(vm: EditorViewModel, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        val labels = listOf("Persp", "Topo", "Frente", "Lado")
-        labels.forEachIndexed { index, label ->
+        NavigationGizmo(vm = vm, modifier = Modifier.size(96.dp))
+        Spacer(Modifier.height(1.dp))
+        NavCircleButton(
+            kind = KIconKind.ZoomIn,
+            label = "Aproximar",
+            onClick = { vm.zoom(1.25f) }
+        )
+        NavCircleButton(
+            kind = KIconKind.ZoomOut,
+            label = "Afastar",
+            onClick = { vm.zoom(0.8f) }
+        )
+        NavCircleButton(
+            kind = KIconKind.Frame,
+            label = "Enquadrar tudo",
+            onClick = { vm.frameAll() }
+        )
+        NavCircleButton(
+            kind = KIconKind.Target,
+            label = "Enquadrar seleção",
+            onClick = { vm.frameSelection() }
+        )
+        NavCircleButton(
+            kind = if (vm.ortho) KIconKind.Ortho else KIconKind.Perspective,
+            label = if (vm.ortho) {
+                "Vista ortográfica, toque para voltar à perspectiva"
+            } else {
+                "Vista em perspectiva, toque para vista ortográfica"
+            },
+            active = vm.ortho,
+            onClick = { vm.toggleOrtho() }
+        )
+    }
+}
+
+@Composable
+private fun NavCircleButton(
+    kind: KIconKind,
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(26.dp)
+            .clip(CircleShape)
+            .background(if (active) Kz.Blue else Kz.Panel.copy(alpha = 0.86f))
+            .border(1.dp, if (active) Kz.BlueHigh else Kz.BorderStrong, CircleShape)
+            .semantics { contentDescription = label }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        KIcon(kind = kind, tint = if (active) Kz.Paper else Kz.PaperDim, size = 14)
+    }
+}
+
+@Composable
+private fun NavigationGizmo(vm: EditorViewModel, modifier: Modifier = Modifier) {
+    val packet = vm.framePacket
+    val view = packet.view
+    val bubbles = remember(view.contentHashCode()) { navBubbles(view) }
+    val density = LocalDensity.current
+    val radiusPx = with(density) { 33.dp.toPx() }
+    val hitRadius = with(density) { 19.dp.toPx() }
+    val bubbleSize = 22.dp
+    val axisColors = arrayOf(Kz.AxisX, Kz.AxisY, Kz.AxisZ)
+
+    Box(
+        modifier = modifier.pointerInput(Unit) {
+            val w = size.width.toFloat().coerceAtLeast(1f)
+            val h = size.height.toFloat().coerceAtLeast(1f)
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                fun hitBubble(x: Float, y: Float): NavBubble? {
+                    var best: NavBubble? = null
+                    var bestDist = hitRadius
+                    var bestDepth = -10f
+                    for (b in navBubbles(vm.framePacket.view)) {
+                        val bx = cx + b.x * radiusPx
+                        val by = cy - b.y * radiusPx
+                        val d = hypot(x - bx, y - by)
+                        val closer = d < bestDist - 2f
+                        val tiedNearer = abs(d - bestDist) <= 2f && b.depth > bestDepth
+                        if (d < hitRadius && (closer || tiedNearer)) {
+                            bestDist = d
+                            bestDepth = b.depth
+                            best = b
+                        }
+                    }
+                    return best
+                }
+                val target = hitBubble(down.position.x, down.position.y)
+                var dragging = false
+                var lastX = down.position.x
+                var lastY = down.position.y
+                down.consume()
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull() ?: break
+                    if (!change.pressed) break
+                    val x = change.position.x
+                    val y = change.position.y
+                    if (!dragging && hypot(x - down.position.x, y - down.position.y) > viewConfiguration.touchSlop) {
+                        dragging = true
+                    }
+                    if (dragging) {
+                        vm.orbit(x - lastX, y - lastY)
+                    }
+                    lastX = x
+                    lastY = y
+                    change.consume()
+                }
+                if (!dragging && target != null) {
+                    vm.snapView(target.axis, target.sign)
+                }
+            }
+        },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = center
+            val current = navBubbles(vm.framePacket.view)
+            for (b in current) {
+                val color = axisColors[b.axis].copy(alpha = if (b.sign > 0) 0.82f else 0.28f)
+                drawLine(
+                    color = color,
+                    start = c,
+                    end = Offset(c.x + b.x * radiusPx, c.y - b.y * radiusPx),
+                    strokeWidth = 1.5.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+            drawCircle(color = Kz.Muted, radius = 2.2.dp.toPx(), center = c)
+        }
+        for (b in bubbles) {
+            val color = axisColors[b.axis]
+            val positive = b.sign > 0
             Box(
                 modifier = Modifier
-                    .height(20.dp)
-                    .clip(FlatShape)
-                    .background(if (preset == index) Kz.PanelHigher else Color.Transparent)
-                    .clickable {
-                        preset = index
-                        ortho = index != 0
-                        vm.setPreset(index)
+                    .offset {
+                        IntOffset(
+                            (b.x * radiusPx).roundToInt(),
+                            (-b.y * radiusPx).roundToInt()
+                        )
                     }
-                    .padding(horizontal = 6.dp),
+                    .size(bubbleSize)
+                    .clip(CircleShape)
+                    .background(if (positive) color else Color(0xFF262626))
+                    .border(
+                        width = if (positive) 1.dp else 1.5.dp,
+                        color = if (positive) Color(0xFF121212).copy(alpha = 0.45f) else color.copy(alpha = 0.9f),
+                        shape = CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (preset == index) Kz.Paper else Kz.PaperDim,
-                    maxLines = 1
+                    text = b.label,
+                    style = TextStyle(
+                        fontFamily = Bricolage,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = if (positive) Color(0xFF111111) else color
+                    )
                 )
             }
         }
-        Box(
-            modifier = Modifier
-                .width(1.dp)
-                .height(16.dp)
-                .background(Kz.BorderSoft)
-        )
-        Box(
-            modifier = Modifier
-                .height(20.dp)
-                .clip(FlatShape)
-                .background(if (ortho) Kz.Blue else Color.Transparent)
-                .clickable {
-                    ortho = !ortho
-                    vm.setOrtho(ortho)
+    }
+}
+
+// ---- Panel handles ---------------------------------------------------------
+
+@Composable
+private fun SidebarHandle(
+    open: Boolean,
+    onToggle: () -> Unit,
+    onDragStart: () -> Unit,
+    onDrag: (Float) -> Unit,
+    onDragEnd: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val toggleState = rememberUpdatedState(onToggle)
+    val dragStartState = rememberUpdatedState(onDragStart)
+    val dragState = rememberUpdatedState(onDrag)
+    val dragEndState = rememberUpdatedState(onDragEnd)
+    val handleWidth = if (open) 12.dp else 24.dp
+    Box(
+        modifier = modifier
+            .width(handleWidth)
+            .background(if (open) Kz.Border else Kz.Panel)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val slop = viewConfiguration.touchSlop
+                    var totalDx = 0f
+                    var dragging = false
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        if (!change.pressed) break
+                        totalDx += change.position.x - change.previousPosition.x
+                        if (!dragging && abs(totalDx) > slop) {
+                            dragging = true
+                            dragStartState.value.invoke()
+                        }
+                        if (dragging) dragState.value.invoke(totalDx)
+                        change.consume()
+                    }
+                    if (dragging) dragEndState.value.invoke(totalDx) else toggleState.value.invoke()
                 }
-                .padding(horizontal = 6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Ort",
-                style = MaterialTheme.typography.labelSmall,
-                color = if (ortho) Kz.Paper else Kz.PaperDim,
-                maxLines = 1
-            )
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        if (open) {
+            Box(
+                modifier = Modifier
+                    .width(handleWidth - 2.dp)
+                    .height(52.dp)
+                    .background(Kz.PanelHigh)
+                    .border(1.dp, Kz.Border, FlatShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier.padding(vertical = 4.dp)
+                ) {
+                    KIcon(
+                        kind = KIconKind.Chevron,
+                        tint = Kz.PaperDim,
+                        size = 10,
+                        modifier = Modifier.rotate(270f)
+                    )
+                    for (i in 0..2) {
+                        Box(
+                            modifier = Modifier
+                                .size(2.dp)
+                                .background(Kz.BorderStrong)
+                        )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(handleWidth - 2.dp)
+                        .height(30.dp)
+                        .background(Kz.PanelHigh)
+                        .border(1.dp, Kz.Border, FlatShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KIcon(
+                        kind = KIconKind.Chevron,
+                        tint = Kz.Paper,
+                        size = 11,
+                        modifier = Modifier.rotate(90f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    for (ch in "PAINEL") {
+                        Text(
+                            text = ch.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Kz.Muted,
+                            fontSize = 9.sp
+                        )
+                    }
+                }
+            }
         }
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(FlatShape)
-                .clickable {
-                    preset = 0
-                    vm.frameAll()
-                },
-            contentAlignment = Alignment.Center
+    }
+}
+
+@Composable
+private fun SplitHandle(onDrag: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val dragState = rememberUpdatedState(onDrag)
+    Box(
+        modifier = modifier
+            .height(8.dp)
+            .background(Kz.InkLift)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var lastY = down.position.y
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        if (!change.pressed) break
+                        val y = change.position.y
+                        val dy = y - lastY
+                        lastY = y
+                        if (dy != 0f) dragState.value.invoke(dy)
+                        change.consume()
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            KIcon(kind = KIconKind.Frame, tint = Kz.PaperDim, size = 13)
-        }
-        Box(
-            modifier = Modifier
-                .size(22.dp)
-                .clip(FlatShape)
-                .clickable { vm.frameSelection() },
-            contentAlignment = Alignment.Center
-        ) {
-            KIcon(kind = KIconKind.Target, tint = Kz.PaperDim, size = 13)
+            for (i in 0..2) {
+                Box(
+                    modifier = Modifier
+                        .size(2.dp)
+                        .background(Kz.BorderStrong)
+                )
+            }
         }
     }
 }
@@ -930,7 +1320,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.2.0-dev",
+            text = "Caligo Modeler 0.3.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

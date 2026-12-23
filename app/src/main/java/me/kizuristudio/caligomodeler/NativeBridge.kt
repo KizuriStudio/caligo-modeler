@@ -11,6 +11,7 @@ object NativeBridge {
     external fun setDocumentName(handle: Long, name: String)
     external fun setViewport(handle: Long, width: Int, height: Int)
     external fun setCameraPreset(handle: Long, preset: Int)
+    external fun snapView(handle: Long, axis: Int, sign: Int)
     external fun setOrtho(handle: Long, ortho: Boolean)
     external fun frameAll(handle: Long)
     external fun frameSelection(handle: Long)

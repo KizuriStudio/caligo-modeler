@@ -97,6 +97,10 @@ data class RenderPacket(
     }
 }
 
+val DEFAULT_RECENT_COLORS = listOf(
+    "#CCCCCC", "#FF8C1A", "#4772B3", "#8CD627", "#E9C46A", "#E05252"
+)
+
 object GizmoSpec {
     const val MOVE_SHAFT_START = 0.10f
     const val MOVE_SHAFT_END = 0.80f

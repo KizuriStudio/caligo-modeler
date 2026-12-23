@@ -306,19 +306,92 @@ private fun ObjectProperties(vm: EditorViewModel) {
 
     Spacer(Modifier.height(10.dp))
     FieldLabel("Cor do objeto")
-    Spacer(Modifier.height(5.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        OBJECT_PALETTE.chunked(6).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                row.forEach { hex ->
-                    ColorSwatch(
-                        hex = hex,
-                        selected = active.colorHex.equals(hex, ignoreCase = true),
-                        onClick = { vm.setObjectColor(hex) }
-                    )
-                }
+    Spacer(Modifier.height(4.dp))
+    var pickerOpen by remember { mutableStateOf(false) }
+    var pickerOriginal by remember { mutableStateOf<String?>(null) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .clip(FlatShape)
+            .background(Kz.PanelHigh)
+            .clickable {
+                pickerOriginal = active.colorHex
+                pickerOpen = true
             }
+            .padding(horizontal = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(18.dp)
+                .background(
+                    Color(android.graphics.Color.parseColor(active.colorHex)),
+                    FlatShape
+                )
+                .border(1.dp, Kz.Border, FlatShape)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = active.colorHex.uppercase(),
+            style = androidx.compose.ui.text.TextStyle(
+                fontFamily = PlexMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                color = Kz.Paper
+            ),
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "Escolher...",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            maxLines = 1
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "Recentes",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            maxLines = 1
+        )
+        Spacer(Modifier.width(2.dp))
+        vm.recentColors.take(6).forEach { hex ->
+            ColorSwatch(
+                hex = hex,
+                selected = active.colorHex.equals(hex, ignoreCase = true),
+                onClick = {
+                    vm.setObjectColor(hex)
+                    vm.addRecentColor(hex)
+                },
+                size = 18
+            )
         }
+    }
+    if (pickerOpen && pickerOriginal != null) {
+        val original = pickerOriginal ?: active.colorHex
+        ColorPickerDialog(
+            initialHex = original,
+            recent = vm.recentColors,
+            onPreview = { hex -> vm.setObjectColor(hex) },
+            onConfirm = { hex ->
+                vm.setObjectColor(hex)
+                vm.addRecentColor(hex)
+                pickerOpen = false
+                pickerOriginal = null
+            },
+            onDismiss = {
+                vm.setObjectColor(original)
+                pickerOpen = false
+                pickerOriginal = null
+            }
+        )
     }
 
     Spacer(Modifier.height(10.dp))
@@ -1033,7 +1106,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.2.0-dev",
+                        text = "Caligo Modeler 0.3.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )

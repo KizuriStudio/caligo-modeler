@@ -291,28 +291,41 @@ void Document::SetViewPreset(int preset) {
       camera.ortho = false;
       break;
     case 1:
-      camera.yaw = 0.0f;
-      camera.pitch = 0.0f;
-      camera.ortho = true;
+      SetViewDirection(1, 1);  // Topo
       break;
     case 2:
-      camera.yaw = kPi * 0.5f;
-      camera.pitch = 0.0f;
-      camera.ortho = true;
+      SetViewDirection(2, 1);  // Frente
       break;
     case 3:
-      camera.yaw = 0.0f;
-      camera.pitch = 1.45f;
-      camera.ortho = true;
+      SetViewDirection(0, 1);  // Lado direito
       break;
     case 4:
-      camera.yaw = kPi;
-      camera.pitch = 0.0f;
-      camera.ortho = true;
+      SetViewDirection(2, -1);  // Costas
+      break;
+    case 5:
+      SetViewDirection(0, -1);  // Lado esquerdo
+      break;
+    case 6:
+      SetViewDirection(1, -1);  // Base
       break;
     default:
       break;
   }
+}
+
+void Document::SetViewDirection(int axis, int sign) {
+  const float vertical = 1.553f;
+  if (axis == 0) {
+    camera.yaw = sign >= 0 ? 0.0f : kPi;
+    camera.pitch = 0.0f;
+  } else if (axis == 1) {
+    camera.yaw = kPi * 0.5f;
+    camera.pitch = sign >= 0 ? vertical : -vertical;
+  } else {
+    camera.yaw = sign >= 0 ? kPi * 0.5f : -kPi * 0.5f;
+    camera.pitch = 0.0f;
+  }
+  camera.ortho = true;
 }
 
 Mat4 Document::ProjMatrix() const { return camera.Proj(Aspect()); }

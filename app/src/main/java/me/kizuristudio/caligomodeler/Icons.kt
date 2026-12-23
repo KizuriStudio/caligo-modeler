@@ -20,7 +20,8 @@ import kotlin.math.sin
 enum class KIconKind {
     Undo, Redo, Frame, Target, Layers, Sliders, Folder, Close, Check, Plus, Minus,
     Trash, Copy, Eye, EyeOff, Chevron, Select, Move, Rotate, Scale, Marquee, Loop,
-    Cube, Sphere, Cylinder, Cone, Torus, Plane, Pencil, Info, File
+    Cube, Sphere, Cylinder, Cone, Torus, Plane, Pencil, Info, File,
+    ZoomIn, ZoomOut, Perspective, Ortho
 }
 
 @Composable
@@ -288,6 +289,31 @@ private fun DrawScope.drawKIcon(kind: KIconKind, tint: Color, stroke: Float) {
         KIconKind.File -> {
             poly(6f, 3f, 14f, 3f, 19f, 8f, 19f, 21f, 6f, 21f, close = true)
             poly(14f, 3f, 14f, 8f, 19f, 8f)
+        }
+        KIconKind.ZoomIn -> {
+            circle(10.5f, 10.5f, 5.8f)
+            line(15f, 15f, 20.5f, 20.5f)
+            line(8f, 10.5f, 13f, 10.5f)
+            line(10.5f, 8f, 10.5f, 13f)
+        }
+        KIconKind.ZoomOut -> {
+            circle(10.5f, 10.5f, 5.8f)
+            line(15f, 15f, 20.5f, 20.5f)
+            line(8f, 10.5f, 13f, 10.5f)
+        }
+        KIconKind.Perspective -> {
+            poly(6.5f, 4.5f, 17.5f, 4.5f, 21f, 19.5f, 3f, 19.5f, close = true)
+            line(5.4f, 9.5f, 18.6f, 9.5f)
+            line(4.2f, 14.5f, 19.8f, 14.5f)
+            line(9.4f, 4.5f, 8.1f, 19.5f)
+            line(14.6f, 4.5f, 15.9f, 19.5f)
+        }
+        KIconKind.Ortho -> {
+            rect(4.5f, 4.5f, 15f, 15f)
+            line(9.5f, 4.5f, 9.5f, 19.5f)
+            line(14.5f, 4.5f, 14.5f, 19.5f)
+            line(4.5f, 9.5f, 19.5f, 9.5f)
+            line(4.5f, 14.5f, 19.5f, 14.5f)
         }
     }
 }
