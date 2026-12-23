@@ -184,7 +184,14 @@ fun EditorScreen(vm: EditorViewModel) {
                                 .padding(8.dp)
                         )
 
-                        if (vm.loopArmed) {
+                        if (vm.bisectArmed) {
+                            ViewHint(
+                                text = "Cortar: arraste uma linha sobre a malha",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
+                        } else if (vm.loopArmed) {
                             ViewHint(
                                 text = "Loop cut: toque em uma aresta",
                                 modifier = Modifier
@@ -201,10 +208,17 @@ fun EditorScreen(vm: EditorViewModel) {
                         }
 
                         marquee?.let { rect ->
-                            MarqueeOverlay(
-                                rect = rect,
-                                modifier = Modifier.matchParentSize()
-                            )
+                            if (vm.bisectArmed) {
+                                CutLineOverlay(
+                                    line = rect,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            } else {
+                                MarqueeOverlay(
+                                    rect = rect,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
                         }
 
                         Text(
@@ -754,6 +768,15 @@ private fun MenuBar(
                         )
                     }
                 }
+                vm.scene.redoStack.take(4).forEachIndexed { depth, label ->
+                    if (label.isNotEmpty()) {
+                        MenuAction(
+                            text = "Avançar: $label",
+                            hint = "+${depth + 1}",
+                            onClick = { close(); vm.redoSteps(depth + 1) }
+                        )
+                    }
+                }
                 MenuAction("Duplicar", enabled = vm.scene.selected > 0 || vm.scene.active >= 0, onClick = { close(); vm.duplicateSelection() })
                 MenuAction("Apagar", danger = true, enabled = vm.scene.selected > 0 || vm.scene.active >= 0, onClick = { close(); vm.deleteSelection() })
                 MenuAction("Selecionar tudo", onClick = { close(); vm.selectAll() })
@@ -821,6 +844,7 @@ private fun MenuBar(
                 MenuAction("Bisel...", enabled = (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE), onClick = { close(); onOpenOp(ValueOp.BEVEL) })
                 MenuAction("Girar perfil...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SPIN) })
                 MenuAction("Criar ponte entre faces", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected == 2, onClick = { close(); vm.bridgeFaces() })
+                MenuAction("Cortar com linha (arrastar no viewport)", enabled = vm.scene.active >= 0, onClick = { close(); vm.armBisect() })
                 MenuAction("Subdividir", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.subdivide() })
                 MenuAction("Loop cut", enabled = meshMode, onClick = { close(); vm.toggleLoop() })
                 MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
@@ -1193,6 +1217,7 @@ private fun ToolOptions(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
+        HeaderToggle("Cortar", vm.bisectArmed, onClick = { vm.toggleBisect() })
         if (vm.tool == TOOL_SELECT) {
             HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
             val selLabel = listOf("Substituir", "Somar", "Subtrair")[vm.selectionOp.coerceIn(0, 2)]
@@ -1649,6 +1674,18 @@ private fun MarqueeOverlay(rect: MarqueeRect, modifier: Modifier = Modifier) {
     }
 }
 
+@Composable
+private fun CutLineOverlay(line: MarqueeRect, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val a = Offset(line.x0.coerceIn(0f, size.width), line.y0.coerceIn(0f, size.height))
+        val b = Offset(line.x1.coerceIn(0f, size.width), line.y1.coerceIn(0f, size.height))
+        drawLine(color = Kz.Ember.copy(alpha = 0.35f), start = a, end = b, strokeWidth = 4.dp.toPx())
+        drawLine(color = Kz.Ember, start = a, end = b, strokeWidth = 1.5.dp.toPx())
+        drawCircle(color = Kz.Ember, radius = 3.dp.toPx(), center = a)
+        drawCircle(color = Kz.Ember, radius = 3.dp.toPx(), center = b)
+    }
+}
+
 // ---- Status bar ------------------------------------------------------------
 
 @Composable
@@ -1678,7 +1715,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.8.0-dev",
+            text = "Caligo Modeler 0.9.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

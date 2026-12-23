@@ -57,6 +57,8 @@ object NativeBridge {
     external fun recalculateNormals(handle: Long): Boolean
 
     external fun bridgeFaces(handle: Long): Boolean
+
+    external fun bisectScreen(handle: Long, x0: Float, y0: Float, x1: Float, y1: Float): Boolean
     external fun subdivide(handle: Long): Boolean
     external fun flipNormals(handle: Long): Boolean
     external fun mergeSelection(handle: Long): Boolean

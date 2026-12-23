@@ -25,21 +25,21 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 0.8
+## Recursos da versão 0.9
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
 - Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
 - Snap opcional durante o arraste: grade de 0,25 unidades, giro de 15 graus e escala de 0,1, com valor ao vivo exibido no viewport.
-- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos, girar perfil (spin em X, Y ou Z), criar ponte entre duas faces, subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, solidificar malha e fundir por distância.
+- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos, girar perfil (spin em X, Y ou Z), criar ponte entre duas faces, cortar com linha (bisect arrastando uma linha no viewport), subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, solidificar malha e fundir por distância.
 - Edição proporcional com raio ajustável: mover, girar e escalar puxam os vértices vizinhos com queda suave.
 - Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam hierarquia de nós e materiais PBR.
 - Cena com até 8 luzes dinâmicas: luz de ponto, luz do sol e spotlight, com cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade. Marcadores de luz e câmera aparecem no viewport.
 - Câmera da cena: salve a vista atual como câmera, volte para ela quando quiser e ajuste abertura, distância e ângulos.
 - Exportação de PNG do viewport para Downloads/CaligoModeler, sem o gizmo.
 - Suporte a mouse e caneta: roda para zoom, botão direito para orbitar e botão do meio para deslocar.
-- Histórico de desfazer com vários passos no menu Editar e menu de contexto ao tocar e segurar um objeto na lista Cena.
+- Histórico de desfazer e refazer com vários passos no menu Editar e menu de contexto ao tocar e segurar um objeto na lista Cena.
 - Autosave e recuperação de sessão: alterações não salvas são gravadas após 1,5 s de pausa e recuperadas na próxima abertura; o título mostra um marcador quando há alterações pendentes.
 - Guia rápido integrado no menu Ajuda e na aba Arquivo do painel.
 - Sombreamento por objeto: Plano, Automático (limite de 40 graus) ou Suave.
@@ -76,6 +76,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Luzes e câmera: use o menu Cena ou a aba Cena do painel para adicionar luzes, escolher o tipo, editar cor, intensidade, alcance, abertura, posição e direção, e controlar a câmera da cena.
 - Mouse ou caneta: a roda aproxima ou afasta; arrastar com o botão direito orbita; arrastar com o botão do meio desloca.
 - Outliner: toque e segure um objeto para abrir o menu de ações (selecionar, duplicar, ocultar, aplicar modificadores e apagar).
+- Cortar com linha: toque em Cortar acima do viewport ou use Malha > Cortar com linha e arraste uma linha sobre o objeto ativo. As faces são divididas pelo plano que passa pela câmera e pela linha; a operação pode ser desfeita.
 
 ## Arquitetura
 

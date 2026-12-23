@@ -459,6 +459,69 @@ bool BridgeSelectedFaces(Mesh& mesh, Selection& sel) {
   return true;
 }
 
+bool BisectMesh(Mesh& mesh, Selection& sel, const Vec3& planePoint, const Vec3& planeNormal) {
+  if (mesh.faces.empty() || LengthSq(planeNormal) < 1.0e-12f) return false;
+  const Vec3 n = Normalize(planeNormal);
+  const float eps = 1.0e-5f;
+  std::unordered_map<uint64_t, int> cutVertex;
+  auto cutOnEdge = [&](int a, int b) -> int {
+    const uint64_t key = EdgeKey(a, b);
+    auto it = cutVertex.find(key);
+    if (it != cutVertex.end()) return it->second;
+    const Vec3& pa = mesh.positions[a];
+    const Vec3& pb = mesh.positions[b];
+    const float da = Dot(n, pa - planePoint);
+    const float db = Dot(n, pb - planePoint);
+    float t = 0.5f;
+    if (std::fabs(db - da) > 1.0e-12f) t = Clamp(-da / (db - da), 0.0f, 1.0f);
+    const int idx = static_cast<int>(mesh.positions.size());
+    mesh.positions.push_back(Lerp(pa, pb, t));
+    cutVertex.emplace(key, idx);
+    return idx;
+  };
+  const int originalFaceCount = mesh.FaceCount();
+  std::vector<Face> extraFaces;
+  bool cut = false;
+  for (int f = 0; f < originalFaceCount; ++f) {
+    const Face face = mesh.faces[f];
+    const int count = static_cast<int>(face.v.size());
+    if (count < 3) continue;
+    std::vector<float> d(count);
+    int posCount = 0;
+    int negCount = 0;
+    for (int i = 0; i < count; ++i) {
+      d[i] = Dot(n, mesh.positions[face.v[i]] - planePoint);
+      if (d[i] > eps) posCount++;
+      else if (d[i] < -eps) negCount++;
+    }
+    if (posCount == 0 || negCount == 0) continue;
+    cut = true;
+    Face posFace;
+    Face negFace;
+    for (int i = 0; i < count; ++i) {
+      const int j = (i + 1) % count;
+      const int vi = face.v[i];
+      const float di = d[i];
+      const float dj = d[j];
+      if (di >= -eps) posFace.v.push_back(vi);
+      if (di <= eps) negFace.v.push_back(vi);
+      if ((di > eps && dj < -eps) || (di < -eps && dj > eps)) {
+        const int c = cutOnEdge(vi, face.v[j]);
+        posFace.v.push_back(c);
+        negFace.v.push_back(c);
+      }
+    }
+    if (posFace.v.size() >= 3) mesh.faces[f] = posFace;
+    if (negFace.v.size() >= 3) extraFaces.push_back(negFace);
+  }
+  if (!cut) return false;
+  for (Face& face : extraFaces) mesh.faces.push_back(std::move(face));
+  WeldVertices(mesh, 1.0e-5f);
+  CompactMesh(mesh);
+  sel.Resize(mesh);
+  return true;
+}
+
 bool RecalculateNormals(Mesh& mesh) {
   const int nf = static_cast<int>(mesh.faces.size());
   if (nf == 0) return false;

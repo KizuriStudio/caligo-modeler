@@ -1664,6 +1664,31 @@ bool Document::RecalculateNormals() {
   return CommitOp(before, "Recalcular normais", ok);
 }
 
+bool Document::BisectScreen(float x0, float y0, float x1, float y1) {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.faces.empty()) return false;
+  Vec3 o0{0.0f, 0.0f, 0.0f};
+  Vec3 d0{0.0f, 0.0f, -1.0f};
+  Vec3 o1{0.0f, 0.0f, 0.0f};
+  Vec3 d1{0.0f, 0.0f, -1.0f};
+  if (!MakeRay(x0, y0, &o0, &d0) || !MakeRay(x1, y1, &o1, &d1)) return false;
+  Vec3 normal = Cross(d0, d1);
+  if (LengthSq(normal) < 1.0e-10f) return false;
+  normal = Normalize(normal);
+  const Vec3 safeScale{std::fabs(obj->scale.x) > 1.0e-6f ? obj->scale.x : 1.0f,
+                       std::fabs(obj->scale.y) > 1.0e-6f ? obj->scale.y : 1.0f,
+                       std::fabs(obj->scale.z) > 1.0e-6f ? obj->scale.z : 1.0f};
+  Quat invRotation = QuatNormalize(obj->rotation);
+  invRotation = {-invRotation.x, -invRotation.y, -invRotation.z, invRotation.w};
+  const Vec3 rel = QuatRotate(invRotation, o0 - obj->position);
+  const Vec3 localPoint{rel.x / safeScale.x, rel.y / safeScale.y, rel.z / safeScale.z};
+  const Vec3 localNormal = QuatRotate(invRotation, normal) * safeScale;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = BisectMesh(obj->mesh, state.sel, localPoint, localNormal);
+  return CommitOp(before, "Cortar malha", ok);
+}
+
 bool Document::BridgeFaces() {
   Object* obj = ActiveObject();
   if (!obj || state.mode != SelectionMode::Face) return false;

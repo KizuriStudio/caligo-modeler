@@ -63,12 +63,14 @@ suspend fun PointerInputScope.editorGestures(
         var orbiting = false
         var panning = false
         var marquee = false
+        var cutting = false
+        val bisectDrag = vm.bisectArmed && !rightDrag && !middleDrag
         var lastCentroid: Offset? = null
         var lastSpan = 0f
 
         var pendingKind = -1
         var pendingAxis = 0
-        if (vm.tool != TOOL_SELECT && !rightDrag && !middleDrag) {
+        if (vm.tool != TOOL_SELECT && !rightDrag && !middleDrag && !bisectDrag) {
             val hit = vm.hitGizmo(downX, downY)
             if (hit >= 0) {
                 pendingKind = vm.tool - 1
@@ -89,6 +91,10 @@ suspend fun PointerInputScope.editorGestures(
                 }
                 if (marquee) {
                     marquee = false
+                    onMarquee(null)
+                }
+                if (cutting) {
+                    cutting = false
                     onMarquee(null)
                 }
                 moved = true
@@ -135,7 +141,10 @@ suspend fun PointerInputScope.editorGestures(
                         }
                         pendingKind = -1
                         if (!transforming) {
-                            if (middleDrag) {
+                            if (bisectDrag) {
+                                cutting = true
+                                onMarquee(MarqueeRect(downX, downY, x, y))
+                            } else if (middleDrag) {
                                 panning = true
                             } else if (rightDrag) {
                                 orbiting = true
@@ -149,6 +158,8 @@ suspend fun PointerInputScope.editorGestures(
                     }
                     if (transforming) {
                         vm.dragTransform(dx, dy)
+                    } else if (cutting) {
+                        onMarquee(MarqueeRect(downX, downY, x, y))
                     } else if (marquee) {
                         onMarquee(MarqueeRect(downX, downY, x, y))
                     } else if (orbiting) {
@@ -166,10 +177,13 @@ suspend fun PointerInputScope.editorGestures(
         if (transforming) {
             vm.endTransform(true)
         }
-        if (marquee) {
+        if (cutting) {
+            onMarquee(null)
+            vm.bisect(downX, downY, lastX, lastY)
+        } else if (marquee) {
             onMarquee(null)
             vm.boxSelect(downX, downY, lastX, lastY)
-        } else if (!moved && !twoFinger && vm.tool == TOOL_SELECT && !rightDrag && !middleDrag) {
+        } else if (!moved && !twoFinger && vm.tool == TOOL_SELECT && !rightDrag && !middleDrag && !vm.bisectArmed) {
             vm.tap(downX, downY)
         }
     }

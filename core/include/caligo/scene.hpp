@@ -228,6 +228,7 @@ class Document {
   bool Spin(int axis, float angleDeg, int steps);
   bool RecalculateNormals();
   bool BridgeFaces();
+  bool BisectScreen(float x0, float y0, float x1, float y1);
   bool Subdivide();
   bool Merge();
   bool Dissolve();

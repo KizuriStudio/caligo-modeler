@@ -37,6 +37,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var loopArmed by mutableStateOf(false)
         private set
+    var bisectArmed by mutableStateOf(false)
+        private set
     var isTransforming by mutableStateOf(false)
         private set
     var activeDragAxis by mutableIntStateOf(-1)
@@ -351,7 +353,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun chooseTool(value: Int) {
         if (tool == value) return
         tool = value
-        if (value != TOOL_SELECT) marqueeArmed = false
+        if (value != TOOL_SELECT) {
+            marqueeArmed = false
+            bisectArmed = false
+        }
         publish()
     }
 
@@ -364,6 +369,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (!marqueeArmed) {
             tool = TOOL_SELECT
             loopArmed = false
+            bisectArmed = false
         }
         marqueeArmed = !marqueeArmed
         publish()
@@ -373,10 +379,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (!loopArmed) {
             tool = TOOL_SELECT
             marqueeArmed = false
+            bisectArmed = false
             loopT = 0.5f
         }
         loopArmed = !loopArmed
         publish()
+    }
+
+    fun toggleBisect() {
+        if (!bisectArmed) {
+            tool = TOOL_SELECT
+            marqueeArmed = false
+            loopArmed = false
+        }
+        bisectArmed = !bisectArmed
+        publish()
+    }
+
+    fun armBisect() {
+        if (!bisectArmed) toggleBisect()
+    }
+
+    fun bisect(x0: Float, y0: Float, x1: Float, y1: Float) {
+        val ok = NativeBridge.bisectScreen(handle, x0, y0, x1, y1)
+        if (ok) {
+            bisectArmed = false
+            refresh()
+            showMessage("Malha cortada")
+        } else {
+            showMessage("Trace uma linha sobre o objeto ativo")
+        }
     }
 
     fun updateLoopT(value: Float) {
@@ -1145,6 +1177,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         currentFile = null
         loopArmed = false
         marqueeArmed = false
+        bisectArmed = false
         refresh()
         markSaved()
         showMessage("Novo projeto")
@@ -1202,6 +1235,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             currentFile = info.fileName
             loopArmed = false
             marqueeArmed = false
+            bisectArmed = false
             refresh()
             markSaved()
             showMessage("Projeto aberto: ${info.title}")

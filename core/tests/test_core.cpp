@@ -910,6 +910,63 @@ void TestGltfImport() {
   }
 }
 
+void TestBisect() {
+  // Bisect a unit cube with a vertical plane at x = 0.25: volume is preserved and faces are split.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    const int before = mesh.FaceCount();
+    Check(BisectMesh(mesh, sel, {0.25f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}), "bisect cube");
+    Check(mesh.FaceCount() > before, "bisect adds faces");
+    float total = 0.0f;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const auto& v = mesh.faces[f].v;
+      for (size_t i = 1; i + 1 < v.size(); ++i) {
+        total += Dot(mesh.positions[v[0]], Cross(mesh.positions[v[i]], mesh.positions[v[i + 1]])) / 6.0f;
+      }
+    }
+    Check(Near(total, 1.0f, 1.0e-3f), "bisect preserves cube volume");
+    bool anyOnPlane = false;
+    for (const Vec3& p : mesh.positions) {
+      if (std::fabs(p.x - 0.25f) < 1.0e-4f) anyOnPlane = true;
+    }
+    Check(anyOnPlane, "bisect creates vertices on the cutting plane");
+    // A second cut on the same plane changes nothing.
+    Selection sel2;
+    sel2.Resize(mesh);
+    Check(!BisectMesh(mesh, sel2, {0.25f, 0.5f, 0.0f}, {1.0f, 0.0f, 0.0f}), "bisect twice is a no-op");
+  }
+  // Diagonal plane through the cube splits triangles and keeps volume.
+  {
+    Mesh mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    Selection sel;
+    sel.Resize(mesh);
+    Check(BisectMesh(mesh, sel, {0.0f, 0.5f, 0.0f}, {1.0f, 0.0f, 1.0f}), "bisect cube diagonally");
+    float total = 0.0f;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const auto& v = mesh.faces[f].v;
+      for (size_t i = 1; i + 1 < v.size(); ++i) {
+        total += Dot(mesh.positions[v[0]], Cross(mesh.positions[v[i]], mesh.positions[v[i + 1]])) / 6.0f;
+      }
+    }
+    Check(Near(total, 1.0f, 1.0e-3f), "diagonal bisect preserves volume");
+  }
+  // Screen-space bisect through the active object with undo.
+  {
+    Document doc;
+    doc.viewportWidth = 1000.0f;
+    doc.viewportHeight = 800.0f;
+    doc.SetMode(SelectionMode::Face);
+    const int before = doc.state.objects[0].mesh.FaceCount();
+    Check(doc.BisectScreen(200.0f, 400.0f, 800.0f, 400.0f), "screen bisect cuts active object");
+    Check(doc.state.objects[0].mesh.FaceCount() > before, "screen bisect splits faces");
+    Check(doc.UndoLabel() == "Cortar malha", "bisect undo label");
+    Check(doc.Undo() && doc.state.objects[0].mesh.FaceCount() == before, "undo bisect restores mesh");
+    Check(!doc.BisectScreen(500.0f, 400.0f, 500.0f, 400.0f), "zero length bisect line is rejected");
+  }
+}
+
 void TestBooleanBridgeAndClip() {
   // Mirror clipping keeps geometry on the positive side of the mirror plane.
   {
@@ -1031,6 +1088,7 @@ int main() {
   TestOvernightOpsAndScene();
   TestGltfImport();
   TestBooleanBridgeAndClip();
+  TestBisect();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

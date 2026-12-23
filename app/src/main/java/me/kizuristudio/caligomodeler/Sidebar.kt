@@ -1800,6 +1800,15 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     HelpBlock(
+                        "Primeiros passos",
+                        listOf(
+                            "A cena começa com um cubo. Gire e aproxime a vista até enxergar bem o objeto antes de editar.",
+                            "Escolha o modo de edição acima do viewport: Objeto move a peça inteira; Vértice, Aresta e Face editam a malha.",
+                            "Para começar simples, selecione uma face e use Malha > Extrudar. Cada operação pode ser desfeita em Editar > Desfazer.",
+                            "Salve o projeto em Arquivo > Salvar. O trabalho também é gravado automaticamente e recuperado se o aplicativo fechar."
+                        )
+                    )
+                    HelpBlock(
                         "Navegar na cena",
                         listOf(
                             "Arraste com um dedo fora do gizmo para orbitar a câmera.",
@@ -1834,7 +1843,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         "Modelar",
                         listOf(
                             "O menu Adicionar cria cubo, esfera, cilindro, cone, toro e plano.",
-                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos, Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Criar ponte entre faces (liga duas faces de mesmo número de vértices com um tubo de quads), Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
+                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos, Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Criar ponte entre faces (liga duas faces de mesmo número de vértices com um tubo de quads), Cortar com linha (arraste uma linha no viewport para dividir as faces do objeto ativo pelo plano da linha), Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
                             "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave; o botão R ajusta o raio.",
                             "O menu Objeto adiciona modificadores (Espelho com opção de cortar no plano, Array, Subdivisão, Solidificar, Triangular, Bisel com largura e segmentos e Booleano de união, diferença ou interseção com outro objeto). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha.",
                             "Na lista Cena do painel, toque e segure um objeto para abrir as ações de duplicar, ocultar, aplicar modificadores e apagar."
@@ -1856,8 +1865,19 @@ fun HelpDialog(onDismiss: () -> Unit) {
                             "Importar modelo aceita OBJ, STL, GLB e GLTF (com buffers embutidos). O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
                             "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
                             "Exportar PNG do viewport grava uma imagem da cena em Downloads/CaligoModeler, sem o gizmo.",
-                            "O menu Editar mostra os últimos passos do histórico para voltar vários de uma vez.",
+                            "O menu Editar mostra os últimos passos do histórico para voltar ou avançar vários de uma vez.",
                             "Alterações não salvas são gravadas automaticamente. Se o aplicativo fechar, a sessão é recuperada na próxima abertura."
+                        )
+                    )
+                    HelpBlock(
+                        "Problemas comuns",
+                        listOf(
+                            "O modelo importado parece grande demais: use Visualizar > Enquadrar tudo ou o botão de enquadramento no canto do viewport. A importação já reduz o arquivo para cerca de 2 unidades.",
+                            "O gizmo não aparece: ele só fica ativo nas ferramentas Mover, Girar e Escalar, com um objeto visível selecionado.",
+                            "A operação não faz nada: confira o modo ativo e se há elementos selecionados. Bisel, Loop cut e Girar perfil precisam de arestas ou faces selecionadas.",
+                            "Um modificador Booleano ficou sem efeito: escolha o objeto alvo no painel Modificadores. Se o alvo for apagado, o modificador é desligado.",
+                            "Uma luz não ilumina: verifique se ela está visível na aba Cena e se a intensidade não está em zero.",
+                            "Para recomeçar do zero: Arquivo > Novo projeto. O projeto atual pode ser salvo antes."
                         )
                     )
                 }
@@ -1901,7 +1921,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.8.0-dev",
+                        text = "Caligo Modeler 0.9.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )
@@ -1913,7 +1933,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, loop cut, modificadores não destrutivos, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e imagem do viewport.",
+                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, corte por linha, loop cut, modificadores não destrutivos incluindo Booleano, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e imagem do viewport.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.PaperDim
                     )
