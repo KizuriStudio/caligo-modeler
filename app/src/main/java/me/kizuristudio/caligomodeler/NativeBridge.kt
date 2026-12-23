@@ -145,6 +145,38 @@ object NativeBridge {
 
     external fun getSceneJson(handle: Long): String
     external fun buildRenderBuffers(handle: Long): Array<ByteBuffer?>?
+    external fun buildSculptUpdate(handle: Long): Array<ByteBuffer?>?
+    external fun getImageSignature(handle: Long): Long
+    external fun getImageCount(handle: Long): Int
+    external fun getImageBytes(handle: Long, index: Int): ByteArray?
+    external fun setMemoryBudget(handle: Long, bytes: Long)
+    external fun addMaterialSlot(handle: Long): Int
+    external fun removeMaterialSlot(handle: Long, slot: Int): Boolean
+    external fun setMaterialSlot(
+        handle: Long,
+        slot: Int,
+        r: Float, g: Float, b: Float,
+        roughness: Float, metalness: Float,
+        er: Float, eg: Float, eb: Float,
+        emission: Float, opacity: Float,
+        baseImage: Int, normalImage: Int, mrImage: Int
+    ): Boolean
+    external fun assignMaterialSlot(handle: Long, slot: Int, selectedOnly: Boolean): Boolean
+    external fun setActiveMaterialSlot(handle: Long, slot: Int): Boolean
+    external fun addCollection(handle: Long, name: String): Int
+    external fun setCollectionVisible(handle: Long, index: Int, visible: Boolean): Boolean
+    external fun renameCollection(handle: Long, index: Int, name: String): Boolean
+    external fun setObjectCollection(handle: Long, objectIndex: Int, collectionIndex: Int): Boolean
+    external fun setObjectParent(handle: Long, childIndex: Int, parentIndex: Int): Boolean
+    external fun setSelectedEdgesMark(handle: Long, flag: Int, enabled: Boolean): Boolean
+    external fun setSelectedEdgesCrease(handle: Long, crease: Float): Boolean
+    external fun setSelectedEdgesBevelWeight(handle: Long, weight: Float): Boolean
+    external fun clearSelectedEdgeMarks(handle: Long): Boolean
+    external fun addVertexGroup(handle: Long, name: String): Int
+    external fun removeVertexGroup(handle: Long, index: Int): Boolean
+    external fun assignVertexGroup(handle: Long, group: Int, weight: Float): Boolean
+    external fun fillCornerColor(handle: Long, r: Float, g: Float, b: Float, a: Float): Boolean
+    external fun generateBoxUVs(handle: Long, scale: Float): Boolean
     external fun getLastError(handle: Long): String
     external fun getPivot(handle: Long): FloatArray
 

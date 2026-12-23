@@ -18,7 +18,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 3;
+constexpr uint32_t kProjectVersion = 4;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -118,6 +118,39 @@ void Align4(std::vector<uint8_t>& out) {
   while (out.size() % 4 != 0) out.push_back(0);
 }
 
+void WriteMaterial(std::ostream& out, const Material& material) {
+  WritePod(out, material.color.x);
+  WritePod(out, material.color.y);
+  WritePod(out, material.color.z);
+  WritePod(out, material.roughness);
+  WritePod(out, material.metalness);
+  WritePod(out, material.emissive.x);
+  WritePod(out, material.emissive.y);
+  WritePod(out, material.emissive.z);
+  WritePod(out, material.emissionStrength);
+  WritePod(out, material.opacity);
+  WritePod(out, static_cast<int32_t>(material.baseColorImage));
+  WritePod(out, static_cast<int32_t>(material.normalImage));
+  WritePod(out, static_cast<int32_t>(material.metallicRoughnessImage));
+}
+
+bool ReadMaterial(std::istream& in, Material& material) {
+  if (!ReadPod(in, material.color.x) || !ReadPod(in, material.color.y) || !ReadPod(in, material.color.z)) return false;
+  if (!ReadPod(in, material.roughness) || !ReadPod(in, material.metalness)) return false;
+  if (!ReadPod(in, material.emissive.x) || !ReadPod(in, material.emissive.y) || !ReadPod(in, material.emissive.z)) {
+    return false;
+  }
+  if (!ReadPod(in, material.emissionStrength) || !ReadPod(in, material.opacity)) return false;
+  int32_t baseImage = -1;
+  int32_t normalImage = -1;
+  int32_t mrImage = -1;
+  if (!ReadPod(in, baseImage) || !ReadPod(in, normalImage) || !ReadPod(in, mrImage)) return false;
+  material.baseColorImage = static_cast<int>(baseImage);
+  material.normalImage = static_cast<int>(normalImage);
+  material.metallicRoughnessImage = static_cast<int>(mrImage);
+  return true;
+}
+
 }  // namespace
 
 // Centers imported geometry on X/Z, rests it on the grid and scales it to fit a 2 unit box.
@@ -205,6 +238,64 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
         WritePod(out, value);
       }
     }
+    const int32_t parent = static_cast<int32_t>(object.parent);
+    WritePod(out, parent);
+    const uint32_t collection = static_cast<uint32_t>(std::max(0, object.collection));
+    WritePod(out, collection);
+    const uint32_t activeSlot = static_cast<uint32_t>(std::max(0, object.activeMaterialSlot));
+    WritePod(out, activeSlot);
+    const uint32_t extraCount = static_cast<uint32_t>(object.extraMaterials.size());
+    WritePod(out, extraCount);
+    for (const Material& extra : object.extraMaterials) WriteMaterial(out, extra);
+    const auto writeCornerVec2 = [&](const std::vector<Vec2>& layer) {
+      const uint32_t count = static_cast<uint32_t>(layer.size());
+      WritePod(out, count);
+      for (const Vec2& value : layer) {
+        WritePod(out, value.x);
+        WritePod(out, value.y);
+      }
+    };
+    const auto writeCornerVec4 = [&](const std::vector<Vec4>& layer) {
+      const uint32_t count = static_cast<uint32_t>(layer.size());
+      WritePod(out, count);
+      for (const Vec4& value : layer) {
+        WritePod(out, value.x);
+        WritePod(out, value.y);
+        WritePod(out, value.z);
+        WritePod(out, value.w);
+      }
+    };
+    const auto writeCornerVec3 = [&](const std::vector<Vec3>& layer) {
+      const uint32_t count = static_cast<uint32_t>(layer.size());
+      WritePod(out, count);
+      for (const Vec3& value : layer) {
+        WritePod(out, value.x);
+        WritePod(out, value.y);
+        WritePod(out, value.z);
+      }
+    };
+    writeCornerVec2(object.mesh.cornerUV);
+    writeCornerVec4(object.mesh.cornerColor);
+    writeCornerVec3(object.mesh.cornerNormal);
+    const uint32_t faceMaterialCount = static_cast<uint32_t>(object.mesh.faceMaterial.size());
+    WritePod(out, faceMaterialCount);
+    for (uint16_t slot : object.mesh.faceMaterial) WritePod(out, slot);
+    const uint32_t edgeCount = static_cast<uint32_t>(object.mesh.edgeAttributes.size());
+    WritePod(out, edgeCount);
+    for (const EdgeAttribute& attr : object.mesh.edgeAttributes) {
+      WritePod(out, attr.key);
+      WritePod(out, attr.flags);
+      WritePod(out, attr.crease);
+      WritePod(out, attr.bevelWeight);
+    }
+    const uint32_t groupCount = static_cast<uint32_t>(object.mesh.vertexGroups.size());
+    WritePod(out, groupCount);
+    for (const VertexGroup& group : object.mesh.vertexGroups) {
+      WriteString(out, group.name);
+      const uint32_t weightCount = static_cast<uint32_t>(group.weights.size());
+      WritePod(out, weightCount);
+      for (float weight : group.weights) WritePod(out, weight);
+    }
   }
   const uint32_t active = static_cast<uint32_t>(doc.state.active);
   WritePod(out, active);
@@ -251,6 +342,22 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     const uint8_t visible = light.visible ? 1 : 0;
     WritePod(out, visible);
   }
+  const uint32_t collectionCount = static_cast<uint32_t>(doc.state.collections.size());
+  WritePod(out, collectionCount);
+  for (const Collection& collection : doc.state.collections) {
+    WriteString(out, collection.name);
+    const uint8_t collectionVisible = collection.visible ? 1 : 0;
+    WritePod(out, collectionVisible);
+  }
+  const uint32_t imageCount = static_cast<uint32_t>(doc.state.images.size());
+  WritePod(out, imageCount);
+  for (const ImageAsset& image : doc.state.images) {
+    WriteString(out, image.name);
+    WriteString(out, image.mime);
+    const uint32_t byteCount = static_cast<uint32_t>(image.bytes.size());
+    WritePod(out, byteCount);
+    if (byteCount > 0) out.write(reinterpret_cast<const char*>(image.bytes.data()), byteCount);
+  }
   return static_cast<bool>(out);
 }
 
@@ -267,7 +374,8 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
   Camera cam;
   if (!ReadString(in, docName)) return false;
   uint32_t objectCount = 0;
-  if (!ReadPod(in, objectCount) || objectCount > 1000) return false;
+  if (!ReadPod(in, objectCount)) return false;
+  if (objectCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(objectCount) * 1024ull, "abrir o projeto")) return false;
   st.objects.reserve(objectCount);
   for (uint32_t oi = 0; oi < objectCount; ++oi) {
     Object object;
@@ -304,13 +412,15 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       }
     }
     uint32_t vertexCount = 0;
-    if (!ReadPod(in, vertexCount) || vertexCount > 5000000) return false;
+    if (!ReadPod(in, vertexCount)) return false;
+    if (vertexCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(vertexCount) * 16ull, "abrir o projeto")) return false;
     object.mesh.positions.resize(vertexCount);
     for (Vec3& p : object.mesh.positions) {
       if (!ReadPod(in, p.x) || !ReadPod(in, p.y) || !ReadPod(in, p.z)) return false;
     }
     uint32_t faceCount = 0;
-    if (!ReadPod(in, faceCount) || faceCount > 5000000) return false;
+    if (!ReadPod(in, faceCount)) return false;
+    if (faceCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(faceCount) * 32ull, "abrir o projeto")) return false;
     object.mesh.faces.resize(faceCount);
     for (Face& face : object.mesh.faces) {
       uint32_t n = 0;
@@ -322,6 +432,95 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
         if (value < 0 || value >= static_cast<int32_t>(vertexCount)) return false;
         v = value;
       }
+    }
+    if (version >= 4) {
+      int32_t parent = -1;
+      uint32_t collection = 0;
+      uint32_t activeSlot = 0;
+      uint32_t extraCount = 0;
+      if (!ReadPod(in, parent) || !ReadPod(in, collection) || !ReadPod(in, activeSlot) || !ReadPod(in, extraCount)) {
+        return false;
+      }
+      object.parent = parent;
+      object.collection = static_cast<int>(collection);
+      object.activeMaterialSlot = static_cast<int>(activeSlot);
+      if (extraCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(extraCount) * 64ull, "abrir o projeto")) {
+        return false;
+      }
+      object.extraMaterials.resize(extraCount);
+      for (Material& extra : object.extraMaterials) {
+        if (!ReadMaterial(in, extra)) return false;
+      }
+      const auto readCornerUV = [&]() -> bool {
+        uint32_t count = 0;
+        if (!ReadPod(in, count)) return false;
+        if (count > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(count) * sizeof(Vec2), "abrir o projeto")) return false;
+        object.mesh.cornerUV.resize(count);
+        for (Vec2& value : object.mesh.cornerUV) {
+          if (!ReadPod(in, value.x) || !ReadPod(in, value.y)) return false;
+        }
+        return true;
+      };
+      const auto readCornerColor = [&]() -> bool {
+        uint32_t count = 0;
+        if (!ReadPod(in, count)) return false;
+        if (count > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(count) * sizeof(Vec4), "abrir o projeto")) return false;
+        object.mesh.cornerColor.resize(count);
+        for (Vec4& value : object.mesh.cornerColor) {
+          if (!ReadPod(in, value.x) || !ReadPod(in, value.y) || !ReadPod(in, value.z) || !ReadPod(in, value.w)) {
+            return false;
+          }
+        }
+        return true;
+      };
+      const auto readCornerNormal = [&]() -> bool {
+        uint32_t count = 0;
+        if (!ReadPod(in, count)) return false;
+        if (count > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(count) * sizeof(Vec3), "abrir o projeto")) return false;
+        object.mesh.cornerNormal.resize(count);
+        for (Vec3& value : object.mesh.cornerNormal) {
+          if (!ReadPod(in, value.x) || !ReadPod(in, value.y) || !ReadPod(in, value.z)) return false;
+        }
+        return true;
+      };
+      if (!readCornerUV() || !readCornerColor() || !readCornerNormal()) return false;
+      uint32_t materialCount = 0;
+      if (!ReadPod(in, materialCount)) return false;
+      if (materialCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(materialCount) * sizeof(uint16_t), "abrir o projeto")) {
+        return false;
+      }
+      object.mesh.faceMaterial.resize(materialCount);
+      for (uint16_t& slot : object.mesh.faceMaterial) {
+        if (!ReadPod(in, slot)) return false;
+      }
+      uint32_t edgeCount = 0;
+      if (!ReadPod(in, edgeCount)) return false;
+      if (edgeCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(edgeCount) * sizeof(EdgeAttribute), "abrir o projeto")) {
+        return false;
+      }
+      object.mesh.edgeAttributes.resize(edgeCount);
+      for (EdgeAttribute& attr : object.mesh.edgeAttributes) {
+        if (!ReadPod(in, attr.key) || !ReadPod(in, attr.flags) || !ReadPod(in, attr.crease) || !ReadPod(in, attr.bevelWeight)) {
+          return false;
+        }
+      }
+      uint32_t groupCount = 0;
+      if (!ReadPod(in, groupCount)) return false;
+      if (groupCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(groupCount) * 64ull, "abrir o projeto")) return false;
+      object.mesh.vertexGroups.resize(groupCount);
+      for (VertexGroup& group : object.mesh.vertexGroups) {
+        if (!ReadString(in, group.name)) return false;
+        uint32_t weightCount = 0;
+        if (!ReadPod(in, weightCount)) return false;
+        if (weightCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(weightCount) * sizeof(float), "abrir o projeto")) {
+          return false;
+        }
+        group.weights.resize(weightCount);
+        for (float& weight : group.weights) {
+          if (!ReadPod(in, weight)) return false;
+        }
+      }
+      SyncMeshAttributes(object.mesh);
     }
     st.objects.push_back(std::move(object));
   }
@@ -370,6 +569,52 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       lights.push_back(std::move(light));
     }
     if (activeLight < -1 || activeLight >= static_cast<int>(lights.size())) activeLight = -1;
+  }
+  if (version >= 4) {
+    uint32_t collectionCount = 0;
+    if (!ReadPod(in, collectionCount)) return false;
+    if (collectionCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(collectionCount) * 64ull, "abrir o projeto")) {
+      return false;
+    }
+    st.collections.clear();
+    if (collectionCount == 0) st.collections.push_back(Collection{});
+    for (uint32_t ci = 0; ci < collectionCount; ++ci) {
+      Collection collection;
+      uint8_t collectionVisible = 1;
+      if (!ReadString(in, collection.name) || !ReadPod(in, collectionVisible)) return false;
+      collection.visible = collectionVisible != 0;
+      st.collections.push_back(std::move(collection));
+    }
+    uint32_t imageCount = 0;
+    if (!ReadPod(in, imageCount)) return false;
+    if (imageCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(imageCount) * 64ull, "abrir o projeto")) return false;
+    for (uint32_t ii = 0; ii < imageCount; ++ii) {
+      ImageAsset image;
+      uint32_t byteCount = 0;
+      if (!ReadString(in, image.name) || !ReadString(in, image.mime) || !ReadPod(in, byteCount)) return false;
+      if (byteCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(byteCount), "abrir o projeto")) return false;
+      image.bytes.resize(byteCount);
+      if (byteCount > 0 && !in.read(reinterpret_cast<char*>(image.bytes.data()), static_cast<std::streamsize>(byteCount))) {
+        return false;
+      }
+      st.images.push_back(std::move(image));
+    }
+    for (Object& object : st.objects) {
+      if (object.parent < -1 || object.parent >= static_cast<int>(st.objects.size())) object.parent = -1;
+      object.collection = ClampInt(object.collection, 0, static_cast<int>(st.collections.size()) - 1);
+      object.activeMaterialSlot = ClampInt(object.activeMaterialSlot, 0, object.MaterialCount() - 1);
+      for (int slot = 0; slot < object.MaterialCount(); ++slot) {
+        Material& material = object.MaterialSlot(slot);
+        const int imageCountValue = static_cast<int>(st.images.size());
+        if (material.baseColorImage < 0 || material.baseColorImage >= imageCountValue) material.baseColorImage = -1;
+        if (material.normalImage < 0 || material.normalImage >= imageCountValue) material.normalImage = -1;
+        if (material.metallicRoughnessImage < 0 || material.metallicRoughnessImage >= imageCountValue) {
+          material.metallicRoughnessImage = -1;
+        }
+      }
+    }
+  } else if (st.collections.empty()) {
+    st.collections.push_back(Collection{});
   }
   if (mode > 3) mode = 3;
   st.mode = static_cast<SelectionMode>(mode);
@@ -1144,9 +1389,10 @@ bool DecodeDataUri(const std::string& uri, std::vector<uint8_t>& out) {
   return true;
 }
 
-constexpr size_t kMaxImportFileBytes = 384ull * 1024ull * 1024ull;
-constexpr size_t kMaxBufferBytes = 384ull * 1024ull * 1024ull;
-constexpr size_t kMaxJsonBytes = 64ull * 1024ull * 1024ull;
+std::string BudgetMessage(const char* what, size_t budget) {
+  const unsigned long long mb = static_cast<unsigned long long>(budget / (1024ull * 1024ull));
+  return std::string("Mem\u00f3ria insuficiente para ") + what + " (or\u00e7amento de " + std::to_string(mb) + " MB)";
+}
 
 struct GltfContext {
   JValue root;
@@ -1158,7 +1404,8 @@ bool ReadWholeFileLimited(const std::string& path, size_t maxBytes, std::vector<
   if (!in) return false;
   in.seekg(0, std::ios::end);
   const std::streamoff size = in.tellg();
-  if (size < 0 || static_cast<size_t>(size) > maxBytes) return false;
+  if (size < 0) return false;
+  if (maxBytes > 0 && static_cast<size_t>(size) > maxBytes) return false;
   in.seekg(0, std::ios::beg);
   out.resize(static_cast<size_t>(size));
   if (size > 0) in.read(reinterpret_cast<char*>(out.data()), size);
@@ -1170,7 +1417,8 @@ bool ReadTextFileLimited(const std::string& path, size_t maxBytes, std::string& 
   if (!in) return false;
   in.seekg(0, std::ios::end);
   const std::streamoff size = in.tellg();
-  if (size < 0 || static_cast<size_t>(size) > maxBytes) return false;
+  if (size < 0) return false;
+  if (maxBytes > 0 && static_cast<size_t>(size) > maxBytes) return false;
   in.seekg(0, std::ios::beg);
   out.resize(static_cast<size_t>(size));
   if (size > 0) in.read(out.data(), size);
@@ -1184,7 +1432,8 @@ uint32_t ReadLe32(const uint8_t* p) {
 
 // Streams the GLB header and chunks straight from disk so a large binary buffer is
 // never duplicated in memory during loading.
-bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std::string* error) {
+bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std::string* error,
+                     size_t budgetBytes) {
   std::string jsonText;
   std::shared_ptr<std::vector<uint8_t>> glbBin;
   if (binary) {
@@ -1199,8 +1448,8 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
       if (error) *error = "Arquivo GLB inválido ou incompleto";
       return false;
     }
-    if (static_cast<size_t>(total) > kMaxImportFileBytes) {
-      if (error) *error = "Arquivo grande demais (limite de 384 MB)";
+    if (budgetBytes > 0 && static_cast<size_t>(total) > budgetBytes) {
+      if (error) *error = BudgetMessage("abrir este arquivo", budgetBytes);
       return false;
     }
     in.seekg(0, std::ios::beg);
@@ -1225,8 +1474,8 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
         return false;
       }
       if (chunkType == 0x4E4F534Au && jsonText.empty()) {
-        if (chunkLen > kMaxJsonBytes) {
-          if (error) *error = "Estrutura do GLB grande demais";
+        if (budgetBytes > 0 && chunkLen > budgetBytes) {
+          if (error) *error = BudgetMessage("abrir este arquivo", budgetBytes);
           return false;
         }
         jsonText.resize(chunkLen);
@@ -1235,8 +1484,8 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
           return false;
         }
       } else if (chunkType == 0x004E4942u && !glbBin) {
-        if (chunkLen > kMaxBufferBytes) {
-          if (error) *error = "Arquivo grande demais (limite de 384 MB)";
+        if (budgetBytes > 0 && chunkLen > budgetBytes) {
+          if (error) *error = BudgetMessage("abrir este arquivo", budgetBytes);
           return false;
         }
         glbBin = std::make_shared<std::vector<uint8_t>>(chunkLen);
@@ -1252,8 +1501,11 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
       return false;
     }
   } else {
-    if (!ReadTextFileLimited(path, kMaxJsonBytes, jsonText)) {
-      if (error) *error = "Não foi possível ler o arquivo GLTF";
+    if (!ReadTextFileLimited(path, budgetBytes, jsonText)) {
+      if (error) {
+        *error = budgetBytes > 0 ? BudgetMessage("abrir este arquivo", budgetBytes)
+                                  : std::string("Não foi possível ler o arquivo GLTF");
+      }
       return false;
     }
     if (!jsonText.empty() && static_cast<unsigned char>(jsonText[0]) == 0xEF) {
@@ -1279,8 +1531,8 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
       if (uri && uri->kind == JValue::Kind::String && !uri->string.empty()) {
         auto data = std::make_shared<std::vector<uint8_t>>();
         if (uri->string.rfind("data:", 0) == 0) {
-          if (uri->string.size() > kMaxBufferBytes * 2) {
-            if (error) *error = "Dados embutidos grandes demais";
+          if (budgetBytes > 0 && uri->string.size() > budgetBytes * 2) {
+            if (error) *error = BudgetMessage("abrir este arquivo", budgetBytes);
             return false;
           }
           if (!DecodeDataUri(uri->string, *data)) {
@@ -1292,8 +1544,11 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
           const std::string full = (rel.size() > 1 && rel[1] == ':') || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))
                                        ? rel
                                        : baseDir + "/" + rel;
-          if (!ReadWholeFileLimited(full, kMaxBufferBytes, *data)) {
-            if (error) *error = "Não foi possível ler um buffer externo do GLTF";
+          if (!ReadWholeFileLimited(full, budgetBytes, *data)) {
+            if (error) {
+              *error = budgetBytes > 0 ? BudgetMessage("ler um buffer externo do GLTF", budgetBytes)
+                                        : std::string("Não foi possível ler um buffer externo do GLTF");
+            }
             return false;
           }
         }
@@ -1403,7 +1658,7 @@ bool ResolveAccessor(const GltfContext& ctx, int accessorIndex, int wantComponen
   const int components = TypeComponents(acc.Get("type") ? acc.Get("type")->Str() : std::string());
   if (components <= 0 || (wantComponents > 0 && components != wantComponents)) return false;
   const int count = acc.Get("count") ? acc.Get("count")->Int(0) : 0;
-  if (count <= 0 || count > 12000000) return false;
+  if (count <= 0 || static_cast<size_t>(count) > buffer.size()) return false;
   const int64_t viewOffset = view.Get("byteOffset") ? static_cast<int64_t>(view.Get("byteOffset")->Num(0.0)) : 0;
   const int64_t accOffset = acc.Get("byteOffset") ? static_cast<int64_t>(acc.Get("byteOffset")->Num(0.0)) : 0;
   int64_t stride = view.Get("byteStride") ? static_cast<int64_t>(view.Get("byteStride")->Num(0.0)) : 0;
@@ -1501,10 +1756,33 @@ Material ParseGltfMaterial(const JValue& m) {
         auto clamp01 = [](double c) { return static_cast<float>(c < 0.0 ? 0.0 : (c > 1.0 ? 1.0 : c)); };
         mat.color = {clamp01(base->array[0].Num(1.0)), clamp01(base->array[1].Num(1.0)),
                      clamp01(base->array[2].Num(1.0))};
+        if (base->array.size() >= 4) mat.opacity = clamp01(base->array[3].Num(1.0));
       }
     }
     if (const JValue* r = pbr->Get("roughnessFactor")) mat.roughness = Clamp(static_cast<float>(r->Num(1.0)), 0.0f, 1.0f);
     if (const JValue* met = pbr->Get("metallicFactor")) mat.metalness = Clamp(static_cast<float>(met->Num(1.0)), 0.0f, 1.0f);
+  }
+  if (const JValue* emissive = m.Get("emissiveFactor")) {
+    if (emissive->kind == JValue::Kind::Array && emissive->array.size() >= 3) {
+      auto clamp01 = [](double c) { return static_cast<float>(c < 0.0 ? 0.0 : (c > 1.0 ? 1.0 : c)); };
+      mat.emissive = {clamp01(emissive->array[0].Num(0.0)), clamp01(emissive->array[1].Num(0.0)),
+                      clamp01(emissive->array[2].Num(0.0))};
+      mat.emissionStrength = 1.0f;
+    }
+  }
+  if (const JValue* exts = m.Get("extensions")) {
+    if (const JValue* strength = exts->Get("KHR_materials_emissive_strength")) {
+      if (const JValue* value = strength->Get("emissiveStrength")) {
+        mat.emissionStrength = Clamp(static_cast<float>(value->Num(1.0)), 0.0f, 20.0f);
+      }
+    }
+  }
+  if (const JValue* alphaMode = m.Get("alphaMode")) {
+    if (alphaMode->kind == JValue::Kind::String && alphaMode->string == "BLEND") {
+      mat.opacity = std::min(mat.opacity, 1.0f);
+    } else {
+      mat.opacity = 1.0f;
+    }
   }
   return mat;
 }
@@ -1512,8 +1790,9 @@ Material ParseGltfMaterial(const JValue& m) {
 struct ImportBudget {
   size_t vertices = 0;
   size_t triangles = 0;
-  size_t maxVertices = 2000000;
-  size_t maxTriangles = 1500000;
+  // 0 disables the explicit budget and lets the allocator set the physical limit.
+  size_t maxBytes = 0;
+  size_t usedBytes = 0;
 };
 
 bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Mat4& world, Mesh& out,
@@ -1526,10 +1805,6 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
   if (!ResolveAccessor(ctx, posNode->Int(-1), 3, &posView)) return false;
   const size_t vertexCount = static_cast<size_t>(posView.count);
   if (vertexCount == 0) return false;
-  if (budget.vertices + vertexCount > budget.maxVertices) {
-    *tooHeavy = true;
-    return false;
-  }
   const int mode = prim.Get("mode") ? prim.Get("mode")->Int(4) : 4;
   if (mode != 4 && mode != 5 && mode != 6) return false;
   AccessorView idxView;
@@ -1541,10 +1816,12 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
   }
   const size_t indexCount = indexed ? static_cast<size_t>(idxView.count) : vertexCount;
   const size_t triCount = mode == 4 ? indexCount / 3 : (indexCount >= 3 ? indexCount - 2 : 0);
-  if (budget.triangles + triCount > budget.maxTriangles) {
+  const size_t needBytes = vertexCount * (sizeof(Vec3) + 24) + triCount * (sizeof(Face) + 64);
+  if (budget.maxBytes > 0 && (needBytes > budget.maxBytes || budget.usedBytes + needBytes > budget.maxBytes)) {
     *tooHeavy = true;
     return false;
   }
+  budget.usedBytes += needBytes;
   budget.vertices += vertexCount;
   budget.triangles += triCount;
   out.positions.resize(vertexCount);
@@ -1612,6 +1889,39 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
     }
   }
   if (badIndex || out.faces.empty()) return false;
+  // Preserve TEXCOORD_0 and COLOR_0 as per-corner layers.
+  const JValue* uvNode = attrs->Get("TEXCOORD_0");
+  AccessorView uvView;
+  const bool hasUV = uvNode && ResolveAccessor(ctx, uvNode->Int(-1), 2, &uvView);
+  const JValue* colorNode = attrs->Get("COLOR_0");
+  AccessorView colorView;
+  const bool hasColor = colorNode && ResolveAccessor(ctx, colorNode->Int(-1), 0, &colorView) &&
+                        (colorView.components == 3 || colorView.components == 4);
+  if (hasUV || hasColor) {
+    out.cornerUV.reserve(out.CornerCount());
+    out.cornerColor.reserve(out.CornerCount());
+    for (const Face& face : out.faces) {
+      for (int v : face.v) {
+        if (hasUV && v >= 0 && v < uvView.count) {
+          out.cornerUV.push_back({ReadAccessorFloat(uvView, v, 0), ReadAccessorFloat(uvView, v, 1)});
+        } else {
+          out.cornerUV.push_back({0.0f, 0.0f});
+        }
+        if (hasColor && v >= 0 && v < colorView.count) {
+          const float r = ReadAccessorFloat(colorView, v, 0);
+          const float g = ReadAccessorFloat(colorView, v, 1);
+          const float bl = ReadAccessorFloat(colorView, v, 2);
+          const float a = colorView.components == 4 ? ReadAccessorFloat(colorView, v, 3) : 1.0f;
+          out.cornerColor.push_back({r, g, bl, a});
+        } else {
+          out.cornerColor.push_back({1.0f, 1.0f, 1.0f, 1.0f});
+        }
+      }
+    }
+    if (!hasUV) out.cornerUV.clear();
+    if (!hasColor) out.cornerColor.clear();
+    SyncMeshAttributes(out);
+  }
   // Welding is only worth its temporary memory on small meshes; glTF meshes are already indexed.
   if (out.positions.size() <= 100000) {
     WeldVertices(out, 1.0e-5f);
@@ -1669,7 +1979,7 @@ void TraverseGltfNode(const GltfContext& ctx, int nodeIndex, const Mat4& parent,
 bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   GltfContext ctx;
   std::string error;
-  if (!LoadGltfContext(path, binary, ctx, &error)) {
+  if (!LoadGltfContext(path, binary, ctx, &error, doc.MemoryBudget())) {
     doc.lastError = error.empty() ? std::string("Não foi possível ler o arquivo GLB/GLTF") : error;
     return false;
   }
@@ -1688,6 +1998,7 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   }
 
   ImportBudget budget;
+  budget.maxBytes = doc.MemoryBudget();
   bool tooHeavy = false;
   std::vector<std::pair<Mesh, std::string>> pending;
   std::vector<std::pair<Mesh, int>> pendingMat;
@@ -1712,7 +2023,8 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     }
   }
   if (tooHeavy) {
-    doc.lastError = "Modelo muito pesado: limite de 1,5 milhão de triângulos e 2 milhões de vértices";
+    doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
+                                         : std::string("Memória insuficiente para importar este modelo");
     return false;
   }
   // Fallback: meshes without node references.
@@ -1733,12 +2045,117 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     }
   }
   if (tooHeavy) {
-    doc.lastError = "Modelo muito pesado: limite de 1,5 milhão de triângulos e 2 milhões de vértices";
+    doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
+                                         : std::string("Memória insuficiente para importar este modelo");
     return false;
   }
   if (pending.empty()) {
     doc.lastError = "Nenhuma malha compatível foi encontrada no arquivo";
     return false;
+  }
+
+  // Textures referenced by materials are copied into the project as image assets.
+  {
+    std::unordered_map<int, int> importedImages;
+    auto importTexture = [&](int textureIndex) -> int {
+      if (textureIndex < 0) return -1;
+      const JValue* textures = ctx.root.Get("textures");
+      const JValue* images = ctx.root.Get("images");
+      if (!textures || textures->kind != JValue::Kind::Array || textureIndex >= static_cast<int>(textures->array.size())) {
+        return -1;
+      }
+      const JValue& texture = textures->array[static_cast<size_t>(textureIndex)];
+      int imageIndex = texture.Get("source") ? texture.Get("source")->Int(-1) : -1;
+      if (imageIndex < 0) {
+        if (const JValue* exts = texture.Get("extensions")) {
+          if (const JValue* basis = exts->Get("EXT_texture_webp")) {
+            if (const JValue* src = basis->Get("source")) imageIndex = src->Int(-1);
+          }
+        }
+      }
+      if (!images || images->kind != JValue::Kind::Array || imageIndex < 0 ||
+          imageIndex >= static_cast<int>(images->array.size())) {
+        return -1;
+      }
+      auto cached = importedImages.find(imageIndex);
+      if (cached != importedImages.end()) return cached->second;
+      const JValue& image = images->array[static_cast<size_t>(imageIndex)];
+      std::vector<uint8_t> bytes;
+      std::string mime = image.Get("mimeType") ? image.Get("mimeType")->Str() : std::string();
+      std::string name = image.Get("name") ? image.Get("name")->Str() : std::string("Textura");
+      if (const JValue* uri = image.Get("uri")) {
+        if (uri->kind == JValue::Kind::String && !uri->string.empty()) {
+          if (uri->string.rfind("data:", 0) == 0) {
+            if (uri->string.find("image/png") != std::string::npos) mime = "image/png";
+            else if (uri->string.find("image/jpeg") != std::string::npos) mime = "image/jpeg";
+            DecodeDataUri(uri->string, bytes);
+          } else {
+            const std::string rel = UrlDecode(uri->string);
+            const std::string baseDir = DirName(path);
+            const std::string full = (rel.size() > 1 && rel[1] == ':') || (!rel.empty() && (rel[0] == '/' || rel[0] == '\\'))
+                                         ? rel
+                                         : baseDir + "/" + rel;
+            ReadWholeFileLimited(full, doc.MemoryBudget(), bytes);
+            if (mime.empty()) {
+              if (rel.size() >= 4 && rel.substr(rel.size() - 4) == ".png") mime = "image/png";
+              else if (rel.size() >= 4 && (rel.substr(rel.size() - 4) == ".jpg" || rel.substr(rel.size() - 5) == ".jpeg")) {
+                mime = "image/jpeg";
+              }
+            }
+          }
+        }
+      } else if (const JValue* viewIndexNode = image.Get("bufferView")) {
+        const JValue* views = ctx.root.Get("bufferViews");
+        const int viewIndex = viewIndexNode->Int(-1);
+        if (views && views->kind == JValue::Kind::Array && viewIndex >= 0 &&
+            viewIndex < static_cast<int>(views->array.size())) {
+          const JValue& view = views->array[static_cast<size_t>(viewIndex)];
+          const int bufferIndex = view.Get("buffer") ? view.Get("buffer")->Int(-1) : -1;
+          const int64_t offset = view.Get("byteOffset") ? static_cast<int64_t>(view.Get("byteOffset")->Num(0.0)) : 0;
+          const int64_t length = view.Get("byteLength") ? static_cast<int64_t>(view.Get("byteLength")->Num(0.0)) : 0;
+          if (bufferIndex >= 0 && bufferIndex < static_cast<int>(ctx.buffers.size()) && ctx.buffers[bufferIndex] &&
+              offset >= 0 && length > 0 &&
+              offset + length <= static_cast<int64_t>(ctx.buffers[bufferIndex]->size())) {
+            const auto& buffer = *ctx.buffers[bufferIndex];
+            bytes.assign(buffer.begin() + offset, buffer.begin() + offset + length);
+            if (mime.empty()) {
+              if (bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 'P') mime = "image/png";
+              else if (bytes.size() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) mime = "image/jpeg";
+            }
+          }
+        }
+      }
+      if (bytes.empty()) return -1;
+      if (doc.MemoryBudget() > 0) {
+        size_t existing = 0;
+        for (const ImageAsset& asset : doc.state.images) existing += asset.bytes.size();
+        if (existing + bytes.size() > doc.MemoryBudget()) return -1;
+      }
+      const int added = doc.AddImageAsset(name, mime.empty() ? std::string("image/png") : mime, std::move(bytes));
+      importedImages[imageIndex] = added;
+      return added;
+    };
+    if (const JValue* mats = ctx.root.Get("materials")) {
+      if (mats->kind == JValue::Kind::Array) {
+        for (size_t mi = 0; mi < mats->array.size() && mi < materials.size(); ++mi) {
+          const JValue& m = mats->array[mi];
+          const JValue* pbr = m.Get("pbrMetallicRoughness");
+          if (!pbr) continue;
+          if (const JValue* baseTex = pbr->Get("baseColorTexture")) {
+            const int tex = baseTex->Get("index") ? baseTex->Get("index")->Int(-1) : -1;
+            materials[mi].baseColorImage = importTexture(tex);
+          }
+          if (const JValue* mrTex = pbr->Get("metallicRoughnessTexture")) {
+            const int tex = mrTex->Get("index") ? mrTex->Get("index")->Int(-1) : -1;
+            materials[mi].metallicRoughnessImage = importTexture(tex);
+          }
+          if (const JValue* normalTex = m.Get("normalTexture")) {
+            const int tex = normalTex->Get("index") ? normalTex->Get("index")->Int(-1) : -1;
+            materials[mi].normalImage = importTexture(tex);
+          }
+        }
+      }
+    }
   }
 
   const size_t firstNew = doc.state.objects.size();

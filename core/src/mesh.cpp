@@ -1,5 +1,6 @@
 #include "caligo/mesh.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <tuple>
@@ -184,17 +185,224 @@ std::vector<std::array<int, 3>> TriangulateFace(const Mesh& mesh, int faceIndex)
   return result;
 }
 
+size_t CornerOffset(const Mesh& mesh, int face) {
+  size_t total = 0;
+  const int limit = std::min(face, mesh.FaceCount());
+  for (int f = 0; f < limit; ++f) total += mesh.faces[f].v.size();
+  return total;
+}
+
+bool CornerUVAt(const Mesh& mesh, int face, int corner, Vec2* out) {
+  if (face < 0 || face >= mesh.FaceCount()) return false;
+  if (corner < 0 || corner >= static_cast<int>(mesh.faces[face].v.size())) return false;
+  if (mesh.cornerUV.size() != mesh.CornerCount()) return false;
+  if (out) *out = mesh.cornerUV[CornerOffset(mesh, face) + static_cast<size_t>(corner)];
+  return true;
+}
+
+bool CornerColorAt(const Mesh& mesh, int face, int corner, Vec4* out) {
+  if (face < 0 || face >= mesh.FaceCount()) return false;
+  if (corner < 0 || corner >= static_cast<int>(mesh.faces[face].v.size())) return false;
+  if (mesh.cornerColor.size() != mesh.CornerCount()) return false;
+  if (out) *out = mesh.cornerColor[CornerOffset(mesh, face) + static_cast<size_t>(corner)];
+  return true;
+}
+
+void FillCornerUV(Mesh& mesh, const Vec2& value) {
+  mesh.cornerUV.assign(mesh.CornerCount(), value);
+}
+
+void FillCornerColor(Mesh& mesh, const Vec4& value) {
+  mesh.cornerColor.assign(mesh.CornerCount(), value);
+}
+
+void GenerateBoxUVs(Mesh& mesh, float scale) {
+  const float inv = scale > 1.0e-6f ? 1.0f / scale : 1.0f;
+  mesh.cornerUV.clear();
+  mesh.cornerUV.reserve(mesh.CornerCount());
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Vec3 n = FaceNormal(mesh, f);
+    const float ax = std::fabs(n.x);
+    const float ay = std::fabs(n.y);
+    const float az = std::fabs(n.z);
+    for (int v : mesh.faces[f].v) {
+      if (v < 0 || v >= mesh.VertexCount()) {
+        mesh.cornerUV.push_back({0.0f, 0.0f});
+        continue;
+      }
+      const Vec3& p = mesh.positions[v];
+      Vec2 uv;
+      if (ax >= ay && ax >= az) uv = {p.z * inv, p.y * inv};
+      else if (ay >= ax && ay >= az) uv = {p.x * inv, p.z * inv};
+      else uv = {p.x * inv, p.y * inv};
+      mesh.cornerUV.push_back(uv);
+    }
+  }
+}
+
+uint16_t FaceMaterialAt(const Mesh& mesh, int face) {
+  if (face < 0 || face >= mesh.FaceCount()) return 0;
+  if (face < static_cast<int>(mesh.faceMaterial.size())) return mesh.faceMaterial[static_cast<size_t>(face)];
+  return 0;
+}
+
+void SetFaceMaterial(Mesh& mesh, int face, uint16_t slot) {
+  if (face < 0 || face >= mesh.FaceCount()) return;
+  if (mesh.faceMaterial.size() != mesh.faces.size()) mesh.faceMaterial.resize(mesh.faces.size(), 0);
+  mesh.faceMaterial[static_cast<size_t>(face)] = slot;
+}
+
+const EdgeAttribute* FindEdgeAttribute(const Mesh& mesh, uint64_t key) {
+  const auto it = std::lower_bound(mesh.edgeAttributes.begin(), mesh.edgeAttributes.end(), key,
+                                   [](const EdgeAttribute& attr, uint64_t k) { return attr.key < k; });
+  if (it == mesh.edgeAttributes.end() || it->key != key) return nullptr;
+  return &*it;
+}
+
+void SetEdgeAttribute(Mesh& mesh, uint64_t key, const EdgeAttribute& attribute) {
+  auto it = std::lower_bound(mesh.edgeAttributes.begin(), mesh.edgeAttributes.end(), key,
+                             [](const EdgeAttribute& attr, uint64_t k) { return attr.key < k; });
+  const bool empty = attribute.flags == 0 && std::fabs(attribute.crease) < 1.0e-6f &&
+                     std::fabs(attribute.bevelWeight) < 1.0e-6f;
+  if (empty) {
+    if (it != mesh.edgeAttributes.end() && it->key == key) mesh.edgeAttributes.erase(it);
+    return;
+  }
+  EdgeAttribute value = attribute;
+  value.key = key;
+  if (it != mesh.edgeAttributes.end() && it->key == key) {
+    *it = value;
+  } else {
+    mesh.edgeAttributes.insert(it, value);
+  }
+}
+
+void RemoveEdgeAttribute(Mesh& mesh, uint64_t key) {
+  auto it = std::lower_bound(mesh.edgeAttributes.begin(), mesh.edgeAttributes.end(), key,
+                             [](const EdgeAttribute& attr, uint64_t k) { return attr.key < k; });
+  if (it != mesh.edgeAttributes.end() && it->key == key) mesh.edgeAttributes.erase(it);
+}
+
+int AddVertexGroup(Mesh& mesh, const std::string& name) {
+  const int existing = FindVertexGroup(mesh, name);
+  if (existing >= 0) return existing;
+  VertexGroup group;
+  group.name = name;
+  mesh.vertexGroups.push_back(std::move(group));
+  return static_cast<int>(mesh.vertexGroups.size()) - 1;
+}
+
+int FindVertexGroup(const Mesh& mesh, const std::string& name) {
+  for (int i = 0; i < static_cast<int>(mesh.vertexGroups.size()); ++i) {
+    if (mesh.vertexGroups[i].name == name) return i;
+  }
+  return -1;
+}
+
+void RemoveVertexGroup(Mesh& mesh, int index) {
+  if (index < 0 || index >= static_cast<int>(mesh.vertexGroups.size())) return;
+  mesh.vertexGroups.erase(mesh.vertexGroups.begin() + index);
+}
+
+void SetVertexWeight(Mesh& mesh, int group, int vertex, float weight) {
+  if (group < 0 || group >= static_cast<int>(mesh.vertexGroups.size())) return;
+  if (vertex < 0 || vertex >= mesh.VertexCount()) return;
+  VertexGroup& g = mesh.vertexGroups[group];
+  if (g.weights.size() != mesh.positions.size()) g.weights.assign(mesh.positions.size(), 0.0f);
+  g.weights[static_cast<size_t>(vertex)] = std::max(0.0f, weight);
+}
+
+float VertexWeight(const Mesh& mesh, int group, int vertex) {
+  if (group < 0 || group >= static_cast<int>(mesh.vertexGroups.size())) return 0.0f;
+  if (vertex < 0 || vertex >= mesh.VertexCount()) return 0.0f;
+  const VertexGroup& g = mesh.vertexGroups[group];
+  if (g.weights.size() != mesh.positions.size()) return 0.0f;
+  return g.weights[static_cast<size_t>(vertex)];
+}
+
+void SyncMeshAttributes(Mesh& mesh) {
+  const size_t corners = mesh.CornerCount();
+  if (mesh.cornerUV.size() != corners) mesh.cornerUV.clear();
+  if (mesh.cornerColor.size() != corners) mesh.cornerColor.clear();
+  if (mesh.cornerNormal.size() != corners) mesh.cornerNormal.clear();
+  if (!mesh.faceMaterial.empty() && mesh.faceMaterial.size() != mesh.faces.size()) {
+    mesh.faceMaterial.resize(mesh.faces.size(), 0);
+  }
+  for (VertexGroup& group : mesh.vertexGroups) {
+    if (!group.weights.empty() && group.weights.size() != mesh.positions.size()) {
+      group.weights.resize(mesh.positions.size(), 0.0f);
+    }
+  }
+}
+
+namespace {
+
+void RemapEdgeAttributes(Mesh& mesh, const std::vector<int>& remap) {
+  if (mesh.edgeAttributes.empty()) return;
+  std::vector<EdgeAttribute> next;
+  next.reserve(mesh.edgeAttributes.size());
+  for (EdgeAttribute attr : mesh.edgeAttributes) {
+    const int a = static_cast<int>(attr.key >> 32);
+    const int b = static_cast<int>(attr.key & 0xffffffffull);
+    if (a < 0 || b < 0 || a >= static_cast<int>(remap.size()) || b >= static_cast<int>(remap.size())) continue;
+    const int na = remap[a];
+    const int nb = remap[b];
+    if (na < 0 || nb < 0 || na == nb) continue;
+    attr.key = EdgeKey(na, nb);
+    next.push_back(attr);
+  }
+  std::sort(next.begin(), next.end(), [](const EdgeAttribute& a, const EdgeAttribute& b) { return a.key < b.key; });
+  std::vector<EdgeAttribute> merged;
+  merged.reserve(next.size());
+  for (const EdgeAttribute& attr : next) {
+    if (!merged.empty() && merged.back().key == attr.key) {
+      merged.back().flags |= attr.flags;
+      merged.back().crease = std::max(merged.back().crease, attr.crease);
+      merged.back().bevelWeight = std::max(merged.back().bevelWeight, attr.bevelWeight);
+    } else {
+      merged.push_back(attr);
+    }
+  }
+  mesh.edgeAttributes.swap(merged);
+}
+
+void RemapVertexGroups(Mesh& mesh, const std::vector<int>& remap, size_t newVertexCount) {
+  for (VertexGroup& group : mesh.vertexGroups) {
+    if (group.weights.empty()) continue;
+    std::vector<float> next(newVertexCount, 0.0f);
+    const size_t limit = std::min(remap.size(), group.weights.size());
+    for (size_t old = 0; old < limit; ++old) {
+      const int target = remap[old];
+      if (target >= 0 && target < static_cast<int>(newVertexCount)) {
+        next[static_cast<size_t>(target)] = std::max(next[static_cast<size_t>(target)], group.weights[old]);
+      }
+    }
+    group.weights.swap(next);
+  }
+}
+
+}  // namespace
+
 void CompactMesh(Mesh& mesh) {
-  // Drop invalid faces first.
+  const size_t oldCornerCount = mesh.CornerCount();
+  const bool uvValid = mesh.cornerUV.size() == oldCornerCount;
+  const bool colorValid = mesh.cornerColor.size() == oldCornerCount;
+  const bool normalValid = mesh.cornerNormal.size() == oldCornerCount;
+  const bool materialValid = mesh.faceMaterial.size() == mesh.faces.size();
   std::vector<Face> kept;
+  std::vector<size_t> keptCornerStart;
+  std::vector<uint16_t> keptMaterials;
   kept.reserve(mesh.faces.size());
-  for (const Face& face : mesh.faces) {
+  size_t corner = 0;
+  for (size_t fi = 0; fi < mesh.faces.size(); ++fi) {
+    const Face& face = mesh.faces[fi];
     Face cleaned;
     cleaned.v.reserve(face.v.size());
     for (int v : face.v) {
       if (cleaned.v.empty() || cleaned.v.back() != v) cleaned.v.push_back(v);
     }
     while (cleaned.v.size() > 1 && cleaned.v.front() == cleaned.v.back()) cleaned.v.pop_back();
+    corner += face.v.size();
     if (cleaned.v.size() < 3) continue;
     bool ok = true;
     std::unordered_set<int> seen;
@@ -208,9 +416,36 @@ void CompactMesh(Mesh& mesh) {
         break;
       }
     }
-    if (ok) kept.push_back(std::move(cleaned));
+    if (ok) {
+      kept.push_back(std::move(cleaned));
+      keptCornerStart.push_back(corner - face.v.size());
+      if (materialValid) keptMaterials.push_back(mesh.faceMaterial[fi]);
+    }
   }
   mesh.faces.swap(kept);
+  if (materialValid) {
+    mesh.faceMaterial.swap(keptMaterials);
+  } else if (!mesh.faceMaterial.empty()) {
+    mesh.faceMaterial.clear();
+  }
+  auto filterCorners = [&](auto& layer, bool valid) {
+    if (!valid) {
+      layer.clear();
+      return;
+    }
+    using T = typename std::decay_t<decltype(layer)>::value_type;
+    std::vector<T> next;
+    next.reserve(oldCornerCount);
+    for (size_t fi = 0; fi < mesh.faces.size(); ++fi) {
+      const size_t count = mesh.faces[fi].v.size();
+      const size_t source = keptCornerStart[fi];
+      for (size_t k = 0; k < count; ++k) next.push_back(layer[source + k]);
+    }
+    layer.swap(next);
+  };
+  filterCorners(mesh.cornerUV, uvValid);
+  filterCorners(mesh.cornerColor, colorValid);
+  filterCorners(mesh.cornerNormal, normalValid);
 
   std::vector<int> remap(mesh.positions.size(), -1);
   std::vector<Vec3> newPositions;
@@ -225,6 +460,9 @@ void CompactMesh(Mesh& mesh) {
     }
   }
   mesh.positions.swap(newPositions);
+  RemapEdgeAttributes(mesh, remap);
+  RemapVertexGroups(mesh, remap, mesh.positions.size());
+  SyncMeshAttributes(mesh);
 }
 
 void WeldVertices(Mesh& mesh, float tolerance) {
@@ -250,6 +488,8 @@ void WeldVertices(Mesh& mesh, float tolerance) {
   for (Face& face : mesh.faces) {
     for (int& v : face.v) v = remap[v];
   }
+  RemapEdgeAttributes(mesh, remap);
+  RemapVertexGroups(mesh, remap, newPositions.size());
   mesh.positions.swap(newPositions);
   CompactMesh(mesh);
 }

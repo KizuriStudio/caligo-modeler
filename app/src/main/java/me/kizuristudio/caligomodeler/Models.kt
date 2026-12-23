@@ -68,6 +68,21 @@ data class ModifierUi(
     val params: FloatArray
 )
 
+data class MaterialUi(
+    val colorHex: String = "#C7C7C7",
+    val roughness: Float = 0.55f,
+    val metalness: Float = 0f,
+    val emissive: FloatArray = floatArrayOf(0f, 0f, 0f),
+    val emission: Float = 0f,
+    val opacity: Float = 1f,
+    val image: Int = -1
+)
+
+data class CollectionUi(
+    val name: String = "Cena",
+    val visible: Boolean = true
+)
+
 data class ObjectUi(
     val name: String,
     val colorHex: String,
@@ -80,7 +95,15 @@ data class ObjectUi(
     val rot: FloatArray,
     val scale: FloatArray,
     val shading: Int,
-    val modifiers: List<ModifierUi>
+    val modifiers: List<ModifierUi>,
+    val parent: Int = -1,
+    val collection: Int = 0,
+    val matCount: Int = 1,
+    val matSlot: Int = 0,
+    val groups: Int = 0,
+    val groupNames: List<String> = emptyList(),
+    val hasUV: Boolean = false,
+    val materials: List<MaterialUi> = emptyList()
 )
 
 data class StatsUi(
@@ -132,16 +155,25 @@ data class SceneUi(
     val lights: List<LightUi> = emptyList(),
     val activeLight: Int = -1,
     val sceneCamera: SceneCameraUi = SceneCameraUi(),
-    val stats: StatsUi = StatsUi()
+    val stats: StatsUi = StatsUi(),
+    val collections: List<CollectionUi> = listOf(CollectionUi()),
+    val imageCount: Int = 0
 )
 
 data class RenderPacket(
     val geometryVersion: Int = 0,
+    val sculptVersion: Int = 0,
     val surfaceVerts: ByteBuffer = EMPTY_BUFFER,
     val surfaceIndices: ByteBuffer = EMPTY_BUFFER,
+    val surfaceGroups: ByteBuffer = EMPTY_BUFFER,
+    val sculptMeta: ByteBuffer = EMPTY_BUFFER,
+    val sculptData: ByteBuffer = EMPTY_BUFFER,
     val lines: ByteBuffer = EMPTY_BUFFER,
     val points: ByteBuffer = EMPTY_BUFFER,
     val overlay: ByteBuffer = EMPTY_BUFFER,
+    val imageVersion: Long = 0L,
+    val imageCount: Int = 0,
+    val imageBytesProvider: ((Int) -> ByteArray?)? = null,
     val lights: List<LightUi> = emptyList(),
     val view: FloatArray = identityMatrix(),
     val proj: FloatArray = identityMatrix(),
@@ -280,6 +312,23 @@ fun parseSceneJson(json: String): SceneUi {
                 if (scaleJson != null) {
                     for (k in 0 until minOf(3, scaleJson.length())) scale[k] = scaleJson.optDouble(k, 1.0).toFloat()
                 }
+                val materials = ArrayList<MaterialUi>()
+                o.optJSONArray("materials")?.let { mats ->
+                    for (mi in 0 until mats.length()) {
+                        val m = mats.optJSONObject(mi) ?: continue
+                        materials.add(
+                            MaterialUi(
+                                colorHex = m.optString("color", "#C7C7C7"),
+                                roughness = m.optDouble("roughness", 0.55).toFloat(),
+                                metalness = m.optDouble("metalness", 0.0).toFloat(),
+                                emissive = floatVec3(m.optJSONArray("emissive"), floatArrayOf(0f, 0f, 0f)),
+                                emission = m.optDouble("emission", 0.0).toFloat(),
+                                opacity = m.optDouble("opacity", 1.0).toFloat(),
+                                image = m.optInt("image", -1)
+                            )
+                        )
+                    }
+                }
                 objects.add(
                     ObjectUi(
                         name = o.optString("name", "Objeto"),
@@ -293,7 +342,15 @@ fun parseSceneJson(json: String): SceneUi {
                         rot = rot,
                         scale = scale,
                         shading = o.optInt("shading", 1),
-                        modifiers = modifiers
+                        modifiers = modifiers,
+                        parent = o.optInt("parent", -1),
+                        collection = o.optInt("collection", 0),
+                        matCount = o.optInt("matCount", 1),
+                        matSlot = o.optInt("matSlot", 0),
+                        groups = o.optInt("groups", 0),
+                        groupNames = parseStringList(o.optJSONArray("groupNames")),
+                        hasUV = o.optBoolean("hasUV", false),
+                        materials = materials
                     )
                 )
             }
@@ -346,6 +403,14 @@ fun parseSceneJson(json: String): SceneUi {
             ortho = camJson?.optBoolean("ortho", false) ?: false
         )
         val dims = floatVec3(root.optJSONArray("dims"), floatArrayOf(0f, 0f, 0f))
+        val collections = ArrayList<CollectionUi>()
+        root.optJSONArray("collections")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val c = arr.optJSONObject(i) ?: continue
+                collections.add(CollectionUi(c.optString("name", "Cena"), c.optBoolean("visible", true)))
+            }
+        }
+        if (collections.isEmpty()) collections.add(CollectionUi())
         SceneUi(
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
@@ -364,11 +429,20 @@ fun parseSceneJson(json: String): SceneUi {
             lights = lights,
             activeLight = root.optInt("activeLight", -1),
             sceneCamera = sceneCamera,
-            stats = stats
+            stats = stats,
+            collections = collections,
+            imageCount = root.optInt("imageCount", 0)
         )
     } catch (e: Exception) {
         SceneUi()
     }
+}
+
+private fun parseStringList(arr: org.json.JSONArray?): List<String> {
+    if (arr == null) return emptyList()
+    val out = ArrayList<String>(arr.length())
+    for (i in 0 until arr.length()) out.add(arr.optString(i, ""))
+    return out
 }
 
 private fun floatVec3(json: org.json.JSONArray?, fallback: FloatArray): FloatArray {

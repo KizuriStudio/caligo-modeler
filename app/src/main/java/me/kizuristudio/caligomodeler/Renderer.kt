@@ -1,7 +1,9 @@
 package me.kizuristudio.caligomodeler
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.opengl.GLES30
+import android.opengl.GLUtils
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.Looper
@@ -38,6 +40,8 @@ class CaligoRenderer(
     private var uBgBottom = 0
     private var uSurfaceViewProj = 0
     private var uSurfaceCamPos = 0
+    private var uSurfaceBaseTex = 0
+    private var uSurfaceHasTex = 0
     private var uLineViewProj = 0
     private var uPointViewProj = 0
     private var uPointScale = 0
@@ -59,6 +63,10 @@ class CaligoRenderer(
     private var surfaceVbo = 0
     private var surfaceIbo = 0
     private var surfaceIndexCount = 0
+    private var groupOffsets = IntArray(0)
+    private var groupCounts = IntArray(0)
+    private var groupImages = IntArray(0)
+    private val textureIds = HashMap<Int, Int>()
     private var lineVbo = 0
     private var lineVertexCount = 0
     private var pointVbo = 0
@@ -70,6 +78,8 @@ class CaligoRenderer(
     private var overlayVertexCount = 0
 
     private var uploadedGeometry = -1
+    private var uploadedSculptVersion = -1
+    private var uploadedImageVersion = -1L
     private var viewportWidth = 1
     private var viewportHeight = 1
 
@@ -101,21 +111,27 @@ void main() {
         private const val SURFACE_VERTEX_SHADER = """#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
-layout(location = 2) in vec3 aColor;
-layout(location = 3) in float aRough;
-layout(location = 4) in float aMetal;
+layout(location = 2) in vec4 aColor;
+layout(location = 3) in vec2 aUv;
+layout(location = 4) in float aRough;
+layout(location = 5) in float aMetal;
+layout(location = 6) in vec3 aEmissive;
 uniform mat4 uViewProj;
 out vec3 vPos;
 out vec3 vNormal;
-out vec3 vColor;
+out vec4 vColor;
+out vec2 vUv;
 out float vRough;
 out float vMetal;
+out vec3 vEmissive;
 void main() {
   vPos = aPos;
   vNormal = aNormal;
   vColor = aColor;
+  vUv = aUv;
   vRough = aRough;
   vMetal = aMetal;
+  vEmissive = aEmissive;
   gl_Position = uViewProj * vec4(aPos, 1.0);
 }
 """
@@ -124,9 +140,11 @@ void main() {
 precision highp float;
 in vec3 vPos;
 in vec3 vNormal;
-in vec3 vColor;
+in vec4 vColor;
+in vec2 vUv;
 in float vRough;
 in float vMetal;
+in vec3 vEmissive;
 uniform vec3 uCamPos;
 uniform int uLightCount;
 uniform int uLightType[8];
@@ -134,6 +152,8 @@ uniform vec3 uLightPos[8];
 uniform vec3 uLightDir[8];
 uniform vec3 uLightColor[8];
 uniform vec3 uLightParams[8];
+uniform sampler2D uBaseTex;
+uniform int uHasTex;
 out vec4 fragColor;
 
 vec3 shade(vec3 n, vec3 v, vec3 l, vec3 lightColor, float rough, float metal, vec3 base) {
@@ -152,7 +172,10 @@ void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(uCamPos - vPos);
-  vec3 base = vColor;
+  vec3 base = vColor.rgb;
+  if (uHasTex == 1) {
+    base *= texture(uBaseTex, vUv).rgb;
+  }
   vec3 color = vec3(0.0);
   for (int i = 0; i < 8; i++) {
     if (i >= uLightCount) break;
@@ -176,11 +199,12 @@ void main() {
   float hemi = n.y * 0.5 + 0.5;
   vec3 ambient = mix(vec3(0.105), vec3(0.195), hemi) * base;
   color += ambient * mix(1.0, 0.62, vMetal);
+  color += vEmissive;
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
   color += rim * vec3(0.07);
   color = color / (color + vec3(0.86));
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
-  fragColor = vec4(color, 1.0);
+  fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
 }
 """
 
@@ -248,6 +272,8 @@ void main() {
         uBgBottom = GLES30.glGetUniformLocation(bgProgram, "uBottom")
         uSurfaceViewProj = GLES30.glGetUniformLocation(surfaceProgram, "uViewProj")
         uSurfaceCamPos = GLES30.glGetUniformLocation(surfaceProgram, "uCamPos")
+        uSurfaceBaseTex = GLES30.glGetUniformLocation(surfaceProgram, "uBaseTex")
+        uSurfaceHasTex = GLES30.glGetUniformLocation(surfaceProgram, "uHasTex")
         uLineViewProj = GLES30.glGetUniformLocation(lineProgram, "uViewProj")
         uPointViewProj = GLES30.glGetUniformLocation(pointProgram, "uViewProj")
         uPointScale = GLES30.glGetUniformLocation(pointProgram, "uPointScale")
@@ -275,6 +301,12 @@ void main() {
         overlayVertexCount = 0
         gizmoCount = 0
         uploadedGeometry = -1
+        uploadedSculptVersion = -1
+        uploadedImageVersion = -1L
+        groupOffsets = IntArray(0)
+        groupCounts = IntArray(0)
+        groupImages = IntArray(0)
+        textureIds.clear()
 
         val grid = buildGrid()
         gridVertexCount = grid.size / 7
@@ -307,6 +339,14 @@ void main() {
         if (packet.geometryVersion != uploadedGeometry) {
             uploadGeometry(packet)
             uploadedGeometry = packet.geometryVersion
+            uploadedSculptVersion = packet.sculptVersion
+        } else if (packet.sculptVersion != uploadedSculptVersion) {
+            applySculptUpdate(packet)
+            uploadedSculptVersion = packet.sculptVersion
+        }
+        if (packet.imageVersion != uploadedImageVersion) {
+            uploadTextures(packet)
+            uploadedImageVersion = packet.imageVersion
         }
 
         GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
@@ -320,7 +360,7 @@ void main() {
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDepthMask(false)
-        for (i in 0..4) GLES30.glDisableVertexAttribArray(i)
+        for (i in 0..6) GLES30.glDisableVertexAttribArray(i)
         GLES30.glUseProgram(bgProgram)
         GLES30.glUniform3f(uBgTop, 0.238f, 0.238f, 0.238f)
         GLES30.glUniform3f(uBgBottom, 0.152f, 0.152f, 0.152f)
@@ -340,22 +380,7 @@ void main() {
         }
 
         // Shaded surfaces.
-        if (surfaceIndexCount > 0) {
-            GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-            GLES30.glPolygonOffset(1.0f, 1.0f)
-            GLES30.glUseProgram(surfaceProgram)
-            GLES30.glUniformMatrix4fv(uSurfaceViewProj, 1, false, viewProj, 0)
-            GLES30.glUniform3f(uSurfaceCamPos, eye[0], eye[1], eye[2])
-            applyLights(packet)
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
-            enableSurfaceAttribs()
-            GLES30.glDrawElements(GLES30.GL_TRIANGLES, surfaceIndexCount, GLES30.GL_UNSIGNED_INT, 0)
-            disableAttrib(3)
-            disableAttrib(4)
-            GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
-            GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
-        }
+        drawSurfaces(packet, viewProj, eye)
 
         // Wireframe and selection overlays.
         if (lineVertexCount > 0) {
@@ -412,6 +437,113 @@ void main() {
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         if (pendingExport != null) renderExport(packet, pendingExport)
+    }
+
+    private fun drawSurfaces(packet: RenderPacket, viewProj: FloatArray, eye: FloatArray) {
+        if (surfaceIndexCount <= 0) return
+        GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+        GLES30.glPolygonOffset(1.0f, 1.0f)
+        GLES30.glUseProgram(surfaceProgram)
+        GLES30.glUniformMatrix4fv(uSurfaceViewProj, 1, false, viewProj, 0)
+        GLES30.glUniform3f(uSurfaceCamPos, eye[0], eye[1], eye[2])
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glUniform1i(uSurfaceBaseTex, 0)
+        applyLights(packet)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
+        enableSurfaceAttribs()
+        if (groupOffsets.isNotEmpty()) {
+            for (i in groupOffsets.indices) {
+                val image = groupImages[i]
+                val tex = if (image >= 0) textureIds[image] ?: 0 else 0
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
+                GLES30.glUniform1i(uSurfaceHasTex, if (tex != 0) 1 else 0)
+                GLES30.glDrawElements(
+                    GLES30.GL_TRIANGLES,
+                    groupCounts[i],
+                    GLES30.GL_UNSIGNED_INT,
+                    groupOffsets[i] * 4
+                )
+            }
+        } else {
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+            GLES30.glUniform1i(uSurfaceHasTex, 0)
+            GLES30.glDrawElements(GLES30.GL_TRIANGLES, surfaceIndexCount, GLES30.GL_UNSIGNED_INT, 0)
+        }
+        for (i in 2..6) disableAttrib(i)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+        GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+    }
+
+    private fun uploadTextures(packet: RenderPacket) {
+        for (id in textureIds.values) {
+            GLES30.glDeleteTextures(1, intArrayOf(id), 0)
+        }
+        textureIds.clear()
+        val provider = packet.imageBytesProvider ?: return
+        for (index in 0 until packet.imageCount) {
+            val bytes = try {
+                provider(index)
+            } catch (e: Throwable) {
+                null
+            } ?: continue
+            val bitmap = try {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (e: Throwable) {
+                null
+            } ?: continue
+            val ids = IntArray(1)
+            GLES30.glGenTextures(1, ids, 0)
+            if (ids[0] != 0) {
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, ids[0])
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR_MIPMAP_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
+                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
+                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+                GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+                textureIds[index] = ids[0]
+            }
+            bitmap.recycle()
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+    }
+
+    private fun applySculptUpdate(packet: RenderPacket) {
+        val meta = packet.sculptMeta
+        if (meta.remaining() >= 12) {
+            val metaDup = meta.duplicate()
+            metaDup.order(ByteOrder.nativeOrder())
+            metaDup.position(0)
+            val ints = metaDup.asIntBuffer()
+            val count = ints.remaining() / 3
+            val data = packet.sculptData.duplicate()
+            data.order(ByteOrder.nativeOrder())
+            data.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
+            for (i in 0 until count) {
+                val vboOffset = ints.get(i * 3)
+                val byteLength = ints.get(i * 3 + 1)
+                val dataOffset = ints.get(i * 3 + 2)
+                if (byteLength <= 0 || dataOffset < 0 || dataOffset + byteLength > data.limit()) continue
+                val slice = data.duplicate()
+                slice.position(dataOffset)
+                slice.limit(dataOffset + byteLength)
+                GLES30.glBufferSubData(GLES30.GL_ARRAY_BUFFER, vboOffset, byteLength, slice)
+            }
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        }
+        if (packet.overlay.remaining() > 0) {
+            val ob = packet.overlay.duplicate()
+            ob.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, overlayVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, ob.remaining(), ob, GLES30.GL_DYNAMIC_DRAW)
+            overlayVertexCount = packet.overlay.remaining() / (7 * 4)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        } else {
+            overlayVertexCount = 0
+        }
     }
 
     private fun applyLights(packet: RenderPacket) {
@@ -487,7 +619,7 @@ void main() {
                 GLES30.glDisable(GLES30.GL_DEPTH_TEST)
                 GLES30.glDisable(GLES30.GL_BLEND)
                 GLES30.glDepthMask(false)
-                for (i in 0..4) GLES30.glDisableVertexAttribArray(i)
+                for (i in 0..6) GLES30.glDisableVertexAttribArray(i)
                 GLES30.glUseProgram(bgProgram)
                 GLES30.glUniform3f(uBgTop, 0.238f, 0.238f, 0.238f)
                 GLES30.glUniform3f(uBgBottom, 0.152f, 0.152f, 0.152f)
@@ -499,22 +631,7 @@ void main() {
             GLES30.glDepthMask(true)
 
             // Apenas a superficie iluminada: sem grade, wireframe, selecao, marcadores ou gizmo.
-            if (surfaceIndexCount > 0) {
-                GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
-                GLES30.glPolygonOffset(1.0f, 1.0f)
-                GLES30.glUseProgram(surfaceProgram)
-                GLES30.glUniformMatrix4fv(uSurfaceViewProj, 1, false, viewProj, 0)
-                GLES30.glUniform3f(uSurfaceCamPos, eye[0], eye[1], eye[2])
-                applyLights(packet)
-                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
-                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
-                enableSurfaceAttribs()
-                GLES30.glDrawElements(GLES30.GL_TRIANGLES, surfaceIndexCount, GLES30.GL_UNSIGNED_INT, 0)
-                disableAttrib(3)
-                disableAttrib(4)
-                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
-                GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
-            }
+            drawSurfaces(packet, viewProj, eye)
             GLES30.glDepthMask(true)
             GLES30.glDisable(GLES30.GL_BLEND)
 
@@ -666,6 +783,9 @@ void main() {
         lineVertexCount = 0
         pointVertexCount = 0
         overlayVertexCount = 0
+        groupOffsets = IntArray(0)
+        groupCounts = IntArray(0)
+        groupImages = IntArray(0)
 
         val surfaceVerts = packet.surfaceVerts
         val surfaceIndices = packet.surfaceIndices
@@ -677,8 +797,24 @@ void main() {
             val ib = surfaceIndices.duplicate()
             ib.position(0)
             GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
-            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, ib.remaining(), ib, GLES30.GL_STATIC_DRAW)
+            GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, ib.remaining(), ib, GLES30.GL_DYNAMIC_DRAW)
             surfaceIndexCount = surfaceIndices.remaining() / 4
+            val groups = packet.surfaceGroups
+            if (groups.remaining() >= 12) {
+                val gb = groups.duplicate()
+                gb.order(ByteOrder.nativeOrder())
+                gb.position(0)
+                val ints = gb.asIntBuffer()
+                val count = ints.remaining() / 3
+                groupOffsets = IntArray(count)
+                groupCounts = IntArray(count)
+                groupImages = IntArray(count)
+                for (i in 0 until count) {
+                    groupOffsets[i] = ints.get(i * 3)
+                    groupCounts[i] = ints.get(i * 3 + 1)
+                    groupImages[i] = ints.get(i * 3 + 2)
+                }
+            }
         }
         if (packet.lines.remaining() > 0) {
             val lb = packet.lines.duplicate()
@@ -708,23 +844,25 @@ void main() {
     // ---- Vertex attributes -------------------------------------------------
 
     private fun enableSurfaceAttribs() {
-        val stride = 11 * 4
+        val stride = 17 * 4
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
         GLES30.glEnableVertexAttribArray(1)
         GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, stride, 3 * 4)
         GLES30.glEnableVertexAttribArray(2)
-        GLES30.glVertexAttribPointer(2, 3, GLES30.GL_FLOAT, false, stride, 6 * 4)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, stride, 6 * 4)
         GLES30.glEnableVertexAttribArray(3)
-        GLES30.glVertexAttribPointer(3, 1, GLES30.GL_FLOAT, false, stride, 9 * 4)
+        GLES30.glVertexAttribPointer(3, 2, GLES30.GL_FLOAT, false, stride, 10 * 4)
         GLES30.glEnableVertexAttribArray(4)
-        GLES30.glVertexAttribPointer(4, 1, GLES30.GL_FLOAT, false, stride, 10 * 4)
+        GLES30.glVertexAttribPointer(4, 1, GLES30.GL_FLOAT, false, stride, 12 * 4)
+        GLES30.glEnableVertexAttribArray(5)
+        GLES30.glVertexAttribPointer(5, 1, GLES30.GL_FLOAT, false, stride, 13 * 4)
+        GLES30.glEnableVertexAttribArray(6)
+        GLES30.glVertexAttribPointer(6, 3, GLES30.GL_FLOAT, false, stride, 14 * 4)
     }
 
     private fun enableLineAttribs() {
-        disableAttrib(2)
-        disableAttrib(3)
-        disableAttrib(4)
+        for (i in 2..6) disableAttrib(i)
         val stride = 7 * 4
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)
@@ -733,8 +871,7 @@ void main() {
     }
 
     private fun enablePointAttribs() {
-        disableAttrib(3)
-        disableAttrib(4)
+        for (i in 3..6) disableAttrib(i)
         val stride = 8 * 4
         GLES30.glEnableVertexAttribArray(0)
         GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, stride, 0)

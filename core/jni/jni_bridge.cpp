@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <new>
 #include <string>
 #include <vector>
@@ -674,7 +675,7 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
   Document* doc = Get(handle);
   jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
   if (!bufferClass) return nullptr;
-  jobjectArray result = env->NewObjectArray(5, bufferClass, nullptr);
+  jobjectArray result = env->NewObjectArray(6, bufferClass, nullptr);
   if (!result) return nullptr;
   try {
     doc->BuildSurface();
@@ -686,6 +687,7 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
     env->SetObjectArrayElement(result, 3, TakeDirectBuffer(env, doc->pointVertices));
     doc->BuildOverlay();
     env->SetObjectArrayElement(result, 4, TakeDirectBuffer(env, doc->overlayVertices));
+    env->SetObjectArrayElement(result, 5, TakeDirectBuffer(env, doc->surfaceGroups));
   } catch (const std::bad_alloc&) {
     doc->lastError = "Mem\u00f3ria insuficiente para preparar a cena";
     return nullptr;
@@ -697,6 +699,188 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
     return nullptr;
   }
   return result;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildSculptUpdate(
+    JNIEnv* env, jobject, jlong handle) {
+  Document* doc = Get(handle);
+  if (!doc->sculptSurfaceActive) return nullptr;
+  jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
+  if (!bufferClass) return nullptr;
+  jobjectArray result = env->NewObjectArray(3, bufferClass, nullptr);
+  if (!result) return nullptr;
+  try {
+    doc->BuildOverlay();
+    env->SetObjectArrayElement(result, 0, TakeDirectBuffer(env, doc->surfacePatchMeta));
+    env->SetObjectArrayElement(result, 1, TakeDirectBuffer(env, doc->surfacePatchData));
+    env->SetObjectArrayElement(result, 2, TakeDirectBuffer(env, doc->overlayVertices));
+    doc->sculptPatchValid = false;
+  } catch (const std::bad_alloc&) {
+    doc->lastError = "Mem\u00f3ria insuficiente para atualizar a escultura";
+    return nullptr;
+  }
+  return result;
+}
+
+JNIEXPORT jlong JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImageSignature(JNIEnv*, jobject,
+                                                                                          jlong handle) {
+  const Document* doc = Get(handle);
+  uint64_t hash = 1469598103934665603ull;
+  auto mix = [&](uint64_t value) { hash = (hash ^ value) * 1099511628211ull; };
+  mix(doc->state.images.size());
+  for (const caligo::ImageAsset& image : doc->state.images) {
+    mix(image.bytes.size());
+    mix(std::hash<std::string>{}(image.name));
+    mix(std::hash<std::string>{}(image.mime));
+    const size_t step = image.bytes.size() > 64 ? image.bytes.size() / 32 : 1;
+    for (size_t i = 0; i < image.bytes.size(); i += step) mix(image.bytes[i]);
+  }
+  return static_cast<jlong>(hash);
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImageCount(JNIEnv*, jobject, jlong handle) {
+  return static_cast<jint>(Get(handle)->state.images.size());
+}
+
+JNIEXPORT jbyteArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImageBytes(JNIEnv* env, jobject,
+                                                                                           jlong handle, jint index) {
+  const Document* doc = Get(handle);
+  if (index < 0 || index >= static_cast<int>(doc->state.images.size())) return nullptr;
+  const std::vector<uint8_t>& bytes = doc->state.images[static_cast<size_t>(index)].bytes;
+  jbyteArray arr = env->NewByteArray(static_cast<jsize>(bytes.size()));
+  if (arr && !bytes.empty()) {
+    env->SetByteArrayRegion(arr, 0, static_cast<jsize>(bytes.size()),
+                            reinterpret_cast<const jbyte*>(bytes.data()));
+  }
+  return arr;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setMemoryBudget(JNIEnv*, jobject,
+                                                                                       jlong handle,
+                                                                                       jlong bytes) {
+  Get(handle)->SetMemoryBudget(bytes > 0 ? static_cast<size_t>(bytes) : 0);
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addMaterialSlot(JNIEnv*, jobject,
+                                                                                       jlong handle) {
+  return static_cast<jint>(Get(handle)->AddMaterialSlot());
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_removeMaterialSlot(
+    JNIEnv*, jobject, jlong handle, jint slot) {
+  return Get(handle)->RemoveMaterialSlot(static_cast<int>(slot)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setMaterialSlot(
+    JNIEnv*, jobject, jlong handle, jint slot, jfloat r, jfloat g, jfloat b, jfloat roughness, jfloat metalness,
+    jfloat er, jfloat eg, jfloat eb, jfloat emission, jfloat opacity, jint baseImage, jint normalImage,
+    jint mrImage) {
+  caligo::Material material;
+  material.color = {r, g, b};
+  material.roughness = roughness;
+  material.metalness = metalness;
+  material.emissive = {er, eg, eb};
+  material.emissionStrength = emission;
+  material.opacity = opacity;
+  material.baseColorImage = baseImage;
+  material.normalImage = normalImage;
+  material.metallicRoughnessImage = mrImage;
+  return Get(handle)->SetMaterialSlot(static_cast<int>(slot), material) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_assignMaterialSlot(
+    JNIEnv*, jobject, jlong handle, jint slot, jboolean selectedOnly) {
+  return Get(handle)->AssignMaterialSlot(static_cast<int>(slot), selectedOnly == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setActiveMaterialSlot(
+    JNIEnv*, jobject, jlong handle, jint slot) {
+  return Get(handle)->SetActiveMaterialSlot(static_cast<int>(slot)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addCollection(JNIEnv* env, jobject,
+                                                                                     jlong handle, jstring name) {
+  return static_cast<jint>(Get(handle)->AddCollection(ToStd(env, name)));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setCollectionVisible(
+    JNIEnv*, jobject, jlong handle, jint index, jboolean visible) {
+  return Get(handle)->SetCollectionVisible(static_cast<int>(index), visible == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_renameCollection(
+    JNIEnv* env, jobject, jlong handle, jint index, jstring name) {
+  return Get(handle)->RenameCollection(static_cast<int>(index), ToStd(env, name)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectCollection(
+    JNIEnv*, jobject, jlong handle, jint objectIndex, jint collectionIndex) {
+  return Get(handle)->SetObjectCollection(static_cast<int>(objectIndex), static_cast<int>(collectionIndex))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectParent(
+    JNIEnv*, jobject, jlong handle, jint childIndex, jint parentIndex) {
+  return Get(handle)->SetObjectParent(static_cast<int>(childIndex), static_cast<int>(parentIndex)) ? JNI_TRUE
+                                                                                                    : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSelectedEdgesMark(
+    JNIEnv*, jobject, jlong handle, jint flag, jboolean enabled) {
+  return Get(handle)->SetSelectedEdgesMark(static_cast<uint8_t>(flag), enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSelectedEdgesCrease(
+    JNIEnv*, jobject, jlong handle, jfloat crease) {
+  return Get(handle)->SetSelectedEdgesCrease(crease) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSelectedEdgesBevelWeight(
+    JNIEnv*, jobject, jlong handle, jfloat weight) {
+  return Get(handle)->SetSelectedEdgesBevelWeight(weight) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_clearSelectedEdgeMarks(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->ClearSelectedEdgeMarks() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addVertexGroup(JNIEnv* env, jobject,
+                                                                                      jlong handle, jstring name) {
+  return static_cast<jint>(Get(handle)->AddActiveVertexGroup(ToStd(env, name)));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_removeVertexGroup(JNIEnv*, jobject,
+                                                                                            jlong handle, jint index) {
+  Document* doc = Get(handle);
+  caligo::Object* obj = doc->ActiveObject();
+  if (!obj || index < 0 || index >= static_cast<int>(obj->mesh.vertexGroups.size())) return JNI_FALSE;
+  const caligo::DocumentState before = doc->state;
+  caligo::RemoveVertexGroup(obj->mesh, static_cast<int>(index));
+  doc->PushUndo(before, "Remover grupo de v\u00e9rtices");
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_assignVertexGroup(
+    JNIEnv*, jobject, jlong handle, jint group, jfloat weight) {
+  return Get(handle)->AssignSelectionToVertexGroup(static_cast<int>(group), weight) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_fillCornerColor(
+    JNIEnv*, jobject, jlong handle, jfloat r, jfloat g, jfloat b, jfloat a) {
+  return Get(handle)->FillActiveCornerColor(r, g, b, a) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_generateBoxUVs(
+    JNIEnv*, jobject, jlong handle, jfloat scale) {
+  Document* doc = Get(handle);
+  caligo::Object* obj = doc->ActiveObject();
+  if (!obj || obj->mesh.Empty()) return JNI_FALSE;
+  const caligo::DocumentState before = doc->state;
+  caligo::GenerateBoxUVs(obj->mesh, scale > 1.0e-5f ? scale : 1.0f);
+  doc->PushUndo(before, "UV em caixa");
+  return JNI_TRUE;
 }
 
 JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getLastError(JNIEnv* env, jobject,

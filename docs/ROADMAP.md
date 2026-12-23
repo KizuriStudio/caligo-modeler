@@ -17,16 +17,17 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.2.0-dev, código 17)
+## Estado atual (base 1.3.0-dev, código 18)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 558 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 633 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
-- Projetos salvos em arquivo próprio, autosave protegido, desfazer e refazer com vários passos.
+- Projetos salvos em arquivo próprio v4 com migração automática de arquivos v1 a v3, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
-- Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada, simetria em X, anel do pincel, desfazer por pincelada, remalhagem por voxels e subdivisão Catmull-Clark para escultura.
+- Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada, simetria em X, anel do pincel, desfazer por pincelada, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
+- Fundação de dados da Fase 1: camadas por canto de face (UV, cor, material e normais), vários materiais por objeto com atribuição por face e textura de cor base, grupos de vértices, marcas de aresta (costura, viva, crease e peso de bisel), hierarquia pai e filho, coleções com visibilidade, malha avaliada em cache, renderizador PBR com cor por canto, emissivo, opacidade e texturas, orçamento de memória baseado no aparelho e seleção e edição com índices de 32 bits.
 - Transformações com mover, girar, escalar, alças de eixo, valor exato, snap opcional e edição proporcional.
 - Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com segmentos, girar perfil, criar ponte, cortar com linha, subdividir, loop cut, loop na seleção, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, fundir por distância, inverter e recalcular normais.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
@@ -69,6 +70,8 @@ Sem esta base, escultura, UV, texturas e animação ficam limitadas. É a fase m
 - Seleção e edição preparadas para malhas densas: índices de 32 bits, divisão de trabalho em threads e limites de memória explícitos.
 - Formato de projeto versionado com migração automática de arquivos antigos.
 - Testes de regressão para formato de arquivo, JNI e renderização.
+
+Status: base implementada na versão 1.3.0-dev (código 18), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4, migração v1 a v3 e escultura com patches esparsos. A divisão explícita de trabalho em threads no núcleo fica para a Fase 2, junto com o restante do desempenho de escultura.
 
 ### Fase 2: Escultura digital
 

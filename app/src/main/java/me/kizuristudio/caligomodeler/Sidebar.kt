@@ -312,6 +312,15 @@ fun PropertiesPanel(
             }
         }
     }
+    if (vm.pendingSculptConfirm != 0) {
+        KzAlert(
+            title = if (vm.pendingSculptConfirm == 1) "Remalhar por voxels" else "Subdividir malha",
+            text = vm.sculptConfirmText,
+            confirmLabel = "Continuar",
+            onConfirm = { vm.confirmSculptOp() },
+            onDismiss = { vm.dismissSculptConfirm() }
+        )
+    }
 }
 
 @Composable
@@ -675,6 +684,223 @@ private fun ObjectProperties(vm: EditorViewModel) {
         onCheckedChange = { vm.toggleVisibility(vm.scene.active) },
         label = "Visível na cena"
     )
+
+    Spacer(Modifier.height(10.dp))
+    HDivider()
+    Spacer(Modifier.height(8.dp))
+    FieldLabel("Materiais (${active.matCount})")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "+ Slot",
+            onClick = { vm.addMaterialSlot() },
+            icon = KIconKind.Plus,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Remover último",
+            onClick = { vm.removeMaterialSlot(active.matCount - 1) },
+            enabled = active.matCount > 1,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        val activeSlot = active.matSlot.coerceIn(0, (active.matCount - 1).coerceAtLeast(0))
+        for (slot in 0 until active.matCount) {
+            val mat = active.materials.getOrNull(slot)
+            val hex = mat?.colorHex ?: active.colorHex
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .background(Color(android.graphics.Color.parseColor(hex)), FlatShape)
+                        .border(1.dp, Kz.Border, FlatShape)
+                )
+                FlatButton(
+                    text = "Slot ${slot + 1}",
+                    onClick = { vm.setActiveMaterialSlot(slot) },
+                    active = activeSlot == slot,
+                    modifier = Modifier.weight(1f),
+                    height = 22
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Atribuir ao objeto",
+            onClick = { vm.assignMaterialSlot(active.matSlot, false) },
+            modifier = Modifier.weight(1f),
+            height = 22
+        )
+        FlatButton(
+            text = "Às faces",
+            onClick = { vm.assignMaterialSlot(active.matSlot, true) },
+            modifier = Modifier.weight(1f),
+            height = 22
+        )
+    }
+    val activeMat = active.materials.getOrNull(active.matSlot)
+    if (activeMat != null) {
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            vm.recentColors.take(6).forEach { hex ->
+                ColorSwatch(
+                    hex = hex,
+                    selected = activeMat.colorHex.equals(hex, true),
+                    onClick = { vm.setMaterialSlotColor(active.matSlot, hex) },
+                    size = 18
+                )
+            }
+        }
+        var slotRough by remember(active.matSlot, activeMat.roughness) { mutableFloatStateOf(activeMat.roughness) }
+        var slotMetal by remember(active.matSlot, activeMat.metalness) { mutableFloatStateOf(activeMat.metalness) }
+        LabeledSlider(
+            label = "Rugosidade",
+            value = slotRough,
+            valueRange = 0f..1f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { slotRough = it },
+            onCommit = { vm.setMaterialSlotRoughness(active.matSlot, slotRough) }
+        )
+        LabeledSlider(
+            label = "Metalicidade",
+            value = slotMetal,
+            valueRange = 0f..1f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { slotMetal = it },
+            onCommit = { vm.setMaterialSlotMetalness(active.matSlot, slotMetal) }
+        )
+    }
+
+    Spacer(Modifier.height(8.dp))
+    FlatButton(
+        text = if (active.hasUV) "Regenerar UV em caixa" else "Gerar UV em caixa",
+        onClick = { vm.generateBoxUVs() },
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
+
+    if (vm.scene.mode == MODE_EDGE) {
+        Spacer(Modifier.height(8.dp))
+        FieldLabel("Marcas de aresta")
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatButton(
+                text = "Costura",
+                onClick = { vm.toggleEdgeSeam() },
+                modifier = Modifier.weight(1f),
+                height = 22
+            )
+            FlatButton(
+                text = "Viva",
+                onClick = { vm.toggleEdgeSharp() },
+                modifier = Modifier.weight(1f),
+                height = 22
+            )
+            FlatButton(
+                text = "Limpar",
+                onClick = { vm.clearEdgeMarks() },
+                modifier = Modifier.weight(1f),
+                height = 22
+            )
+        }
+        Spacer(Modifier.height(3.dp))
+        var crease by remember { mutableFloatStateOf(0.5f) }
+        LabeledSlider(
+            label = "Crease",
+            value = crease,
+            valueRange = 0f..1f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { crease = it },
+            onCommit = { vm.setEdgeCrease(crease) }
+        )
+        var bevelWeight by remember { mutableFloatStateOf(0.5f) }
+        LabeledSlider(
+            label = "Bisel",
+            value = bevelWeight,
+            valueRange = 0f..1f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { bevelWeight = it },
+            onCommit = { vm.setEdgeBevelWeight(bevelWeight) }
+        )
+    }
+
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FieldLabel("Grupos de vértices (${active.groups})", Modifier.weight(1f))
+        FlatButton(
+            text = "+ Grupo",
+            onClick = { vm.addVertexGroup() },
+            icon = KIconKind.Plus,
+            height = 22
+        )
+    }
+    if (active.groupNames.isEmpty()) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = "Grupos guardam pesos por vértice para seleção e deformação.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted
+        )
+    } else {
+        Spacer(Modifier.height(3.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            active.groupNames.forEachIndexed { index, name ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FlatButton(
+                        text = "Atribuir a $name",
+                        onClick = { vm.assignVertexGroup(index) },
+                        modifier = Modifier.weight(1f),
+                        height = 22
+                    )
+                    IconButton(
+                        kind = KIconKind.Trash,
+                        onClick = { vm.removeVertexGroup(index) },
+                        boxSize = 20,
+                        iconSize = 11,
+                        tint = Kz.Muted,
+                        label = "Remover grupo"
+                    )
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(8.dp))
+    FieldLabel("Hierarquia")
+    Spacer(Modifier.height(3.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        val others = vm.scene.objects.withIndex().filter { it.index != vm.scene.active }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatButton(
+                text = "Sem pai",
+                onClick = { vm.setActiveObjectParent(-1) },
+                active = active.parent < 0,
+                modifier = Modifier.weight(1f),
+                height = 22
+            )
+            others.forEach { entry ->
+                FlatButton(
+                    text = entry.value.name,
+                    onClick = { vm.setActiveObjectParent(entry.index) },
+                    active = active.parent == entry.index,
+                    modifier = Modifier.weight(1f),
+                    height = 22
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1172,6 +1398,53 @@ private fun ModifierParamSlider(
 @Composable
 private fun SceneProperties(vm: EditorViewModel) {
     val cam = vm.scene.sceneCamera
+    val activeObj = vm.scene.objects.getOrNull(vm.scene.active)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FieldLabel("Coleções (${vm.scene.collections.size})", Modifier.weight(1f))
+        FlatButton(text = "+ Coleção", onClick = { vm.addCollection() }, height = 22)
+    }
+    Spacer(Modifier.height(4.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        vm.scene.collections.forEachIndexed { index, collection ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .clip(FlatShape)
+                    .background(Kz.PanelHigh)
+                    .padding(start = 4.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    kind = if (collection.visible) KIconKind.Eye else KIconKind.EyeOff,
+                    onClick = { vm.setCollectionVisible(index, !collection.visible) },
+                    boxSize = 20,
+                    iconSize = 12,
+                    tint = if (collection.visible) Kz.PaperDim else Kz.MutedDark,
+                    label = "Visibilidade da coleção"
+                )
+                Spacer(Modifier.width(3.dp))
+                Text(
+                    text = collection.name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (collection.visible) Kz.Paper else Kz.MutedDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                FlatButton(
+                    text = if (activeObj?.collection == index) "Ativo aqui" else "Mover ativo",
+                    onClick = { vm.setActiveObjectCollection(index) },
+                    active = activeObj?.collection == index,
+                    enabled = activeObj != null,
+                    height = 20
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    HDivider()
+    Spacer(Modifier.height(8.dp))
     FieldLabel("Câmera da cena")
     Spacer(Modifier.height(4.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

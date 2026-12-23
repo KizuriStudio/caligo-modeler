@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -13,13 +14,44 @@ struct Face {
   std::vector<int> v;
 };
 
+// Per-edge marks like seam, sharp, crease and bevel weight. Keys are EdgeKey(a, b)
+// and the list stays sorted by key so undo copies and serialization are deterministic.
+inline constexpr uint8_t kEdgeSeam = 1;
+inline constexpr uint8_t kEdgeSharp = 2;
+
+struct EdgeAttribute {
+  uint64_t key = 0;
+  uint8_t flags = 0;
+  float crease = 0.0f;
+  float bevelWeight = 0.0f;
+};
+
+struct VertexGroup {
+  std::string name;
+  // Empty means every vertex has weight zero; otherwise one weight per vertex.
+  std::vector<float> weights;
+};
+
+// Corner streams (UV, color, custom normal) follow face order: for face f, its
+// corners start at the sum of the vertex counts of all previous faces.
 struct Mesh {
   std::vector<Vec3> positions;
   std::vector<Face> faces;
+  std::vector<Vec2> cornerUV;
+  std::vector<Vec4> cornerColor;
+  std::vector<Vec3> cornerNormal;
+  std::vector<uint16_t> faceMaterial;
+  std::vector<EdgeAttribute> edgeAttributes;
+  std::vector<VertexGroup> vertexGroups;
 
   bool Empty() const { return positions.empty() || faces.empty(); }
   int VertexCount() const { return static_cast<int>(positions.size()); }
   int FaceCount() const { return static_cast<int>(faces.size()); }
+  size_t CornerCount() const {
+    size_t total = 0;
+    for (const Face& face : faces) total += face.v.size();
+    return total;
+  }
 };
 
 struct Edge {
@@ -45,6 +77,27 @@ struct Topology {
 };
 
 Topology BuildTopology(const Mesh& mesh);
+
+// Attribute helpers. Invalid or missing layers fall back to safe defaults so old
+// projects and freshly generated primitives behave like untextured slot 0 meshes.
+size_t CornerOffset(const Mesh& mesh, int face);
+bool CornerUVAt(const Mesh& mesh, int face, int corner, Vec2* out);
+bool CornerColorAt(const Mesh& mesh, int face, int corner, Vec4* out);
+void FillCornerUV(Mesh& mesh, const Vec2& value);
+void FillCornerColor(Mesh& mesh, const Vec4& value);
+void GenerateBoxUVs(Mesh& mesh, float scale = 1.0f);
+uint16_t FaceMaterialAt(const Mesh& mesh, int face);
+void SetFaceMaterial(Mesh& mesh, int face, uint16_t slot);
+const EdgeAttribute* FindEdgeAttribute(const Mesh& mesh, uint64_t key);
+void SetEdgeAttribute(Mesh& mesh, uint64_t key, const EdgeAttribute& attribute);
+void RemoveEdgeAttribute(Mesh& mesh, uint64_t key);
+int AddVertexGroup(Mesh& mesh, const std::string& name);
+int FindVertexGroup(const Mesh& mesh, const std::string& name);
+void RemoveVertexGroup(Mesh& mesh, int index);
+void SetVertexWeight(Mesh& mesh, int group, int vertex, float weight);
+float VertexWeight(const Mesh& mesh, int group, int vertex);
+// Drops or resizes layers that no longer match the face and vertex counts.
+void SyncMeshAttributes(Mesh& mesh);
 Vec3 FaceNormal(const Mesh& mesh, int faceIndex);
 Vec3 FaceCentroid(const Mesh& mesh, int faceIndex);
 float FaceArea(const Mesh& mesh, int faceIndex);

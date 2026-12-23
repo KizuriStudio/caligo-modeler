@@ -35,6 +35,23 @@ struct Material {
   Vec3 color{0.85f, 0.81f, 0.74f};
   float roughness = 0.55f;
   float metalness = 0.0f;
+  Vec3 emissive{0.0f, 0.0f, 0.0f};
+  float emissionStrength = 0.0f;
+  float opacity = 1.0f;
+  int baseColorImage = -1;
+  int normalImage = -1;
+  int metallicRoughnessImage = -1;
+};
+
+struct ImageAsset {
+  std::string name;
+  std::string mime;
+  std::vector<uint8_t> bytes;
+};
+
+struct Collection {
+  std::string name = "Cena";
+  bool visible = true;
 };
 
 struct Object {
@@ -43,10 +60,16 @@ struct Object {
   Vec3 position{0.0f, 0.0f, 0.0f};
   Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
   Vec3 scale{1.0f, 1.0f, 1.0f};
+  // Slot 0 lives in material so older code keeps working. Extra slots live in
+  // extraMaterials and faces reference them through Mesh::faceMaterial.
   Material material;
+  std::vector<Material> extraMaterials;
+  int activeMaterialSlot = 0;
   bool visible = true;
   // 0 flat, 1 auto smooth (40 degree limit), 2 smooth.
   int shading = 1;
+  int parent = -1;
+  int collection = 0;
   std::vector<Modifier> modifiers;
 
   bool HasEnabledModifiers() const {
@@ -55,7 +78,21 @@ struct Object {
     }
     return false;
   }
+  int MaterialCount() const { return 1 + static_cast<int>(extraMaterials.size()); }
+  Material& MaterialSlot(int slot) {
+    if (slot <= 0 || slot >= MaterialCount()) return material;
+    return extraMaterials[static_cast<size_t>(slot - 1)];
+  }
+  const Material& MaterialSlot(int slot) const {
+    if (slot <= 0 || slot >= MaterialCount()) return material;
+    return extraMaterials[static_cast<size_t>(slot - 1)];
+  }
 };
+
+Mat4 ObjectLocalMatrix(const Object& object);
+Mat4 ObjectWorldMatrix(const Object& object, const std::vector<Object>& objects, int* depth = nullptr);
+bool ObjectEffectivelyVisible(const Object& object, const std::vector<Object>& objects,
+                              const std::vector<Collection>& collections);
 
 struct Camera {
   Vec3 target{0.0f, 0.5f, 0.0f};
@@ -95,6 +132,8 @@ struct DocumentState {
   std::vector<Light> lights;
   int activeLight = -1;
   Camera sceneCamera;
+  std::vector<Collection> collections = {Collection{}};
+  std::vector<ImageAsset> images;
 };
 
 struct UndoEntry {
@@ -123,6 +162,13 @@ Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
 Camera DefaultSceneCamera();
+
+struct EvalCacheEntry {
+  bool valid = false;
+  uint64_t epoch = 0;
+  uint64_t signature = 0;
+  Mesh mesh;
+};
 
 class Document {
  public:
@@ -208,6 +254,40 @@ class Document {
   bool SetModifierParam(int index, int param, float value);
   bool SetModifierEnabled(int index, bool enabled);
 
+  // Hierarchy, collections and materials.
+  bool SetObjectParent(int childIndex, int parentIndex);
+  int AddCollection(const std::string& name);
+  bool SetCollectionVisible(int index, bool visible);
+  bool RenameCollection(int index, const std::string& newName);
+  bool SetObjectCollection(int objectIndex, int collectionIndex);
+  bool ObjectIsVisible(int index) const;
+  bool ObjectHasChildren(int index) const;
+  Mat4 ActiveWorldMatrix() const;
+  int AddMaterialSlot();
+  bool RemoveMaterialSlot(int slot);
+  bool SetMaterialSlot(int slot, const Material& value);
+  bool AssignMaterialSlot(int slot, bool selectedFacesOnly);
+  bool SetActiveMaterialSlot(int slot);
+  int AddImageAsset(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes);
+
+  // Attribute tools for the active object.
+  bool SetSelectedEdgesMark(uint8_t flag, bool enabled);
+  bool SetSelectedEdgesCrease(float crease);
+  bool SetSelectedEdgesBevelWeight(float weight);
+  bool ClearSelectedEdgeMarks();
+  int AddActiveVertexGroup(const std::string& name);
+  bool AssignSelectionToVertexGroup(int group, float weight);
+  bool FillActiveCornerColor(float r, float g, float b, float a);
+
+  // Evaluated mesh cache.
+  const Mesh* EvaluatedMesh(int index) const;
+  void InvalidateEvaluation();
+
+  // Explicit memory budget (0 disables the check and lets the allocator set the limit).
+  void SetMemoryBudget(size_t bytes) { memoryBudget = bytes; }
+  size_t MemoryBudget() const { return memoryBudget; }
+  bool CheckMemoryBudget(size_t extraBytes, const char* what);
+
   // Lights and scene camera.
   int AddLight(int type);
   void SelectLight(int index);
@@ -272,6 +352,8 @@ class Document {
   bool EndSculptStroke(bool commit);
   bool SculptRemesh(float voxelSize);
   bool SculptSubdivide();
+  bool SculptPick(const Object& object, float x, float y, Vec3* localPoint, Vec3* worldPoint,
+                  Vec3* localNormal, float* worldPerPixel) const;
 
   // Transforms.
   bool BeginTransform(int kind, int axis);
@@ -306,11 +388,28 @@ class Document {
   void BuildLines();
   void BuildPoints();
   void BuildOverlay();
+  // Interleaved surface vertex: pos(3) normal(3) color(4 RGBA) uv(2) rough(1) metal(1) emissive(3).
+  static constexpr int kSurfaceFloats = 17;
+  struct SurfaceGroup {
+    uint32_t indexOffset = 0;
+    uint32_t indexCount = 0;
+    int image = -1;
+  };
   std::vector<uint32_t> surfaceIndices;
   std::vector<float> surfaceVertices;
+  std::vector<SurfaceGroup> surfaceGroups;
   std::vector<float> lineVertices;
   std::vector<float> pointVertices;
   std::vector<float> overlayVertices;
+  // Sculpt fast path: surface vertices bound one to one with mesh vertices and
+  // dirty/sparse updates reported as byte ranges into surfaceVertices.
+  std::vector<int> sculptSlotOfVertex;
+  bool sculptSurfaceActive = false;
+  // Triples per dirty run: byte offset in the surface VBO, byte length and byte
+  // offset into surfacePatchData.
+  std::vector<uint32_t> surfacePatchMeta;
+  std::vector<float> surfacePatchData;
+  bool sculptPatchValid = false;
 
   // UI state.
   std::string SceneJson() const;
@@ -332,14 +431,16 @@ class Document {
   void FrameBox(const Vec3& minPoint, const Vec3& maxPoint);
   void TrimUndoStacks();
   void InvalidateStatsCache() const;
-  bool SculptPick(const Object& object, float x, float y, Vec3* localPoint, Vec3* worldPoint,
-                  Vec3* localNormal, float* worldPerPixel) const;
   bool ApplySculptDab(bool first, float x, float y, int brush, float radiusPx, float strength, bool subtract,
                       bool symmetryX);
   void UpdateSculptGrab(float x, float y, bool symmetryX);
   void ClearSculptStroke();
+  void RefreshSculptSurface(const std::vector<int>& movedVerts);
   bool sculptStrokeActive = false;
   bool sculptStrokeChanged = false;
+  mutable uint64_t evalEpoch = 1;
+  mutable std::vector<EvalCacheEntry> evalCache;
+  mutable size_t memoryBudget = 0;
   DocumentState sculptBase;
   bool sculptGrab = false;
   Vec3 sculptGrabAnchor{0.0f, 0.0f, 0.0f};
@@ -349,6 +450,16 @@ class Document {
   float sculptGrabDownX = 0.0f;
   float sculptGrabDownY = 0.0f;
   std::vector<Vec3> sculptGrabBase;
+  std::vector<int> sculptGrabTouched;
+  mutable SculptAccel sculptAccel;
+  mutable bool sculptAccelReady = false;
+  Mat4 sculptSurfaceWorld = Mat4Identity();
+  std::vector<int> sculptMovedScratch;
+  std::vector<int> sculptAffectedScratch;
+  std::vector<int> sculptSlotsScratch;
+  std::vector<uint32_t> sculptMovedMark;
+  std::vector<uint32_t> sculptAffectedMark;
+  uint32_t sculptMarkStamp = 0;
   mutable bool statsCached = false;
   mutable uint64_t statsSig = 0;
   mutable int statsEdges = 0;

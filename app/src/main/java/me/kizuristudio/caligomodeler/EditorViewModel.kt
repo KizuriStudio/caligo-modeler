@@ -1,5 +1,6 @@
 package me.kizuristudio.caligomodeler
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.ContentValues
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
+import android.view.Choreographer
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -106,12 +108,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var heavyScene by mutableStateOf(false)
         private set
+    var pendingSculptConfirm by mutableIntStateOf(0)
+        private set
+    var sculptConfirmText by mutableStateOf("")
+        private set
     var update by mutableStateOf(UpdateUi())
         private set
 
     private var geometryVersion = 0
     private var surfaceVerts: ByteBuffer = EMPTY_BUFFER
     private var surfaceIndices: ByteBuffer = EMPTY_BUFFER
+    private var surfaceGroups: ByteBuffer = EMPTY_BUFFER
+    private var sculptMeta: ByteBuffer = EMPTY_BUFFER
+    private var sculptData: ByteBuffer = EMPTY_BUFFER
+    private var sculptVersion = 0
+    private var imageVersion = 0L
+    private var imageCount = 0
     private var lines: ByteBuffer = EMPTY_BUFFER
     private var points: ByteBuffer = EMPTY_BUFFER
     private var overlayLines: ByteBuffer = EMPTY_BUFFER
@@ -127,15 +139,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var dragKind = 0
     private var dragAxis = 0
     private var sculptStroke = false
+    private var sculptFrameScheduled = false
+    private var pendingSculptDirty = false
+    private var pendingSculptX = 0f
+    private var pendingSculptY = 0f
+    private var memoryBudget = 0L
     private var savedRevision = 0
     private val autosaveHandler = Handler(Looper.getMainLooper())
     private val autosaveTask = Runnable { writeAutosave() }
 
     init {
+        applyMemoryBudget()
         val auto = autosaveFile()
         if (auto.exists() && auto.length() > 0L) {
-            if (auto.length() > MAX_AUTOSAVE_BYTES) {
-                // A huge autosave would take too long to load and risk running out of memory on open.
+            if (memoryBudget > 0 && auto.length() > memoryBudget / 2) {
+                // An autosave larger than half the device budget would risk failing on open.
                 auto.delete()
                 startupMessage = "O autosave anterior era grande demais e foi descartado"
             } else {
@@ -155,6 +173,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         refresh()
         refreshProjects()
         if (dirty) startupMessage = "Sessão anterior recuperada do autosave"
+    }
+
+    private fun applyMemoryBudget() {
+        try {
+            val am = getApplication<Application>().getSystemService(ActivityManager::class.java)
+            val info = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(info)
+            if (info.totalMem > 0L) {
+                // The core uses this only to fail cleanly with a readable message instead of
+                // hitting the allocator limit in the middle of an operation.
+                memoryBudget = (info.totalMem * 0.35).toLong().coerceAtLeast(128L * 1024L * 1024L)
+                NativeBridge.setMemoryBudget(handle, memoryBudget)
+            }
+        } catch (e: Throwable) {
+            memoryBudget = 0L
+        }
     }
 
     fun consumeStartupMessage(): String? {
@@ -194,19 +228,33 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: Throwable) {
             null
         }
-        if (buffers != null && buffers.size >= 5) {
+        if (buffers != null && buffers.size >= 6) {
             surfaceVerts = buffers[0] ?: EMPTY_BUFFER
             surfaceIndices = buffers[1] ?: EMPTY_BUFFER
             lines = buffers[2] ?: EMPTY_BUFFER
             points = buffers[3] ?: EMPTY_BUFFER
             overlayLines = buffers[4] ?: EMPTY_BUFFER
+            surfaceGroups = buffers[5] ?: EMPTY_BUFFER
         } else {
             surfaceVerts = EMPTY_BUFFER
             surfaceIndices = EMPTY_BUFFER
+            surfaceGroups = EMPTY_BUFFER
             lines = EMPTY_BUFFER
             points = EMPTY_BUFFER
             overlayLines = EMPTY_BUFFER
             showMessage("Memória insuficiente para exibir a cena inteira")
+        }
+        sculptMeta = EMPTY_BUFFER
+        sculptData = EMPTY_BUFFER
+        imageVersion = try {
+            NativeBridge.getImageSignature(handle)
+        } catch (e: Throwable) {
+            0L
+        }
+        imageCount = try {
+            NativeBridge.getImageCount(handle)
+        } catch (e: Throwable) {
+            0
         }
         geometryVersion++
     }
@@ -224,11 +272,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun publish() {
         framePacket = RenderPacket(
             geometryVersion = geometryVersion,
+            sculptVersion = sculptVersion,
             surfaceVerts = surfaceVerts,
             surfaceIndices = surfaceIndices,
+            surfaceGroups = surfaceGroups,
+            sculptMeta = sculptMeta,
+            sculptData = sculptData,
             lines = lines,
             points = points,
             overlay = overlayLines,
+            imageVersion = imageVersion,
+            imageCount = imageCount,
+            imageBytesProvider = { idx ->
+                if (handle != 0L) NativeBridge.getImageBytes(handle, idx) else null
+            },
             lights = scene.lights,
             view = viewM,
             proj = projM,
@@ -251,7 +308,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         revision = scene.revision
         val nowDirty = revision != savedRevision
         dirty = nowDirty
-        heavyScene = scene.stats.tris > 300000 || scene.stats.mem > 64L * 1024L * 1024L
+        heavyScene = memoryBudget > 0 && scene.stats.mem > memoryBudget * 7 / 10
         autosaveHandler.removeCallbacks(autosaveTask)
         if (nowDirty && !heavyScene) autosaveHandler.postDelayed(autosaveTask, 1500)
     }
@@ -613,6 +670,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             handle, x, y, sculptBrush, sculptRadiusDp * density, sculptStrength, sculptSubtract, sculptSymmetryX
         )
         sculptStroke = ok
+        pendingSculptDirty = false
         rebuildGeometry()
         rebuildView()
         return ok
@@ -620,12 +678,44 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun sculptDrag(x: Float, y: Float): Boolean {
         if (!sculptMode || !sculptStroke) return false
+        pendingSculptX = x
+        pendingSculptY = y
+        pendingSculptDirty = true
+        if (!sculptFrameScheduled) {
+            sculptFrameScheduled = true
+            Choreographer.getInstance().postFrameCallback {
+                sculptFrameScheduled = false
+                if (pendingSculptDirty && sculptStroke) processSculptDrag()
+            }
+        }
+        return true
+    }
+
+    private fun processSculptDrag() {
+        if (!sculptMode || !sculptStroke) return
+        pendingSculptDirty = false
         val ok = NativeBridge.sculptStroke(
-            handle, x, y, sculptBrush, sculptRadiusDp * density, sculptStrength, sculptSubtract, sculptSymmetryX
+            handle, pendingSculptX, pendingSculptY, sculptBrush, sculptRadiusDp * density,
+            sculptStrength, sculptSubtract, sculptSymmetryX
         )
-        rebuildGeometry()
-        rebuildView()
-        return ok
+        if (!ok) return
+        val update = try {
+            NativeBridge.buildSculptUpdate(handle)
+        } catch (e: Throwable) {
+            null
+        }
+        if (update != null && update.size >= 3) {
+            // Fast path: upload only the dirty vertex ranges instead of rebuilding the surface.
+            sculptMeta = update[0] ?: EMPTY_BUFFER
+            sculptData = update[1] ?: EMPTY_BUFFER
+            overlayLines = update[2] ?: EMPTY_BUFFER
+            sculptVersion++
+            publish()
+        } else {
+            // Meshes with UVs, corner colors or several materials still need the full path.
+            rebuildGeometry()
+            rebuildView()
+        }
     }
 
     fun endSculpt(commit: Boolean) {
@@ -636,27 +726,203 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             }
             return
         }
+        if (pendingSculptDirty) processSculptDrag()
         sculptStroke = false
+        pendingSculptDirty = false
         NativeBridge.sculptEnd(handle, commit)
         refresh()
     }
 
     fun remeshSculpt() {
-        val maxDim = scene.dims.maxOrNull()?.takeIf { it > 1.0e-4f } ?: 1f
-        val voxel = (maxDim / sculptRemeshResolution.toFloat()).coerceAtLeast(1.0e-4f)
-        report(
-            NativeBridge.sculptRemesh(handle, voxel),
-            "Malha remalhada por voxels: resolução $sculptRemeshResolution",
-            "Não foi possível remalhar a malha"
-        )
+        val active = scene.objects.getOrNull(scene.active)
+        val faces = active?.faces ?: 0
+        val verts = active?.verts ?: 0
+        sculptConfirmText = "A malha atual tem $faces faces e $verts vértices. A remalhagem por voxels " +
+            "na resolução $sculptRemeshResolution reconstrói a superfície inteira e pode gerar muito mais " +
+            "faces, consumindo memória proporcional. Continuar?"
+        pendingSculptConfirm = 1
     }
 
     fun subdivideSculpt() {
-        report(
-            NativeBridge.sculptSubdivide(handle),
-            "Malha subdividida para escultura",
-            "Não foi possível subdividir a malha"
+        val active = scene.objects.getOrNull(scene.active)
+        val faces = active?.faces ?: 0
+        val verts = active?.verts ?: 0
+        val nextFaces = faces * 4
+        val nextVerts = verts * 2
+        sculptConfirmText = "A malha atual tem $faces faces e $verts vértices. Subdividir com Catmull-Clark " +
+            "deve levar a cerca de $nextFaces faces e $nextVerts vértices. Continuar?"
+        pendingSculptConfirm = 2
+    }
+
+    fun confirmSculptOp() {
+        val op = pendingSculptConfirm
+        pendingSculptConfirm = 0
+        when (op) {
+            1 -> {
+                val maxDim = scene.dims.maxOrNull()?.takeIf { it > 1.0e-4f } ?: 1f
+                val voxel = (maxDim / sculptRemeshResolution.toFloat()).coerceAtLeast(1.0e-4f)
+                report(
+                    NativeBridge.sculptRemesh(handle, voxel),
+                    "Malha remalhada por voxels: resolução $sculptRemeshResolution",
+                    NativeBridge.getLastError(handle).ifBlank { "Não foi possível remalhar a malha" }
+                )
+            }
+            2 -> report(
+                NativeBridge.sculptSubdivide(handle),
+                "Malha subdividida para escultura",
+                NativeBridge.getLastError(handle).ifBlank { "Não foi possível subdividir a malha" }
+            )
+        }
+    }
+
+    fun dismissSculptConfirm() {
+        pendingSculptConfirm = 0
+    }
+
+    // ---- Phase 1: materials, collections, attributes -----------------------
+
+    private fun setMaterialSlot(
+        slot: Int,
+        colorHex: String,
+        roughness: Float,
+        metalness: Float,
+        emissive: FloatArray,
+        emission: Float,
+        opacity: Float,
+        image: Int
+    ): Boolean {
+        val rgb = hexToRgb(colorHex)
+        val ok = NativeBridge.setMaterialSlot(
+            handle, slot, rgb[0], rgb[1], rgb[2], roughness, metalness,
+            emissive[0], emissive[1], emissive[2], emission, opacity, image, -1, -1
         )
+        if (ok) refresh()
+        return ok
+    }
+
+    fun addMaterialSlot() {
+        NativeBridge.addMaterialSlot(handle)
+        refresh()
+    }
+
+    fun removeMaterialSlot(slot: Int) {
+        if (NativeBridge.removeMaterialSlot(handle, slot)) refresh()
+    }
+
+    fun setActiveMaterialSlot(slot: Int) {
+        if (NativeBridge.setActiveMaterialSlot(handle, slot)) refresh()
+    }
+
+    fun assignMaterialSlot(slot: Int, selectedOnly: Boolean) {
+        if (NativeBridge.assignMaterialSlot(handle, slot, selectedOnly)) {
+            refresh()
+            showMessage(if (selectedOnly) "Material atribuído às faces selecionadas" else "Material atribuído ao objeto")
+        } else {
+            showMessage("Selecione faces no modo Face para atribuir o material")
+        }
+    }
+
+    fun setMaterialSlotColor(slot: Int, colorHex: String) {
+        val active = scene.objects.getOrNull(scene.active) ?: return
+        val mat = active.materials.getOrNull(slot) ?: return
+        if (setMaterialSlot(slot, colorHex, mat.roughness, mat.metalness, mat.emissive, mat.emission, mat.opacity, mat.image)) {
+            addRecentColor(colorHex)
+        }
+    }
+
+    fun setMaterialSlotRoughness(slot: Int, roughness: Float) {
+        val active = scene.objects.getOrNull(scene.active) ?: return
+        val mat = active.materials.getOrNull(slot) ?: return
+        setMaterialSlot(slot, mat.colorHex, roughness, mat.metalness, mat.emissive, mat.emission, mat.opacity, mat.image)
+    }
+
+    fun setMaterialSlotMetalness(slot: Int, metalness: Float) {
+        val active = scene.objects.getOrNull(scene.active) ?: return
+        val mat = active.materials.getOrNull(slot) ?: return
+        setMaterialSlot(slot, mat.colorHex, mat.roughness, metalness, mat.emissive, mat.emission, mat.opacity, mat.image)
+    }
+
+    fun addCollection() {
+        NativeBridge.addCollection(handle, "Coleção ${scene.collections.size + 1}")
+        refresh()
+    }
+
+    fun setCollectionVisible(index: Int, visible: Boolean) {
+        if (NativeBridge.setCollectionVisible(handle, index, visible)) refresh()
+    }
+
+    fun setActiveObjectCollection(index: Int) {
+        if (NativeBridge.setObjectCollection(handle, scene.active, index)) {
+            refresh()
+            showMessage("Objeto movido para ${scene.collections.getOrNull(index)?.name ?: "coleção"}")
+        }
+    }
+
+    fun setActiveObjectParent(parent: Int) {
+        if (NativeBridge.setObjectParent(handle, scene.active, parent)) {
+            refresh()
+            showMessage(if (parent < 0) "Hierarquia removida" else "Pai definido")
+        } else {
+            showMessage("Hierarquia inválida: um objeto não pode ser pai de si mesmo ou de um descendente")
+        }
+    }
+
+    fun toggleEdgeSeam() {
+        if (NativeBridge.setSelectedEdgesMark(handle, 1, true)) {
+            refresh()
+            showMessage("Costura aplicada às arestas selecionadas")
+        } else {
+            showMessage("Selecione arestas no modo Aresta")
+        }
+    }
+
+    fun toggleEdgeSharp() {
+        if (NativeBridge.setSelectedEdgesMark(handle, 2, true)) {
+            refresh()
+            showMessage("Aresta marcada como viva")
+        } else {
+            showMessage("Selecione arestas no modo Aresta")
+        }
+    }
+
+    fun setEdgeCrease(crease: Float) {
+        if (NativeBridge.setSelectedEdgesCrease(handle, crease)) refresh()
+    }
+
+    fun setEdgeBevelWeight(weight: Float) {
+        if (NativeBridge.setSelectedEdgesBevelWeight(handle, weight)) refresh()
+    }
+
+    fun clearEdgeMarks() {
+        if (NativeBridge.clearSelectedEdgeMarks(handle)) refresh()
+    }
+
+    fun addVertexGroup() {
+        val active = scene.objects.getOrNull(scene.active) ?: return
+        NativeBridge.addVertexGroup(handle, "Grupo ${active.groups + 1}")
+        refresh()
+    }
+
+    fun removeVertexGroup(index: Int) {
+        if (NativeBridge.removeVertexGroup(handle, index)) refresh()
+    }
+
+    fun assignVertexGroup(index: Int) {
+        if (NativeBridge.assignVertexGroup(handle, index, 1f)) {
+            refresh()
+            showMessage("Seleção atribuída ao grupo")
+        } else {
+            showMessage("Selecione vértices para atribuir ao grupo")
+        }
+    }
+
+    fun generateBoxUVs() {
+        if (NativeBridge.generateBoxUVs(handle, 1f)) {
+            refresh()
+            showMessage("UVs em caixa geradas")
+        } else {
+            showMessage("Nada para mapear")
+        }
     }
 
     fun selectAll() {
@@ -1706,9 +1972,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             val read = input.read(buffer)
                             if (read < 0) break
                             copied += read
-                            if (copied > MAX_IMPORT_BYTES) {
-                                throw IllegalStateException("Arquivo grande demais (limite de 384 MB)")
-                            }
                             output.write(buffer, 0, read)
                             if (copied >= nextReport) {
                                 nextReport = copied + 8L * 1024L * 1024L
@@ -2041,12 +2304,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     companion object {
-        private const val MAX_IMPORT_BYTES = 384L * 1024L * 1024L
-        private const val MAX_AUTOSAVE_BYTES = 96L * 1024L * 1024L
         private const val UPDATE_MANIFEST_URL =
             "https://raw.githubusercontent.com/KizuriStudio/releases/main/caligo-modeler/latest.json"
         private const val EXPECTED_SIGNER_SHA256 =
             "e8846c5b3d793cde469151c3fe8a2d0e670755e12a1361b6d2694637b23fe19b"
+        private const val MAX_IMPORT_BYTES = 384L * 1024L * 1024L
 
         fun formatValue(value: Float): String {
             val rounded = Math.round(value * 100f) / 100f

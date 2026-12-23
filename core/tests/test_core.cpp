@@ -391,7 +391,7 @@ void TestRenderDataAndJson() {
   doc.viewportHeight = 600.0f;
   doc.BuildSurface();
   Check(!doc.surfaceVertices.empty(), "surface vertices generated");
-  Check(doc.surfaceVertices.size() % 11 == 0, "surface stride 11");
+  Check(doc.surfaceVertices.size() % Document::kSurfaceFloats == 0, "surface stride 11");
   Check(!doc.surfaceIndices.empty() && doc.surfaceIndices.size() % 3 == 0, "surface indices triangles");
   doc.BuildLines();
   Check(!doc.lineVertices.empty() && doc.lineVertices.size() % 14 == 0, "line data generated");
@@ -917,7 +917,7 @@ void TestHeavyMeshesAndErrors() {
     doc.state.objects[0].mesh = MakeSphere(0.5f, 32, 16);
     doc.state.objects[0].shading = 2;
     doc.BuildSurface();
-    Check(doc.surfaceVertices.size() / 11 == static_cast<size_t>(doc.state.objects[0].mesh.VertexCount()),
+    Check(doc.surfaceVertices.size() / Document::kSurfaceFloats == static_cast<size_t>(doc.state.objects[0].mesh.VertexCount()),
           "smooth surface shares mesh vertices");
     Check(doc.surfaceIndices.size() % 3 == 0 && !doc.surfaceIndices.empty(), "smooth surface has indices");
     doc.state.objects[0].shading = 0;
@@ -929,19 +929,19 @@ void TestHeavyMeshesAndErrors() {
   {
     Document doc;
     doc.BuildSurface();
-    Check(doc.surfaceVertices.size() / 11 == 24, "auto smooth cube has 24 surface vertices");
+    Check(doc.surfaceVertices.size() / Document::kSurfaceFloats == 24, "auto smooth cube has 24 surface vertices");
     Check(doc.surfaceIndices.size() == 36, "auto smooth cube has 12 triangles");
     doc.SetMode(SelectionMode::Face);
     doc.state.sel.faces[4] = 1;
     doc.BuildSurface();
-    Check(doc.surfaceVertices.size() / 11 == 24, "selected face tint keeps flat cube count");
+    Check(doc.surfaceVertices.size() / Document::kSurfaceFloats == 24, "selected face tint keeps flat cube count");
     doc.state.objects[0].shading = 2;
     doc.BuildSurface();
-    const size_t tinted = doc.surfaceVertices.size() / 11;
+    const size_t tinted = doc.surfaceVertices.size() / Document::kSurfaceFloats;
     Check(tinted == 8 + 4, "face tint duplicates smooth vertices only for the selected face");
     doc.state.sel.faces[4] = 0;
     doc.BuildSurface();
-    Check(doc.surfaceVertices.size() / 11 == 8, "smooth cube uses eight shared vertices");
+    Check(doc.surfaceVertices.size() / Document::kSurfaceFloats == 8, "smooth cube uses eight shared vertices");
   }
   // Large grid mesh: surface stays compact and overlays are dropped or limited.
   {
@@ -962,21 +962,26 @@ void TestHeavyMeshesAndErrors() {
     doc.state.objects[0].mesh = std::move(grid);
     doc.SetMode(SelectionMode::Face);
     doc.BuildSurface();
-    Check(doc.surfaceVertices.size() / 11 <= static_cast<size_t>(n + 1) * (n + 1),
+    Check(doc.surfaceVertices.size() / Document::kSurfaceFloats <= static_cast<size_t>(n + 1) * (n + 1),
           "large grid surface stays indexed");
     Check(doc.surfaceIndices.size() == static_cast<size_t>(n) * n * 6, "large grid triangulates every quad");
+    // With a tight memory budget, overlays fall back to selected elements instead of
+    // allocating an oversized wire buffer. The mesh itself still renders in full.
+    doc.SetMemoryBudget(doc.EstimateStateBytes() + 2ull * 1024ull * 1024ull);
     doc.BuildLines();
-    Check(doc.lineVertices.empty(), "large mesh hides unselected wire overlay");
+    Check(doc.lineVertices.empty(), "large mesh hides unselected wire overlay under tight budget");
     doc.state.sel.faces[0] = 1;
     doc.BuildLines();
     Check(doc.lineVertices.size() == 4 * 2 * 7, "large mesh draws selected face outline");
     doc.SetMode(SelectionMode::Vertex);
     doc.ClearSelection();
     doc.BuildPoints();
-    Check(doc.pointVertices.empty(), "large mesh hides vertex points without selection");
+    Check(doc.pointVertices.empty(), "large mesh hides vertex points without selection under tight budget");
     doc.state.sel.verts[3] = 1;
     doc.BuildPoints();
     Check(doc.pointVertices.size() == 8, "large mesh draws selected vertex point");
+    Check(!doc.SculptSubdivide() && doc.LastError().find("Mem") != std::string::npos,
+          "memory budget blocks oversized subdivision with a clear error");
     const std::string json = doc.SceneJson();
     Check(json.find("\"mem\":") != std::string::npos, "scene json reports memory estimate");
     Check(doc.EstimateStateBytes() > 100000, "memory estimate grows with mesh size");
@@ -1831,6 +1836,331 @@ void TestSculpting() {
   }
 }
 
+template <typename T>
+void TestWritePod(std::ostream& out, const T& value) {
+  out.write(reinterpret_cast<const char*>(&value), sizeof(T));
+}
+
+void TestWriteString(std::ostream& out, const std::string& text) {
+  const uint32_t len = static_cast<uint32_t>(text.size());
+  TestWritePod(out, len);
+  out.write(text.data(), static_cast<std::streamsize>(len));
+}
+
+void WriteLegacyProject(const std::string& path, uint32_t version) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  const char magic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
+  out.write(magic, 8);
+  TestWritePod(out, version);
+  TestWriteString(out, "Legado");
+  const uint32_t objectCount = 1;
+  TestWritePod(out, objectCount);
+  TestWriteString(out, "Tri");
+  const float f = 0.0f;
+  for (int i = 0; i < 3; ++i) TestWritePod(out, f);
+  TestWritePod(out, f); TestWritePod(out, f); TestWritePod(out, f); TestWritePod(out, 1.0f);
+  TestWritePod(out, 1.0f); TestWritePod(out, 1.0f); TestWritePod(out, 1.0f);
+  TestWritePod(out, 0.8f); TestWritePod(out, 0.7f); TestWritePod(out, 0.6f);
+  TestWritePod(out, 0.5f); TestWritePod(out, 0.1f);
+  const uint8_t visible = 1;
+  TestWritePod(out, visible);
+  if (version >= 2) {
+    const uint8_t shading = 1;
+    TestWritePod(out, shading);
+  }
+  const uint32_t modifierCount = 0;
+  TestWritePod(out, modifierCount);
+  const uint32_t vertexCount = 3;
+  TestWritePod(out, vertexCount);
+  const float verts[9] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+  for (float v : verts) TestWritePod(out, v);
+  const uint32_t faceCount = 1;
+  TestWritePod(out, faceCount);
+  const uint32_t n = 3;
+  TestWritePod(out, n);
+  for (int32_t i = 0; i < 3; ++i) TestWritePod(out, i);
+  const uint32_t active = 0;
+  const uint32_t mode = 0;
+  TestWritePod(out, active);
+  TestWritePod(out, mode);
+  for (int i = 0; i < 3; ++i) TestWritePod(out, f);
+  TestWritePod(out, 0.65f); TestWritePod(out, 0.48f); TestWritePod(out, 4.2f); TestWritePod(out, 45.0f);
+  const uint8_t ortho = 0;
+  TestWritePod(out, ortho);
+  if (version >= 3) {
+    for (int i = 0; i < 3; ++i) TestWritePod(out, f);
+    TestWritePod(out, 0.6f); TestWritePod(out, 0.4f); TestWritePod(out, 5.0f); TestWritePod(out, 42.0f);
+    const uint8_t sceneOrtho = 0;
+    TestWritePod(out, sceneOrtho);
+    const int32_t activeLight = -1;
+    TestWritePod(out, activeLight);
+    const uint32_t lightCount = 0;
+    TestWritePod(out, lightCount);
+  }
+}
+
+void TestPhase1Foundation() {
+  // Attribute layers survive compacting and welding.
+  {
+    Mesh mesh = MakeBox();
+    GenerateBoxUVs(mesh, 1.0f);
+    Check(mesh.cornerUV.size() == mesh.CornerCount(), "box UV fills every corner");
+    FillCornerColor(mesh, {0.2f, 0.4f, 0.6f, 1.0f});
+    AddVertexGroup(mesh, "Peso");
+    SetVertexWeight(mesh, 0, 0, 0.75f);
+    Check(Near(VertexWeight(mesh, 0, 0), 0.75f), "vertex group weight stored");
+    const Topology topo = BuildTopology(mesh);
+    const uint64_t key = EdgeKey(topo.edges[0].a, topo.edges[0].b);
+    EdgeAttribute attr;
+    attr.key = key;
+    attr.flags = kEdgeSeam | kEdgeSharp;
+    attr.crease = 0.4f;
+    attr.bevelWeight = 0.25f;
+    SetEdgeAttribute(mesh, key, attr);
+    Check(FindEdgeAttribute(mesh, key) != nullptr, "edge attribute found");
+    Mesh welded = mesh;
+    WeldVertices(welded, 0.0001f);
+    Check(welded.cornerUV.size() == (welded.cornerUV.empty() ? 0 : welded.CornerCount()),
+          "weld keeps UV layer aligned");
+    Check(welded.cornerColor.size() == (welded.cornerColor.empty() ? 0 : welded.CornerCount()),
+          "weld keeps color layer aligned");
+    Check(welded.vertexGroups.size() == 1 && welded.vertexGroups[0].weights.size() == welded.positions.size(),
+          "weld keeps vertex group size");
+    CompactMesh(welded);
+    Check(welded.cornerUV.empty() || welded.cornerUV.size() == welded.CornerCount(), "compact keeps UV aligned");
+  }
+
+  // Multiple material slots produce separate render groups.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    Check(doc.AddMaterialSlot() == 1, "add material slot");
+    Material red;
+    red.color = {1.0f, 0.0f, 0.0f};
+    red.emissive = {0.1f, 0.0f, 0.0f};
+    red.emissionStrength = 1.5f;
+    red.opacity = 0.6f;
+    Check(doc.SetMaterialSlot(1, red), "set material slot");
+    doc.SetMode(SelectionMode::Face);
+    doc.ClearSelection();
+    doc.state.sel.faces[0] = 1;
+    doc.SyncSelectionCounts();
+    Check(doc.AssignMaterialSlot(1, true), "assign slot to selected faces");
+    Check(FaceMaterialAt(doc.state.objects[0].mesh, 0) == 1, "face 0 uses slot 1");
+    Check(FaceMaterialAt(doc.state.objects[0].mesh, 1) == 0, "other faces stay on slot 0");
+    doc.ClearSelection();
+    doc.SetMode(SelectionMode::Object);
+    doc.BuildSurface();
+    Check(doc.surfaceGroups.size() == 2, "multi-material surface has two groups");
+    size_t groupIndices = 0;
+    for (const Document::SurfaceGroup& g : doc.surfaceGroups) groupIndices += g.indexCount;
+    Check(groupIndices == doc.surfaceIndices.size(), "surface groups cover all indices");
+    bool sawRed = false;
+    for (size_t v = 0; v + Document::kSurfaceFloats <= doc.surfaceVertices.size(); v += Document::kSurfaceFloats) {
+      if (doc.surfaceVertices[v + 6] > 0.99f && doc.surfaceVertices[v + 7] < 0.01f &&
+          doc.surfaceVertices[v + 8] < 0.01f && std::fabs(doc.surfaceVertices[v + 9] - 0.6f) < 0.01f &&
+          doc.surfaceVertices[v + 14] > 0.1f) {
+        sawRed = true;
+        break;
+      }
+    }
+    Check(sawRed, "surface carries per-material color, alpha and emissive");
+    Check(doc.RemoveMaterialSlot(1) && doc.state.objects[0].MaterialCount() == 1, "remove material slot");
+    Check(FaceMaterialAt(doc.state.objects[0].mesh, 0) == 0, "removed slot remaps faces to slot 0");
+  }
+
+  // Vertex groups, edge marks and corner colors through the document API.
+  {
+    Document doc;
+    Check(doc.AddActiveVertexGroup("Base") == 0, "add vertex group");
+    doc.SetMode(SelectionMode::Vertex);
+    doc.ClearSelection();
+    doc.state.sel.verts[2] = 1;
+    doc.SyncSelectionCounts();
+    Check(doc.AssignSelectionToVertexGroup(0, 0.5f), "assign selection to group");
+    Check(Near(VertexWeight(doc.state.objects[0].mesh, 0, 2), 0.5f), "assigned weight stored");
+    doc.SetMode(SelectionMode::Edge);
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    doc.state.sel.edges.clear();
+    doc.state.sel.edges.insert(EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    Check(doc.SetSelectedEdgesMark(kEdgeSeam, true), "mark selected edge seam");
+    Check(doc.SetSelectedEdgesCrease(0.8f), "set selected edge crease");
+    const EdgeAttribute* found = FindEdgeAttribute(doc.state.objects[0].mesh, EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    Check(found && (found->flags & kEdgeSeam) && Near(found->crease, 0.8f), "edge mark and crease stored");
+    Check(doc.FillActiveCornerColor(0.9f, 0.1f, 0.2f, 1.0f), "fill corner color");
+    Check(doc.state.objects[0].mesh.cornerColor.size() == doc.state.objects[0].mesh.CornerCount(),
+          "corner color layer sized");
+  }
+
+  // Hierarchy, collections and visibility.
+  {
+    Document doc;
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+    doc.state.objects[0].position = {0.0f, 1.0f, 0.0f};
+    doc.state.objects[1].position = {2.0f, 0.0f, 0.0f};
+    Check(doc.SetObjectParent(0, 1), "set parent");
+    Check(!doc.SetObjectParent(1, 0), "reject circular parent");
+    const Mat4 world = ObjectWorldMatrix(doc.state.objects[0], doc.state.objects);
+    const Vec4 wp = Mat4MulVec4(world, {0.0f, 0.0f, 0.0f, 1.0f});
+    Check(Near(wp.x, 2.0f, 1e-4f) && Near(wp.y, 1.0f, 1e-4f), "child inherits parent translation");
+    const int coll = doc.AddCollection("Detalhes");
+    Check(coll == 1, "add collection");
+    Check(doc.RenameCollection(coll, "Detalhes finos"), "rename collection");
+    Check(doc.SetObjectCollection(0, coll), "move object to collection");
+    Check(doc.SetCollectionVisible(coll, false), "hide collection");
+    Check(!doc.ObjectIsVisible(0), "hidden collection hides object");
+    doc.BuildSurface();
+    bool hiddenMesh = doc.surfaceIndices.empty();
+    Check(!hiddenMesh, "parent object still rendered while child hidden");
+    Check(doc.SetCollectionVisible(coll, true) && doc.ObjectIsVisible(0), "show collection again");
+  }
+
+  // Evaluated mesh cache invalidates on edits and undo.
+  {
+    Document doc;
+    doc.AddModifier(static_cast<int>(ModifierType::Array));
+    const Mesh* first = doc.EvaluatedMesh(0);
+    const Mesh* second = doc.EvaluatedMesh(0);
+    Check(first != nullptr && first == second, "evaluated mesh cached");
+    const int facesBefore = first ? first->FaceCount() : 0;
+    doc.SetModifierParam(0, 0, 4.0f);
+    const Mesh* third = doc.EvaluatedMesh(0);
+    Check(third != nullptr && third->FaceCount() > facesBefore, "cache refreshes after param change");
+  }
+
+  // Sculpt fast path records 1:1 slots, emits sparse patches and picks via BVH.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.state.objects[0].mesh = MakeSphere(0.6f, 32, 16);
+    doc.FrameAll();
+    doc.SetSculptMode(true);
+    doc.BuildSurface();
+    const int verts = doc.state.objects[0].mesh.VertexCount();
+    Check(doc.sculptSurfaceActive, "sculpt surface fast path active");
+    Check(static_cast<int>(doc.sculptSlotOfVertex.size()) == verts, "sculpt slot per vertex");
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, {0.0f, 0.6f, 0.0f}, &sx, &sy);
+    Vec3 lp;
+    Vec3 wp;
+    Vec3 ln;
+    float wpp = 0.0f;
+    Check(doc.SculptPick(doc.state.objects[0], sx, sy, &lp, &wp, &ln, &wpp), "BVH sculpt pick hits sphere");
+    Check(wpp > 0.0f && Dot(ln, ln) > 0.5f, "sculpt pick returns normal and scale");
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 48.0f, 0.6f, false, false),
+          "fast sculpt stroke starts");
+    Check(doc.sculptPatchValid && !doc.surfacePatchMeta.empty(), "sculpt dab produces sparse patch");
+    int changed = 0;
+    const int slot0 = doc.sculptSlotOfVertex[0];
+    (void)slot0;
+    for (size_t v = 0; v + Document::kSurfaceFloats <= doc.surfaceVertices.size(); v += Document::kSurfaceFloats) {
+      const Vec3 p{doc.surfaceVertices[v], doc.surfaceVertices[v + 1], doc.surfaceVertices[v + 2]};
+      for (const Vec3& mp : doc.state.objects[0].mesh.positions) {
+        if (LengthSq(p - mp) < 1.0e-10f) {
+          ++changed;
+          break;
+        }
+      }
+    }
+    Check(changed == verts, "patched surface positions match mesh positions");
+    Check(doc.EndSculptStroke(true), "fast sculpt stroke commits");
+    doc.SetSculptMode(false);
+  }
+
+  // Version 4 roundtrip preserves every Phase 1 layer.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    const int image = doc.AddImageAsset("tinta", "image/png", {1, 2, 3, 4, 5});
+    Check(image == 0, "add image asset");
+    doc.AddMaterialSlot();
+    Material mat;
+    mat.color = {0.9f, 0.2f, 0.1f};
+    mat.roughness = 0.3f;
+    mat.metalness = 0.8f;
+    mat.emissive = {0.2f, 0.3f, 0.4f};
+    mat.emissionStrength = 2.0f;
+    mat.opacity = 0.7f;
+    mat.baseColorImage = image;
+    doc.SetMaterialSlot(1, mat);
+    doc.SetMode(SelectionMode::Face);
+    doc.ClearSelection();
+    doc.state.sel.faces[0] = 1;
+    doc.SyncSelectionCounts();
+    doc.AssignMaterialSlot(1, true);
+    doc.state.mode = SelectionMode::Face;
+    GenerateBoxUVs(doc.state.objects[0].mesh, 1.0f);
+    doc.FillActiveCornerColor(0.1f, 0.2f, 0.3f, 1.0f);
+    doc.AddActiveVertexGroup("Peso");
+    doc.state.mode = SelectionMode::Vertex;
+    doc.state.sel.verts[1] = 1;
+    doc.SyncSelectionCounts();
+    doc.AssignSelectionToVertexGroup(0, 0.4f);
+    doc.state.mode = SelectionMode::Edge;
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    doc.state.sel.edges.clear();
+    doc.state.sel.edges.insert(EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    doc.SetSelectedEdgesMark(kEdgeSharp, true);
+    doc.SetSelectedEdgesBevelWeight(0.35f);
+    const int coll = doc.AddCollection("Camada");
+    doc.SetObjectCollection(0, coll);
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+    doc.SetObjectParent(0, 1);
+    const std::string path = "/tmp/caligo_modeler_test_v4.caligo";
+    Check(doc.SaveProject(path), "save project v4");
+    Document loaded;
+    loaded.viewportWidth = 800.0f;
+    loaded.viewportHeight = 600.0f;
+    Check(loaded.LoadProject(path), "load project v4");
+    const Object* obj = &loaded.state.objects[0];
+    Check(obj->MaterialCount() == 2, "v4 material slots roundtrip");
+    Check(Near(obj->MaterialSlot(1).color.x, 0.9f) && Near(obj->MaterialSlot(1).opacity, 0.7f) &&
+              Near(obj->MaterialSlot(1).emissionStrength, 2.0f) && obj->MaterialSlot(1).baseColorImage == 0,
+          "v4 material properties roundtrip");
+    Check(FaceMaterialAt(obj->mesh, 0) == 1 && FaceMaterialAt(obj->mesh, 1) == 0, "v4 face materials roundtrip");
+    Check(obj->mesh.cornerUV.size() == obj->mesh.CornerCount(), "v4 corner UV roundtrip");
+    Check(obj->mesh.cornerColor.size() == obj->mesh.CornerCount(), "v4 corner color roundtrip");
+    Check(obj->mesh.vertexGroups.size() == 1 && Near(VertexWeight(obj->mesh, 0, 1), 0.4f),
+          "v4 vertex group roundtrip");
+    const EdgeAttribute* found = FindEdgeAttribute(obj->mesh, EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    Check(found && (found->flags & kEdgeSharp) && Near(found->bevelWeight, 0.35f), "v4 edge attributes roundtrip");
+    Check(obj->parent == 1 && obj->collection == 1, "v4 hierarchy and collection roundtrip");
+    Check(loaded.state.collections.size() == 2 && loaded.state.collections[1].name == "Camada",
+          "v4 collections roundtrip");
+    Check(loaded.state.images.size() == 1 && loaded.state.images[0].bytes.size() == 5 &&
+              loaded.state.images[0].bytes[4] == 5,
+          "v4 image bytes roundtrip");
+  }
+
+  // Legacy v1, v2 and v3 files still load with safe defaults.
+  for (uint32_t version : {1u, 2u, 3u}) {
+    const std::string path = "/tmp/caligo_modeler_legacy_v" + std::to_string(version) + ".caligo";
+    WriteLegacyProject(path, version);
+    Document legacy;
+    legacy.viewportWidth = 800.0f;
+    legacy.viewportHeight = 600.0f;
+    Check(legacy.LoadProject(path), "legacy project loads");
+    Check(legacy.name == "Legado" && legacy.state.objects.size() == 1, "legacy project content");
+    Check(legacy.state.objects[0].mesh.VertexCount() == 3 && legacy.state.objects[0].mesh.FaceCount() == 1,
+          "legacy mesh content");
+    Check(legacy.state.objects[0].MaterialCount() == 1 && legacy.state.objects[0].parent == -1,
+          "legacy defaults for new fields");
+    Check(legacy.state.collections.size() == 1 && legacy.state.images.empty(), "legacy scene defaults");
+  }
+
+  // Memory budget produces a readable error instead of a hard cap.
+  {
+    Document doc;
+    doc.SetMemoryBudget(1024);
+    Check(!doc.SculptSubdivide() && doc.LastError().find("Mem") != std::string::npos,
+          "memory budget reports clear error");
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1854,6 +2184,7 @@ int main() {
   TestModelingUpdate();
   TestModelingUpdateTwo();
   TestSculpting();
+  TestPhase1Foundation();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

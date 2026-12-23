@@ -270,16 +270,22 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "A remalhagem por voxels recria a superfície a partir de uma grade de distância. Resoluções altas geram mais detalhe, mais faces e mais memória; em objetos muito grandes prefira começar com resolução menor e subir aos poucos. A malha precisa estar fechada ou quase fechada para a remalhagem sair correta."
             ),
             paragraph(
+                "Antes de remalhar por voxels ou subdividir, o Caligo Modeler mostra quantas faces e vértices a malha tem hoje e uma estimativa do resultado. A operação só começa depois que você confirma, porque essas duas ferramentas podem multiplicar bastante a quantidade de geometria."
+            ),
+            paragraph(
+                "A escultura não impõe limite artificial de vértices ou triângulos. O limite é a memória do aparelho: o aplicativo usa um orçamento baseado na RAM total e avisa com uma mensagem clara quando uma operação não cabe. Em objetos de material único, sem UV nem cor por canto, o viewport atualiza apenas a região tocada pelo pincel em vez de reconstruir a malha inteira a cada movimento."
+            ),
+            paragraph(
                 "Durante a escultura, dois dedos giram, movem e aproximam a câmera sem risco de marcar a malha. Com mouse, o botão direito orbita e o botão do meio desloca; o botão esquerdo esculpe. O anel laranja no viewport mostra o raio e o ponto exato onde o pincel vai agir."
             )
         )
     ),
     ManualChapter(
         title = "Cores e materiais",
-        summary = "Cor por objeto, seletor HSV, rugosidade, metalicidade e sombreamento.",
+        summary = "Cor por objeto e por face, vários slots de material, texturas, UV em caixa, rugosidade, metalicidade e sombreamento.",
         blocks = listOf(
             paragraph(
-                "Cada objeto tem cor própria, rugosidade, metalicidade e modo de sombreamento. Ajuste tudo na aba Objeto do painel de propriedades."
+                "Cada objeto tem um ou mais materiais, e cada material tem cor, rugosidade, metalicidade, emissivo, opacidade e textura de cor base. Ajuste tudo na aba Objeto do painel de propriedades."
             ),
             bullets(
                 "O seletor de cor tem roda de matiz e saturação, barra de valor, campos hexadecimal e RGB/HSV editáveis e comparação antes e depois.",
@@ -287,7 +293,39 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Cores recentes ficam guardadas para reutilizar a mesma paleta entre objetos.",
                 "Rugosidade controla o quanto a superfície espalha a luz. Valores baixos deixam reflexos mais definidos.",
                 "Metalicidade deixa a superfície com aparência metálica.",
+                "Emissivo e opacidade permitem superfícies que brilham e superfícies translúcidas.",
                 "Sombreamento: Plano mostra as faces sem suavizar, Automático suaviza ângulos até 40 graus e Suave suaviza toda a malha."
+            ),
+            titledSteps(
+                "Como usar vários materiais no mesmo objeto",
+                "Na seção Materiais, toque em + Slot para criar um material novo e escolha a cor, a rugosidade, a metalicidade e a opacidade dele.",
+                "Use Atribuir ao objeto para aplicar o slot ativo em todas as faces ou Às faces para aplicar só nas faces selecionadas no modo Face.",
+                "Selecione o slot na lista para editá-lo. Remover último apaga o último slot e devolve as faces dele ao primeiro material."
+            ),
+            paragraph(
+                "GLB e GLTF importados trazem os materiais e as texturas de cor base para os slots do objeto. Use Gerar UV em caixa para criar coordenadas de textura simples quando a malha ainda não tem UV; a textura passa a aparecer no viewport e nas exportações que suportam material."
+            ),
+            note(
+                "Cada slot tem sua própria textura de cor base. Cores por canto de face e UVs ficam guardados no projeto v4 e sobrevivem a operações que preservam os atributos da malha."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Atributos, grupos e cena",
+        summary = "Grupos de vértices, marcas de aresta, hierarquia de objetos e coleções.",
+        blocks = listOf(
+            paragraph(
+                "A base de dados do Caligo Modeler guarda atributos por canto de face, grupos de vértices, marcas de aresta, hierarquia entre objetos e coleções. Estes recursos preparam a cena para modificadores, armadura e edição avançada."
+            ),
+            bullets(
+                "Grupos de vértices: crie grupos na aba Objeto, selecione vértices no modo Vértice e use Atribuir para gravar peso nos vértices selecionados. Use a lixeira para remover um grupo.",
+                "Marcas de aresta: no modo Aresta, selecione arestas e use Costura, Viva ou Limpar. Os controles Crease e Bisel gravam peso de vinco e de bisel nas arestas selecionadas.",
+                "Hierarquia: escolha um pai para o objeto ativo na seção Hierarquia. O filho passa a herdar a transformação do pai. Um objeto não pode ser pai de si mesmo nem criar um ciclo.",
+                "Coleções: na aba Cena, crie coleções, oculte ou mostre uma coleção inteira pelo ícone de olho e mova o objeto ativo para a coleção escolhida. Ocultar uma coleção oculta todos os objetos dela.",
+                "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo."
+            ),
+            note(
+                "Projetos antigos dos formatos v1, v2 e v3 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos e sem marcas de aresta."
             )
         )
     ),
@@ -320,14 +358,14 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             ),
             bullets(
                 "Importar modelo aceita arquivos do armazenamento do aparelho. O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
-                "GLB e GLTF preservam hierarquia de nós e materiais PBR, incluindo cor, rugosidade e metalicidade.",
+                "GLB e GLTF preservam hierarquia de nós, materiais PBR, texturas de cor base, UVs e cores por canto.",
                 "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
                 "Exportar PNG renderiza a cena em resolução de tela, 2x ou 4K, com fundo escuro ou transparente, usando a vista atual ou a câmera da cena, e grava em Downloads/CaligoModeler.",
                 "A importação roda em segundo plano com aviso de progresso. Você pode continuar acompanhando a tela sem o aplicativo congelar.",
-                "Limites de segurança: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo, mantém a cena atual e não fecha."
+                "Não há limite artificial de vértices, triângulos ou faces. O limite é a memória do aparelho: o aplicativo usa um orçamento baseado na RAM total e, quando a operação não cabe, explica o motivo em português, mantém a cena atual e não fecha."
             ),
             note(
-                "Malhas muito densas continuam editáveis, mas o wireframe, as silhuetas e os pontos ficam limitados à seleção para manter a navegação fluida. Para detalhar ainda mais, use Subdividir ou modificadores com moderação."
+                "Malhas muito densas continuam editáveis. Quando a cena se aproxima do orçamento de memória, o wireframe, as silhuetas e os pontos passam a mostrar só a seleção para manter a navegação fluida, e o autosave automático é pausado. Salve manualmente em Arquivo > Salvar."
             )
         )
     ),
@@ -340,8 +378,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "A aba Arquivo do painel lista os projetos salvos com data e hora. Toque para abrir, use a lixeira para apagar.",
                 "O título na barra superior mostra um ponto quando há alterações não salvas.",
                 "Alterações não salvas são gravadas automaticamente após 1,5 s de pausa e recuperadas na próxima abertura.",
-                "Em cenas muito pesadas o autosave automático é pausado para não travar o aparelho. Salve manualmente em Arquivo > Salvar.",
-                "Autosaves acima de 96 MB ou corrompidos são descartados na abertura para o aplicativo nunca ficar preso na tela inicial."
+                "Em cenas que passam de cerca de 70% do orçamento de memória do aparelho o autosave automático é pausado para não travar o aparelho. Salve manualmente em Arquivo > Salvar.",
+                "Autosaves que passam da metade do orçamento de memória ou estão corrompidos são descartados na abertura para o aplicativo nunca ficar preso na tela inicial."
             ),
             paragraph(
                 "O histórico de desfazer e refazer guarda até 64 passos e tem limite de memória. Em sessões muito longas, passos antigos podem sair do histórico para manter o aplicativo estável."
@@ -421,7 +459,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "O gizmo não aparece: ele só fica ativo nas ferramentas Mover, Girar e Escalar, com um objeto visível selecionado.",
                 "Uma operação não faz nada: confira o modo ativo e se há elementos selecionados. Bisel, Loop cut, Girar perfil e Ponte precisam de arestas ou faces selecionadas.",
                 "O modelo importado parece grande ou fora da tela: use Visualizar > Enquadrar tudo ou o botão de enquadramento no canto do viewport.",
-                "A importação foi recusada: o arquivo passou de 384 MB ou a malha passou de 2 milhões de vértices ou 1,5 milhão de triângulos. Reduza o modelo no aplicativo de origem e tente de novo.",
+                "A importação foi recusada: o modelo não coube no orçamento de memória do aparelho. Feche outros aplicativos, reduza o modelo no aplicativo de origem ou tente em um aparelho com mais RAM.",
                 "Um modificador Booleano ficou sem efeito: escolha o objeto alvo no painel Modificadores. Se o alvo for apagado, o modificador é desligado.",
                 "Uma luz não ilumina: verifique se ela está visível na aba Cena e se a intensidade não está em zero.",
                 "O autosave foi descartado: o arquivo anterior era grande demais ou estava corrompido. O aplicativo abre uma cena nova para não travar; seus projetos salvos manualmente continuam na aba Arquivo.",

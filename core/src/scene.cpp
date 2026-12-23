@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <queue>
@@ -217,6 +219,58 @@ Camera DefaultSceneCamera() {
   return cam;
 }
 
+Mat4 ObjectLocalMatrix(const Object& object) {
+  const Vec3 c0 = QuatRotate(object.rotation, {object.scale.x, 0.0f, 0.0f});
+  const Vec3 c1 = QuatRotate(object.rotation, {0.0f, object.scale.y, 0.0f});
+  const Vec3 c2 = QuatRotate(object.rotation, {0.0f, 0.0f, object.scale.z});
+  Mat4 m;
+  m.m[0] = c0.x; m.m[1] = c0.y; m.m[2] = c0.z; m.m[3] = 0.0f;
+  m.m[4] = c1.x; m.m[5] = c1.y; m.m[6] = c1.z; m.m[7] = 0.0f;
+  m.m[8] = c2.x; m.m[9] = c2.y; m.m[10] = c2.z; m.m[11] = 0.0f;
+  m.m[12] = object.position.x; m.m[13] = object.position.y; m.m[14] = object.position.z; m.m[15] = 1.0f;
+  return m;
+}
+
+Mat4 ObjectWorldMatrix(const Object& object, const std::vector<Object>& objects, int* depth) {
+  const int level = depth ? *depth : 0;
+  if (level > 64) return ObjectLocalMatrix(object);
+  int nextDepth = level + 1;
+  if (object.parent >= 0 && object.parent < static_cast<int>(objects.size())) {
+    const Object& parent = objects[static_cast<size_t>(object.parent)];
+    if (&parent != &object) {
+      const Mat4 parentWorld = ObjectWorldMatrix(parent, objects, &nextDepth);
+      return Mat4Multiply(parentWorld, ObjectLocalMatrix(object));
+    }
+    if (!depth) {
+      // Self parent from imported or malformed data is ignored.
+      return ObjectLocalMatrix(object);
+    }
+  }
+  return ObjectLocalMatrix(object);
+}
+
+bool ObjectEffectivelyVisible(const Object& object, const std::vector<Object>& objects,
+                              const std::vector<Collection>& collections) {
+  if (!object.visible) return false;
+  if (!collections.empty()) {
+    const int c = ClampInt(object.collection, 0, static_cast<int>(collections.size()) - 1);
+    if (!collections[static_cast<size_t>(c)].visible) return false;
+  }
+  int parent = object.parent;
+  int guard = 0;
+  const Object* current = &object;
+  while (parent >= 0 && parent < static_cast<int>(objects.size()) && guard < 64) {
+    if (current == &objects[static_cast<size_t>(parent)]) break;
+    current = &objects[static_cast<size_t>(parent)];
+    if (!current->visible) return false;
+    const int c = ClampInt(current->collection, 0, collections.empty() ? 0 : static_cast<int>(collections.size()) - 1);
+    if (!collections.empty() && !collections[static_cast<size_t>(c)].visible) return false;
+    parent = current->parent;
+    ++guard;
+  }
+  return true;
+}
+
 Document::Document() { NewDocument(); }
 
 namespace {
@@ -296,7 +350,7 @@ const Object* Document::ActiveObject() const {
 
 bool Document::ActiveVisible() const {
   const Object* obj = ActiveObject();
-  return obj && obj->visible;
+  return obj && ObjectIsVisible(state.active);
 }
 
 size_t Document::EstimateMemoryBytes(const DocumentState& st) {
@@ -305,8 +359,17 @@ size_t Document::EstimateMemoryBytes(const DocumentState& st) {
     bytes += o.mesh.positions.capacity() * sizeof(Vec3) + 64;
     bytes += o.mesh.faces.capacity() * sizeof(Face);
     for (const Face& f : o.mesh.faces) bytes += f.v.capacity() * sizeof(int) + 16;
+    bytes += o.mesh.cornerUV.capacity() * sizeof(Vec2);
+    bytes += o.mesh.cornerColor.capacity() * sizeof(Vec4);
+    bytes += o.mesh.cornerNormal.capacity() * sizeof(Vec3);
+    bytes += o.mesh.faceMaterial.capacity() * sizeof(uint16_t);
+    bytes += o.mesh.edgeAttributes.capacity() * sizeof(EdgeAttribute);
+    for (const VertexGroup& g : o.mesh.vertexGroups) bytes += g.weights.capacity() * sizeof(float) + g.name.capacity() + 32;
     bytes += o.modifiers.capacity() * sizeof(Modifier);
+    bytes += o.extraMaterials.capacity() * sizeof(Material);
   }
+  for (const ImageAsset& img : st.images) bytes += img.bytes.capacity() + img.name.capacity() + 48;
+  bytes += st.collections.capacity() * sizeof(Collection);
   bytes += st.sel.verts.capacity() + st.sel.faces.capacity() + st.sel.edges.size() * 32 + 96;
   bytes += st.lights.capacity() * sizeof(Light);
   return bytes;
@@ -342,6 +405,7 @@ void Document::PushUndo(const DocumentState& before, const std::string& label) {
   undoStack.push_back({before, label});
   redoStack.clear();
   TrimUndoStacks();
+  InvalidateEvaluation();
   ++revision;
 }
 
@@ -353,6 +417,7 @@ bool Document::Undo() {
   TrimUndoStacks();
   state = std::move(entry.state);
   session.active = false;
+  InvalidateEvaluation();
   ++revision;
   return true;
 }
@@ -365,6 +430,7 @@ bool Document::Redo() {
   TrimUndoStacks();
   state = std::move(entry.state);
   session.active = false;
+  InvalidateEvaluation();
   ++revision;
   return true;
 }
@@ -397,9 +463,12 @@ void Document::FrameAll() {
   bool any = false;
   Vec3 mn{0.0f, 0.0f, 0.0f};
   Vec3 mx{0.0f, 0.0f, 0.0f};
-  for (const Object& object : state.objects) {
-    if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object, &state.objects);
+  for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
+    if (!ObjectIsVisible(oi)) continue;
+    const Object& object = state.objects[static_cast<size_t>(oi)];
+    const Mesh* evalPtr = EvaluatedMesh(oi);
+    if (!evalPtr) continue;
+    const Mesh& eval = *evalPtr;
     for (const Vec3& p : eval.positions) {
       const Vec3 wp = WorldPoint(object, p);
       if (!any) {
@@ -509,15 +578,53 @@ void Document::SetViewDirection(int axis, int sign) {
 
 Mat4 Document::ProjMatrix() const { return camera.Proj(Aspect()); }
 
+namespace {
+
+Mat4 ObjectWorldMatrixFor(const Object& object, const std::vector<Object>& objects) {
+  for (size_t i = 0; i < objects.size(); ++i) {
+    if (&objects[i] == &object) return ObjectWorldMatrix(object, objects);
+  }
+  return ObjectWorldMatrix(object, objects);
+}
+
+Vec3 TransformNormalAffine(const Mat4& m, const Vec3& n) {
+  const Vec3 c0{m.m[0], m.m[1], m.m[2]};
+  const Vec3 c1{m.m[4], m.m[5], m.m[6]};
+  const Vec3 c2{m.m[8], m.m[9], m.m[10]};
+  const Vec3 r = Cross(c1, c2) * n.x + Cross(c2, c0) * n.y + Cross(c0, c1) * n.z;
+  const float len = Length(r);
+  return len > 1.0e-12f ? r / len : Vec3{0.0f, 0.0f, 0.0f};
+}
+
+Mat4 InvertLocalMatrix(const Object& object) {
+  const Vec3 safeScale{std::fabs(object.scale.x) > 1.0e-6f ? object.scale.x : 1.0f,
+                       std::fabs(object.scale.y) > 1.0e-6f ? object.scale.y : 1.0f,
+                       std::fabs(object.scale.z) > 1.0e-6f ? object.scale.z : 1.0f};
+  Quat inv = QuatNormalize(object.rotation);
+  inv = {-inv.x, -inv.y, -inv.z, inv.w};
+  const Vec3 t = QuatRotate(inv, -object.position);
+  const Vec3 c0 = QuatRotate(inv, {1.0f / safeScale.x, 0.0f, 0.0f});
+  const Vec3 c1 = QuatRotate(inv, {0.0f, 1.0f / safeScale.y, 0.0f});
+  const Vec3 c2 = QuatRotate(inv, {0.0f, 0.0f, 1.0f / safeScale.z});
+  Mat4 m;
+  m.m[0] = c0.x; m.m[1] = c0.y; m.m[2] = c0.z; m.m[3] = 0.0f;
+  m.m[4] = c1.x; m.m[5] = c1.y; m.m[6] = c1.z; m.m[7] = 0.0f;
+  m.m[8] = c2.x; m.m[9] = c2.y; m.m[10] = c2.z; m.m[11] = 0.0f;
+  m.m[12] = t.x; m.m[13] = t.y; m.m[14] = t.z; m.m[15] = 1.0f;
+  return m;
+}
+
+}  // namespace
+
 Vec3 Document::WorldPoint(const Object& object, const Vec3& local) const {
-  return TransformPoint(object.position, object.rotation, object.scale, local);
+  const Mat4 m = ObjectWorldMatrixFor(object, state.objects);
+  const Vec4 p = Mat4MulVec4(m, {local.x, local.y, local.z, 1.0f});
+  return {p.x, p.y, p.z};
 }
 
 Vec3 Document::WorldNormal(const Object& object, const Vec3& local) const {
-  Vec3 safeScale{std::fabs(object.scale.x) > 1.0e-6f ? object.scale.x : 1.0f,
-                 std::fabs(object.scale.y) > 1.0e-6f ? object.scale.y : 1.0f,
-                 std::fabs(object.scale.z) > 1.0e-6f ? object.scale.z : 1.0f};
-  return Normalize(QuatRotate(object.rotation, {local.x / safeScale.x, local.y / safeScale.y, local.z / safeScale.z}));
+  const Mat4 m = ObjectWorldMatrixFor(object, state.objects);
+  return TransformNormalAffine(m, local);
 }
 
 std::vector<int> Document::SelectedVertexIndices() const {
@@ -1280,6 +1387,339 @@ bool Document::SetModifierEnabled(int index, bool enabled) {
   return true;
 }
 
+bool Document::SetObjectParent(int childIndex, int parentIndex) {
+  if (childIndex < 0 || childIndex >= static_cast<int>(state.objects.size())) return false;
+  if (parentIndex < -1 || parentIndex >= static_cast<int>(state.objects.size())) return false;
+  if (parentIndex == childIndex) {
+    lastError = "Um objeto não pode ser pai de si mesmo";
+    return false;
+  }
+  int walk = parentIndex;
+  int guard = 0;
+  while (walk >= 0 && walk < static_cast<int>(state.objects.size()) && guard < 64) {
+    if (walk == childIndex) {
+      lastError = "Hierarquia circular não permitida";
+      return false;
+    }
+    walk = state.objects[static_cast<size_t>(walk)].parent;
+    ++guard;
+  }
+  if (state.objects[static_cast<size_t>(childIndex)].parent == parentIndex) return true;
+  const DocumentState before = state;
+  state.objects[static_cast<size_t>(childIndex)].parent = parentIndex;
+  PushUndo(before, "Hierarquia");
+  return true;
+}
+
+int Document::AddCollection(const std::string& name) {
+  std::string clean = name;
+  while (!clean.empty() && (clean.front() == ' ' || clean.front() == '\t')) clean.erase(clean.begin());
+  while (!clean.empty() && (clean.back() == ' ' || clean.back() == '\t')) clean.pop_back();
+  if (clean.empty()) clean = "Coleção";
+  for (const Collection& c : state.collections) {
+    if (c.name == clean) clean += " 2";
+  }
+  const DocumentState before = state;
+  state.collections.push_back({clean, true});
+  PushUndo(before, "Adicionar coleção");
+  return static_cast<int>(state.collections.size()) - 1;
+}
+
+bool Document::SetCollectionVisible(int index, bool visible) {
+  if (index < 0 || index >= static_cast<int>(state.collections.size())) return false;
+  if (state.collections[static_cast<size_t>(index)].visible == visible) return true;
+  const DocumentState before = state;
+  state.collections[static_cast<size_t>(index)].visible = visible;
+  PushUndo(before, "Visibilidade da coleção");
+  return true;
+}
+
+bool Document::RenameCollection(int index, const std::string& newName) {
+  if (index < 0 || index >= static_cast<int>(state.collections.size())) return false;
+  std::string clean = newName;
+  while (!clean.empty() && (clean.front() == ' ' || clean.front() == '\t')) clean.erase(clean.begin());
+  while (!clean.empty() && (clean.back() == ' ' || clean.back() == '\t')) clean.pop_back();
+  if (clean.empty() || clean == state.collections[static_cast<size_t>(index)].name) return false;
+  const DocumentState before = state;
+  state.collections[static_cast<size_t>(index)].name = clean;
+  PushUndo(before, "Renomear coleção");
+  return true;
+}
+
+bool Document::SetObjectCollection(int objectIndex, int collectionIndex) {
+  if (objectIndex < 0 || objectIndex >= static_cast<int>(state.objects.size())) return false;
+  if (state.collections.empty()) state.collections.push_back(Collection{});
+  collectionIndex = ClampInt(collectionIndex, 0, static_cast<int>(state.collections.size()) - 1);
+  if (state.objects[static_cast<size_t>(objectIndex)].collection == collectionIndex) return true;
+  const DocumentState before = state;
+  state.objects[static_cast<size_t>(objectIndex)].collection = collectionIndex;
+  PushUndo(before, "Mover para coleção");
+  return true;
+}
+
+bool Document::ObjectIsVisible(int index) const {
+  if (index < 0 || index >= static_cast<int>(state.objects.size())) return false;
+  return ObjectEffectivelyVisible(state.objects[static_cast<size_t>(index)], state.objects, state.collections);
+}
+
+bool Document::ObjectHasChildren(int index) const {
+  for (const Object& o : state.objects) {
+    if (o.parent == index) return true;
+  }
+  return false;
+}
+
+Mat4 Document::ActiveWorldMatrix() const {
+  const Object* obj = ActiveObject();
+  if (!obj) return Mat4Identity();
+  for (size_t i = 0; i < state.objects.size(); ++i) {
+    if (&state.objects[i] == obj) return ObjectWorldMatrix(*obj, state.objects);
+  }
+  return ObjectLocalMatrix(*obj);
+}
+
+int Document::AddMaterialSlot() {
+  Object* obj = ActiveObject();
+  if (!obj) return -1;
+  const DocumentState before = state;
+  Material extra;
+  extra.color = {0.55f, 0.60f, 0.68f};
+  obj->extraMaterials.push_back(extra);
+  const int slot = obj->MaterialCount() - 1;
+  obj->activeMaterialSlot = slot;
+  PushUndo(before, "Adicionar material");
+  return slot;
+}
+
+bool Document::RemoveMaterialSlot(int slot) {
+  Object* obj = ActiveObject();
+  if (!obj || slot <= 0 || slot >= obj->MaterialCount()) return false;
+  const DocumentState before = state;
+  obj->extraMaterials.erase(obj->extraMaterials.begin() + (slot - 1));
+  Mesh& mesh = obj->mesh;
+  if (mesh.faceMaterial.size() == mesh.faces.size()) {
+    for (uint16_t& m : mesh.faceMaterial) {
+      if (m == slot) m = 0;
+      else if (m > slot) m = static_cast<uint16_t>(m - 1);
+    }
+  }
+  obj->activeMaterialSlot = ClampInt(obj->activeMaterialSlot, 0, obj->MaterialCount() - 1);
+  PushUndo(before, "Remover material");
+  return true;
+}
+
+bool Document::SetMaterialSlot(int slot, const Material& value) {
+  Object* obj = ActiveObject();
+  if (!obj || slot < 0 || slot >= obj->MaterialCount()) return false;
+  const DocumentState before = state;
+  Material next = value;
+  next.color = {Clamp(next.color.x, 0.0f, 1.0f), Clamp(next.color.y, 0.0f, 1.0f), Clamp(next.color.z, 0.0f, 1.0f)};
+  next.roughness = Clamp(next.roughness, 0.0f, 1.0f);
+  next.metalness = Clamp(next.metalness, 0.0f, 1.0f);
+  next.emissive = {Clamp(next.emissive.x, 0.0f, 1.0f), Clamp(next.emissive.y, 0.0f, 1.0f),
+                   Clamp(next.emissive.z, 0.0f, 1.0f)};
+  next.emissionStrength = Clamp(next.emissionStrength, 0.0f, 20.0f);
+  next.opacity = Clamp(next.opacity, 0.0f, 1.0f);
+  obj->MaterialSlot(slot) = next;
+  PushUndo(before, "Material");
+  return true;
+}
+
+bool Document::AssignMaterialSlot(int slot, bool selectedFacesOnly) {
+  Object* obj = ActiveObject();
+  if (!obj || slot < 0 || slot >= obj->MaterialCount()) return false;
+  Mesh& mesh = obj->mesh;
+  if (mesh.faces.empty()) return false;
+  const DocumentState before = state;
+  if (mesh.faceMaterial.size() != mesh.faces.size()) mesh.faceMaterial.assign(mesh.faces.size(), 0);
+  bool any = false;
+  if (selectedFacesOnly && state.mode == SelectionMode::Face && state.sel.faces.size() == mesh.faces.size()) {
+    for (size_t f = 0; f < mesh.faces.size(); ++f) {
+      if (state.sel.faces[f]) {
+        mesh.faceMaterial[f] = static_cast<uint16_t>(slot);
+        any = true;
+      }
+    }
+  }
+  if (!any) {
+    std::fill(mesh.faceMaterial.begin(), mesh.faceMaterial.end(), static_cast<uint16_t>(slot));
+  }
+  obj->activeMaterialSlot = slot;
+  PushUndo(before, "Atribuir material");
+  return true;
+}
+
+bool Document::SetActiveMaterialSlot(int slot) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  slot = ClampInt(slot, 0, obj->MaterialCount() - 1);
+  if (obj->activeMaterialSlot == slot) return true;
+  obj->activeMaterialSlot = slot;
+  return true;
+}
+
+int Document::AddImageAsset(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes) {
+  ImageAsset asset;
+  asset.name = name;
+  asset.mime = mime;
+  asset.bytes = std::move(bytes);
+  state.images.push_back(std::move(asset));
+  return static_cast<int>(state.images.size()) - 1;
+}
+
+bool Document::SetSelectedEdgesMark(uint8_t flag, bool enabled) {
+  Object* obj = ActiveObject();
+  if (!obj || state.sel.edges.empty()) return false;
+  const DocumentState before = state;
+  bool changed = false;
+  for (uint64_t key : state.sel.edges) {
+    EdgeAttribute attr;
+    if (const EdgeAttribute* existing = FindEdgeAttribute(obj->mesh, key)) attr = *existing;
+    attr.key = key;
+    const uint8_t next = enabled ? static_cast<uint8_t>(attr.flags | flag) : static_cast<uint8_t>(attr.flags & ~flag);
+    if (next != attr.flags) {
+      attr.flags = next;
+      SetEdgeAttribute(obj->mesh, key, attr);
+      changed = true;
+    }
+  }
+  if (changed) PushUndo(before, "Marcar aresta");
+  return changed;
+}
+
+bool Document::SetSelectedEdgesCrease(float crease) {
+  Object* obj = ActiveObject();
+  if (!obj || state.sel.edges.empty()) return false;
+  const DocumentState before = state;
+  bool changed = false;
+  crease = Clamp(crease, 0.0f, 1.0f);
+  for (uint64_t key : state.sel.edges) {
+    EdgeAttribute attr;
+    if (const EdgeAttribute* existing = FindEdgeAttribute(obj->mesh, key)) attr = *existing;
+    attr.key = key;
+    if (std::fabs(attr.crease - crease) > 1.0e-6f) {
+      attr.crease = crease;
+      SetEdgeAttribute(obj->mesh, key, attr);
+      changed = true;
+    }
+  }
+  if (changed) PushUndo(before, "Crease da aresta");
+  return changed;
+}
+
+bool Document::SetSelectedEdgesBevelWeight(float weight) {
+  Object* obj = ActiveObject();
+  if (!obj || state.sel.edges.empty()) return false;
+  const DocumentState before = state;
+  bool changed = false;
+  weight = Clamp(weight, 0.0f, 1.0f);
+  for (uint64_t key : state.sel.edges) {
+    EdgeAttribute attr;
+    if (const EdgeAttribute* existing = FindEdgeAttribute(obj->mesh, key)) attr = *existing;
+    attr.key = key;
+    if (std::fabs(attr.bevelWeight - weight) > 1.0e-6f) {
+      attr.bevelWeight = weight;
+      SetEdgeAttribute(obj->mesh, key, attr);
+      changed = true;
+    }
+  }
+  if (changed) PushUndo(before, "Peso de bisel");
+  return changed;
+}
+
+bool Document::ClearSelectedEdgeMarks() {
+  Object* obj = ActiveObject();
+  if (!obj || state.sel.edges.empty()) return false;
+  const DocumentState before = state;
+  bool changed = false;
+  for (uint64_t key : state.sel.edges) {
+    if (FindEdgeAttribute(obj->mesh, key)) {
+      RemoveEdgeAttribute(obj->mesh, key);
+      changed = true;
+    }
+  }
+  if (changed) PushUndo(before, "Limpar marcas");
+  return changed;
+}
+
+int Document::AddActiveVertexGroup(const std::string& name) {
+  Object* obj = ActiveObject();
+  if (!obj) return -1;
+  std::string clean = name;
+  while (!clean.empty() && (clean.front() == ' ' || clean.front() == '\t')) clean.erase(clean.begin());
+  while (!clean.empty() && (clean.back() == ' ' || clean.back() == '\t')) clean.pop_back();
+  if (clean.empty()) clean = "Grupo";
+  const DocumentState before = state;
+  const int index = AddVertexGroup(obj->mesh, clean);
+  PushUndo(before, "Adicionar grupo de vértices");
+  return index;
+}
+
+bool Document::AssignSelectionToVertexGroup(int group, float weight) {
+  Object* obj = ActiveObject();
+  if (!obj || group < 0 || group >= static_cast<int>(obj->mesh.vertexGroups.size())) return false;
+  std::vector<int> verts = SelectedVertexIndices();
+  if (verts.empty()) return false;
+  const DocumentState before = state;
+  for (int v : verts) SetVertexWeight(obj->mesh, group, v, weight);
+  PushUndo(before, "Pintar peso de grupo");
+  return true;
+}
+
+bool Document::FillActiveCornerColor(float r, float g, float b, float a) {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.faces.empty()) return false;
+  const DocumentState before = state;
+  FillCornerColor(obj->mesh, {Clamp(r, 0.0f, 1.0f), Clamp(g, 0.0f, 1.0f), Clamp(b, 0.0f, 1.0f), Clamp(a, 0.0f, 1.0f)});
+  PushUndo(before, "Cor por canto");
+  return true;
+}
+
+const Mesh* Document::EvaluatedMesh(int index) const {
+  if (index < 0 || index >= static_cast<int>(state.objects.size())) return nullptr;
+  const Object& obj = state.objects[static_cast<size_t>(index)];
+  if (!obj.HasEnabledModifiers()) return &obj.mesh;
+  if (evalCache.size() < state.objects.size()) evalCache.resize(state.objects.size());
+  EvalCacheEntry& entry = evalCache[static_cast<size_t>(index)];
+  uint64_t sig = 1469598103934665603ull;
+  auto mix = [&](uint64_t value) { sig = (sig ^ value) * 1099511628211ull; };
+  mix(static_cast<uint64_t>(index) + 1);
+  for (const Modifier& m : obj.modifiers) {
+    mix(static_cast<uint64_t>(m.type));
+    mix(m.enabled ? 1ull : 0ull);
+    for (float p : m.params) {
+      uint32_t bits = 0;
+      std::memcpy(&bits, &p, sizeof(bits));
+      mix(bits);
+    }
+  }
+  if (entry.valid && entry.epoch == evalEpoch && entry.signature == sig) return &entry.mesh;
+  entry.mesh = EvaluateObject(obj, &state.objects);
+  entry.valid = true;
+  entry.epoch = evalEpoch;
+  entry.signature = sig;
+  return &entry.mesh;
+}
+
+void Document::InvalidateEvaluation() {
+  ++evalEpoch;
+  for (EvalCacheEntry& entry : evalCache) entry.valid = false;
+}
+
+bool Document::CheckMemoryBudget(size_t extraBytes, const char* what) {
+  if (memoryBudget == 0) return true;
+  const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
+                        surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
+                        pointVertices.capacity() * sizeof(float);
+  if (extraBytes > SIZE_MAX - current || current + extraBytes > memoryBudget) {
+    const unsigned long long mbBudget = static_cast<unsigned long long>(memoryBudget / (1024ull * 1024ull));
+    lastError = std::string("Memória insuficiente para ") + (what ? what : "a operação") + " (or\u00e7amento de " +
+                std::to_string(mbBudget) + " MB)";
+    return false;
+  }
+  return true;
+}
+
 int Document::AddLight(int type) {
   const DocumentState before = state;
   Light light;
@@ -1567,7 +2007,7 @@ int Document::PickObjectIndex(float x, float y) const {
   int best = -1;
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& obj = state.objects[oi];
-    if (!obj.visible) continue;
+    if (!ObjectIsVisible(oi)) continue;
     const Mesh eval = EvaluateObject(obj, &state.objects);
     for (int f = 0; f < eval.FaceCount(); ++f) {
       const auto tris = TriangulateFace(eval, f);
@@ -1664,7 +2104,7 @@ bool Document::BoxSelect(float x0, float y0, float x1, float y1, int op) {
   if (state.mode == SelectionMode::Object) {
     if (op == 2) return false;
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
-      if (state.objects[i].visible && inside(state.objects[i].position)) {
+      if (ObjectIsVisible(i) && inside(state.objects[i].position)) {
         state.active = i;
         state.sel.Resize(state.objects[i].mesh);
         return true;
@@ -2024,11 +2464,11 @@ bool Document::SeparateSelection() {
 }
 
 bool Document::JoinVisibleObjects() {
-  if (!ActiveObject() || !ActiveObject()->visible) return false;
+  if (!ActiveVisible()) return false;
   std::vector<int> others;
   for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
     if (i == state.active) continue;
-    if (state.objects[i].visible && !state.objects[i].mesh.Empty()) others.push_back(i);
+    if (ObjectIsVisible(i) && !state.objects[i].mesh.Empty()) others.push_back(i);
   }
   if (others.empty()) return false;
   std::vector<Mesh> evaluated;
@@ -2244,6 +2684,13 @@ void Document::ClearSculptStroke() {
   sculptBase = DocumentState{};
   sculptGrabBase.clear();
   sculptGrabBase.shrink_to_fit();
+  sculptGrabTouched.clear();
+  sculptGrabTouched.shrink_to_fit();
+  sculptAccelReady = false;
+  sculptAccel.valid = false;
+  sculptPatchValid = false;
+  surfacePatchMeta.clear();
+  surfacePatchData.clear();
 }
 
 void Document::SetSculptMode(bool on) {
@@ -2253,11 +2700,105 @@ void Document::SetSculptMode(bool on) {
   sculptCursorVisible = false;
 }
 
+void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
+  surfacePatchMeta.clear();
+  surfacePatchData.clear();
+  sculptPatchValid = false;
+  if (!sculptSurfaceActive || movedVerts.empty()) return;
+  Object* obj = ActiveObject();
+  if (!obj) return;
+  const Mesh& mesh = obj->mesh;
+  const int vertexCount = mesh.VertexCount();
+  if (!sculptAccel.valid || static_cast<int>(sculptAccel.faceStart.size()) != vertexCount + 1) return;
+  if (static_cast<int>(sculptSlotOfVertex.size()) != vertexCount) return;
+  if (++sculptMarkStamp == 0) {
+    std::fill(sculptMovedMark.begin(), sculptMovedMark.end(), 0u);
+    std::fill(sculptAffectedMark.begin(), sculptAffectedMark.end(), 0u);
+    sculptMarkStamp = 1;
+  }
+  if (static_cast<int>(sculptMovedMark.size()) < vertexCount) {
+    sculptMovedMark.assign(static_cast<size_t>(vertexCount), 0u);
+    sculptAffectedMark.assign(static_cast<size_t>(vertexCount), 0u);
+  }
+  const uint32_t stamp = sculptMarkStamp;
+  sculptAffectedScratch.clear();
+  for (int v : movedVerts) {
+    if (v < 0 || v >= vertexCount) continue;
+    if (sculptMovedMark[static_cast<size_t>(v)] != stamp) {
+      sculptMovedMark[static_cast<size_t>(v)] = stamp;
+      sculptAffectedMark[static_cast<size_t>(v)] = stamp;
+      sculptAffectedScratch.push_back(v);
+    }
+    for (int i = sculptAccel.faceStart[static_cast<size_t>(v)];
+         i < sculptAccel.faceStart[static_cast<size_t>(v) + 1]; ++i) {
+      const int f = sculptAccel.vertFaces[static_cast<size_t>(i)];
+      if (f < 0 || f >= mesh.FaceCount()) continue;
+      for (int u : mesh.faces[static_cast<size_t>(f)].v) {
+        if (u < 0 || u >= vertexCount) continue;
+        if (sculptAffectedMark[static_cast<size_t>(u)] != stamp) {
+          sculptAffectedMark[static_cast<size_t>(u)] = stamp;
+          sculptAffectedScratch.push_back(u);
+        }
+      }
+    }
+  }
+  sculptSlotsScratch.clear();
+  for (int v : sculptAffectedScratch) {
+    const int slot = sculptSlotOfVertex[static_cast<size_t>(v)];
+    if (slot < 0) continue;
+    const size_t base = static_cast<size_t>(slot) * static_cast<size_t>(kSurfaceFloats);
+    if (base + static_cast<size_t>(kSurfaceFloats) > surfaceVertices.size()) continue;
+    if (sculptMovedMark[static_cast<size_t>(v)] == stamp) {
+      const Vec4 wp = Mat4MulVec4(sculptSurfaceWorld, {mesh.positions[static_cast<size_t>(v)].x,
+                                                       mesh.positions[static_cast<size_t>(v)].y,
+                                                       mesh.positions[static_cast<size_t>(v)].z, 1.0f});
+      surfaceVertices[base + 0] = wp.x;
+      surfaceVertices[base + 1] = wp.y;
+      surfaceVertices[base + 2] = wp.z;
+    }
+    const Vec3 localNormal = LocalVertexNormal(mesh, sculptAccel, v);
+    const Vec3 worldNormal = TransformNormalAffine(sculptSurfaceWorld, localNormal);
+    surfaceVertices[base + 3] = worldNormal.x;
+    surfaceVertices[base + 4] = worldNormal.y;
+    surfaceVertices[base + 5] = worldNormal.z;
+    sculptSlotsScratch.push_back(slot);
+  }
+  if (sculptSlotsScratch.empty()) return;
+  std::sort(sculptSlotsScratch.begin(), sculptSlotsScratch.end());
+  sculptSlotsScratch.erase(std::unique(sculptSlotsScratch.begin(), sculptSlotsScratch.end()), sculptSlotsScratch.end());
+  size_t i = 0;
+  while (i < sculptSlotsScratch.size()) {
+    const int runStart = sculptSlotsScratch[i];
+    int runEnd = runStart + 1;
+    size_t j = i + 1;
+    while (j < sculptSlotsScratch.size() && sculptSlotsScratch[j] == runEnd) {
+      ++runEnd;
+      ++j;
+    }
+    const size_t firstFloat = static_cast<size_t>(runStart) * static_cast<size_t>(kSurfaceFloats);
+    const size_t floatCount = static_cast<size_t>(runEnd - runStart) * static_cast<size_t>(kSurfaceFloats);
+    const uint32_t vboOffset = static_cast<uint32_t>(firstFloat * sizeof(float));
+    const uint32_t byteLength = static_cast<uint32_t>(floatCount * sizeof(float));
+    const uint32_t dataOffset = static_cast<uint32_t>(surfacePatchData.size() * sizeof(float));
+    surfacePatchData.insert(surfacePatchData.end(), surfaceVertices.begin() + firstFloat,
+                            surfaceVertices.begin() + firstFloat + floatCount);
+    surfacePatchMeta.push_back(vboOffset);
+    surfacePatchMeta.push_back(byteLength);
+    surfacePatchMeta.push_back(dataOffset);
+    i = j;
+  }
+  sculptPatchValid = !surfacePatchMeta.empty();
+}
+
 bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoint, Vec3* worldPoint,
                           Vec3* localNormal, float* worldPerPixel) const {
   Vec3 origin;
   Vec3 dir;
   if (!MakeRay(x, y, &origin, &dir)) return false;
+  if (!sculptAccel.valid || sculptAccel.faceStart.size() != object.mesh.positions.size() + 1) {
+    BuildSculptAccel(object.mesh, sculptAccel);
+    sculptAccelReady = true;
+  }
   const Quat inv{-object.rotation.x, -object.rotation.y, -object.rotation.z, object.rotation.w};
   auto safeScale = [](float v) { return std::fabs(v) > 1.0e-5f ? v : (v < 0.0f ? -1.0e-5f : 1.0e-5f); };
   const Vec3 scale{safeScale(object.scale.x), safeScale(object.scale.y), safeScale(object.scale.z)};
@@ -2265,22 +2806,9 @@ bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoi
   const Vec3 rd = QuatRotate(inv, dir);
   const Vec3 lo{ro.x / scale.x, ro.y / scale.y, ro.z / scale.z};
   const Vec3 ld{rd.x / scale.x, rd.y / scale.y, rd.z / scale.z};
-  float bestT = std::numeric_limits<float>::infinity();
+  float bestT = 0.0f;
   int bestFace = -1;
-  for (int f = 0; f < object.mesh.FaceCount(); ++f) {
-    const auto tris = TriangulateFace(object.mesh, f);
-    for (const auto& tri : tris) {
-      const Vec3& a = object.mesh.positions[tri[0]];
-      const Vec3& b = object.mesh.positions[tri[1]];
-      const Vec3& c = object.mesh.positions[tri[2]];
-      float t = 0.0f;
-      if (RayTriangle(lo, ld, a, b, c, &t) && t < bestT) {
-        bestT = t;
-        bestFace = f;
-      }
-    }
-  }
-  if (bestFace < 0) return false;
+  if (!RaycastSculptBvh(object.mesh, sculptAccel, lo, ld, &bestT, &bestFace)) return false;
   const Vec3 lp = lo + ld * bestT;
   const Vec3 wp = WorldPoint(object, lp);
   if (localPoint) *localPoint = lp;
@@ -2297,7 +2825,7 @@ bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoi
 bool Document::ApplySculptDab(bool first, float x, float y, int brush, float radiusPx, float strength,
                               bool subtract, bool symmetryX) {
   Object* obj = ActiveObject();
-  if (!obj || !obj->visible) return false;
+  if (!obj || !ObjectIsVisible(state.active)) return false;
   Vec3 lp;
   Vec3 wp;
   Vec3 ln;
@@ -2329,20 +2857,29 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
       sculptGrabDownX = x;
       sculptGrabDownY = y;
       sculptGrabBase = obj->mesh.positions;
+      sculptGrabTouched.clear();
     }
     UpdateSculptGrab(x, y, symmetryX);
     return true;
   }
 
-  bool moved = ApplySculptBrush(obj->mesh, brush, lp, ln, radiusLocal, strength, subtract);
+  surfacePatchMeta.clear();
+  surfacePatchData.clear();
+  sculptPatchValid = false;
+  sculptMovedScratch.clear();
+  bool moved = ApplySculptBrushLocal(obj->mesh, sculptAccel, brush, lp, ln, radiusLocal, strength, subtract,
+                                     &sculptMovedScratch);
   if (symmetryX) {
     const Vec3 mirroredCenter{-lp.x, lp.y, lp.z};
     const Vec3 mirroredNormal{-ln.x, ln.y, ln.z};
-    if (ApplySculptBrush(obj->mesh, brush, mirroredCenter, mirroredNormal, radiusLocal, strength, subtract)) {
+    if (ApplySculptBrushLocal(obj->mesh, sculptAccel, brush, mirroredCenter, mirroredNormal, radiusLocal, strength,
+                              subtract, &sculptMovedScratch)) {
       moved = true;
     }
   }
   if (moved) {
+    RefitSculptAccel(obj->mesh, sculptAccel, sculptMovedScratch);
+    RefreshSculptSurface(sculptMovedScratch);
     sculptStrokeChanged = true;
     ++revision;
   }
@@ -2353,10 +2890,27 @@ void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
   Object* obj = ActiveObject();
   if (!obj || !sculptGrab) return;
   if (sculptGrabBase.size() != obj->mesh.positions.size()) return;
+  surfacePatchMeta.clear();
+  surfacePatchData.clear();
+  sculptPatchValid = false;
+  sculptMovedScratch.clear();
+  // Reset vertices touched by the previous drag step before applying the new delta.
+  for (int v : sculptGrabTouched) {
+    if (v >= 0 && v < obj->mesh.VertexCount() && v < static_cast<int>(sculptGrabBase.size())) {
+      obj->mesh.positions[static_cast<size_t>(v)] = sculptGrabBase[static_cast<size_t>(v)];
+      sculptMovedScratch.push_back(v);
+    }
+  }
+  sculptGrabTouched.clear();
   const float dx = x - sculptGrabDownX;
   const float dy = y - sculptGrabDownY;
   if (std::fabs(dx) < 1.0e-5f && std::fabs(dy) < 1.0e-5f) {
-    obj->mesh.positions = sculptGrabBase;
+    if (!sculptMovedScratch.empty()) {
+      RefitSculptAccel(obj->mesh, sculptAccel, sculptMovedScratch);
+      RefreshSculptSurface(sculptMovedScratch);
+    }
+    sculptCursorWorld = sculptGrabWorldAnchor;
+    sculptCursorVisible = true;
     return;
   }
   const Vec3 worldDelta =
@@ -2368,30 +2922,15 @@ void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
   const Vec3 localDelta{rd.x / scale.x, rd.y / scale.y, rd.z / scale.z};
   const Vec3 mirroredDelta{-localDelta.x, localDelta.y, localDelta.z};
   const Vec3 mirrorAnchor{-sculptGrabAnchor.x, sculptGrabAnchor.y, sculptGrabAnchor.z};
-  const float r = sculptGrabRadius;
-  bool moved = false;
-  for (int v = 0; v < obj->mesh.VertexCount(); ++v) {
-    const Vec3& base = sculptGrabBase[v];
-    const float d = Length(base - sculptGrabAnchor);
-    const float d2 = symmetryX ? Length(base - mirrorAnchor) : r;
-    float w = 0.0f;
-    if (d < r) {
-      const float t = 1.0f - (d / r) * (d / r);
-      w = t * t;
-    }
-    float wm = 0.0f;
-    if (symmetryX && d2 < r) {
-      const float t = 1.0f - (d2 / r) * (d2 / r);
-      wm = t * t;
-    }
-    if (w > 0.0f || wm > 0.0f) {
-      obj->mesh.positions[v] = base + localDelta * w + mirroredDelta * wm;
-      moved = true;
-    } else {
-      obj->mesh.positions[v] = base;
-    }
-  }
-  if (moved) {
+  ApplySculptGrabLocal(obj->mesh, sculptAccel, sculptGrabBase, sculptGrabAnchor, mirrorAnchor, sculptGrabRadius,
+                       localDelta, mirroredDelta, symmetryX, &sculptMovedScratch);
+  std::sort(sculptMovedScratch.begin(), sculptMovedScratch.end());
+  sculptMovedScratch.erase(std::unique(sculptMovedScratch.begin(), sculptMovedScratch.end()),
+                           sculptMovedScratch.end());
+  sculptGrabTouched = sculptMovedScratch;
+  if (!sculptMovedScratch.empty()) {
+    RefitSculptAccel(obj->mesh, sculptAccel, sculptMovedScratch);
+    RefreshSculptSurface(sculptMovedScratch);
     sculptStrokeChanged = true;
     ++revision;
   }
@@ -2403,7 +2942,11 @@ bool Document::BeginSculptStroke(float x, float y, int brush, float radiusPx, fl
                                  bool symmetryX) {
   if (!sculptMode) return false;
   if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj) return false;
   sculptStrokeChanged = false;
+  BuildSculptAccel(obj->mesh, sculptAccel);
+  sculptAccelReady = true;
   if (!ApplySculptDab(true, x, y, brush, radiusPx, strength, subtract, symmetryX)) {
     sculptStrokeActive = false;
     return false;
@@ -2459,10 +3002,10 @@ bool Document::SculptSubdivide() {
   if (sculptStrokeActive) EndSculptStroke(true);
   Object* obj = ActiveObject();
   if (!obj || obj->mesh.Empty()) return false;
-  if (obj->mesh.FaceCount() > 400000) {
-    lastError = "Malha grande demais para subdividir de uma vez";
-    return false;
-  }
+  const size_t faces = static_cast<size_t>(obj->mesh.FaceCount());
+  const size_t verts = static_cast<size_t>(obj->mesh.VertexCount());
+  const size_t estimatedExtra = (faces * 4 + verts * 2) * (sizeof(Vec3) + 64) + faces * 64;
+  if (!CheckMemoryBudget(estimatedExtra, "subdividir a malha")) return false;
   const DocumentState before = state;
   Mesh next = CatmullClark(obj->mesh, 1);
   if (next.Empty() || next.FaceCount() <= obj->mesh.FaceCount()) return false;
@@ -2811,43 +3354,55 @@ int Document::CountTriangles(const Mesh& mesh) const {
 void Document::BuildSurface() {
   surfaceVertices.clear();
   surfaceIndices.clear();
+  surfaceGroups.clear();
+  surfacePatchMeta.clear();
+  surfacePatchData.clear();
+  sculptPatchValid = false;
+  sculptSurfaceActive = false;
+  sculptSlotOfVertex.clear();
   const float cosLimit = std::cos(40.0f * kPi / 180.0f);
   const Vec3 accent{1.0f, 0.45f, 0.12f};
-  size_t totalCorners = 0;
   size_t totalTris = 0;
-  for (const Object& object : state.objects) {
-    if (!object.visible) continue;
-    for (const Face& face : object.mesh.faces) {
+  for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
+    if (!ObjectIsVisible(oi)) continue;
+    const Mesh* eval = EvaluatedMesh(oi);
+    if (!eval) continue;
+    for (const Face& face : eval->faces) {
       const size_t n = face.v.size();
-      if (n < 3) continue;
-      totalCorners += n;
-      totalTris += n - 2;
+      if (n >= 3) totalTris += n - 2;
     }
   }
-  // Vertices are not over-reserved: shared smooth vertices use far fewer entries than corners,
-  // so the vector grows to the real size instead of reserving for the flat worst case.
   surfaceIndices.reserve(totalTris * 3);
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
-    const Object& object = state.objects[oi];
-    if (!object.visible) continue;
-    Mesh evalStorage;
-    const Mesh* evalPtr = &object.mesh;
-    if (object.HasEnabledModifiers()) {
-      evalStorage = EvaluateObject(object, &state.objects);
-      evalPtr = &evalStorage;
-    }
+    const Object& object = state.objects[static_cast<size_t>(oi)];
+    if (!ObjectIsVisible(oi)) continue;
+    const Mesh* evalPtr = EvaluatedMesh(oi);
+    if (!evalPtr) continue;
     const Mesh& eval = *evalPtr;
     const int faceCount = eval.FaceCount();
     const int vertCount = eval.VertexCount();
     if (faceCount == 0 || vertCount == 0) continue;
-    const float objectCosLimit = object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit);
-    const bool smoothAllowed = object.shading != 0;
-    std::vector<Vec3> faceNormals(faceCount);
-    std::vector<Vec3> vertexNormals(vertCount, Vec3{0.0f, 0.0f, 0.0f});
+    const Mat4 worldM = ObjectWorldMatrix(object, state.objects);
+    auto worldPoint = [&](const Vec3& p) -> Vec3 {
+      const Vec4 w = Mat4MulVec4(worldM, {p.x, p.y, p.z, 1.0f});
+      return {w.x, w.y, w.z};
+    };
+    const int slots = object.MaterialCount();
+    const bool hasUV = eval.cornerUV.size() == eval.CornerCount();
+    const bool hasColor = eval.cornerColor.size() == eval.CornerCount();
+    // Fast sculpt buffer: one shared smooth vertex per mesh vertex so dabs can
+    // patch individual slots instead of rebuilding the whole surface.
+    const bool fastSculpt = sculptMode && oi == state.active && !object.HasEnabledModifiers() && slots == 1 &&
+                            !hasUV && !hasColor && eval.positions.data() == object.mesh.positions.data();
+    const float objectCosLimit = fastSculpt ? -1.0f
+                                            : (object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit));
+    const bool smoothAllowed = fastSculpt || object.shading != 0;
+    std::vector<Vec3> faceNormals(static_cast<size_t>(faceCount));
+    std::vector<Vec3> vertexNormals(static_cast<size_t>(vertCount), Vec3{0.0f, 0.0f, 0.0f});
     for (int f = 0; f < faceCount; ++f) {
-      faceNormals[f] = FaceNormal(eval, f);
-      for (int v : eval.faces[f].v) {
-        if (v >= 0 && v < vertCount) vertexNormals[v] += faceNormals[f];
+      faceNormals[static_cast<size_t>(f)] = FaceNormal(eval, f);
+      for (int v : eval.faces[static_cast<size_t>(f)].v) {
+        if (v >= 0 && v < vertCount) vertexNormals[static_cast<size_t>(v)] += faceNormals[static_cast<size_t>(f)];
       }
     }
     for (Vec3& n : vertexNormals) {
@@ -2856,14 +3411,29 @@ void Document::BuildSurface() {
     }
     const bool tintFaces = !sculptMode && oi == state.active && state.mode == SelectionMode::Face &&
                            !object.HasEnabledModifiers();
-    // Shared smooth vertices keep the render buffer close to the mesh vertex count
-    // instead of emitting one vertex per corner, which keeps heavy imports small.
-    std::vector<int> smoothPlain(vertCount, -1);
-    std::vector<int> smoothSelected(vertCount, -1);
-    auto emitVertex = [&](const Vec3& localPos, const Vec3& localNormal, const Vec3& color) -> int {
-      const int index = static_cast<int>(surfaceVertices.size() / 11);
-      const Vec3 wp = WorldPoint(object, localPos);
-      const Vec3 wn = WorldNormal(object, localNormal);
+    std::vector<size_t> cornerStart;
+    if (hasUV || hasColor) {
+      cornerStart.resize(static_cast<size_t>(faceCount) + 1, 0);
+      for (int f = 0; f < faceCount; ++f) {
+        cornerStart[static_cast<size_t>(f) + 1] =
+            cornerStart[static_cast<size_t>(f)] + eval.faces[static_cast<size_t>(f)].v.size();
+      }
+    }
+    // Shared smooth vertices keep the render buffer close to the mesh vertex count.
+    // When UVs or corner colors vary per corner, sharing is keyed by those values too.
+    const bool valueShare = hasUV || hasColor;
+    std::vector<int> smoothPlain;
+    std::vector<int> smoothSelected;
+    std::unordered_map<uint64_t, int> smoothMap;
+    if (!valueShare) {
+      smoothPlain.assign(static_cast<size_t>(vertCount) * static_cast<size_t>(slots), -1);
+      if (tintFaces) smoothSelected.assign(static_cast<size_t>(vertCount) * static_cast<size_t>(slots), -1);
+    }
+    auto emitVertex = [&](const Vec3& localPos, const Vec3& localNormal, const Vec4& color, float rough, float metal,
+                          const Vec3& emissive, const Vec2& uv) -> int {
+      const int index = static_cast<int>(surfaceVertices.size() / static_cast<size_t>(kSurfaceFloats));
+      const Vec3 wp = worldPoint(localPos);
+      const Vec3 wn = TransformNormalAffine(worldM, localNormal);
       surfaceVertices.push_back(wp.x);
       surfaceVertices.push_back(wp.y);
       surfaceVertices.push_back(wp.z);
@@ -2873,81 +3443,151 @@ void Document::BuildSurface() {
       surfaceVertices.push_back(color.x);
       surfaceVertices.push_back(color.y);
       surfaceVertices.push_back(color.z);
-      surfaceVertices.push_back(object.material.roughness);
-      surfaceVertices.push_back(object.material.metalness);
+      surfaceVertices.push_back(color.w);
+      surfaceVertices.push_back(uv.x);
+      surfaceVertices.push_back(uv.y);
+      surfaceVertices.push_back(rough);
+      surfaceVertices.push_back(metal);
+      surfaceVertices.push_back(emissive.x);
+      surfaceVertices.push_back(emissive.y);
+      surfaceVertices.push_back(emissive.z);
       return index;
     };
-    for (int f = 0; f < faceCount; ++f) {
-      const Face& face = eval.faces[f];
-      const int n = static_cast<int>(face.v.size());
-      if (n < 3) continue;
-      const bool faceSelected =
-          tintFaces && f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f] != 0;
-      const Vec3 color = faceSelected ? Lerp(object.material.color, accent, 0.55f) : object.material.color;
-      const Vec3& fn = faceNormals[f];
-      const int baseVertex = static_cast<int>(surfaceVertices.size() / 11);
-      std::vector<int> localCorner(n);
-      for (int i = 0; i < n; ++i) {
-        const int v = face.v[i];
-        int surfaceIndex = -1;
-        if (smoothAllowed && v >= 0 && v < vertCount) {
-          const Vec3& vn = vertexNormals[v];
-          if (LengthSq(vn) > 0.5f && Dot(fn, vn) >= objectCosLimit) {
-            int& slot = faceSelected ? smoothSelected[v] : smoothPlain[v];
-            if (slot < 0) slot = emitVertex(eval.positions[v], vn, color);
-            surfaceIndex = slot;
-          }
-        }
-        if (surfaceIndex < 0) surfaceIndex = emitVertex(eval.positions[v], fn, color);
-        localCorner[i] = surfaceIndex - baseVertex;
-      }
-      auto pushTri = [&](int a, int b, int c) {
-        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[a]));
-        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[b]));
-        surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[c]));
-      };
-      if (n == 3) {
-        pushTri(0, 1, 2);
-      } else if (n == 4) {
-        bool convex = true;
-        for (int i = 0; i < 4 && convex; ++i) {
-          const Vec3& a = eval.positions[face.v[i]];
-          const Vec3& b = eval.positions[face.v[(i + 1) % 4]];
-          const Vec3& c = eval.positions[face.v[(i + 2) % 4]];
-          if (Dot(Cross(b - a, c - b), fn) <= 0.0f) convex = false;
-        }
-        if (convex) {
-          pushTri(0, 1, 2);
-          pushTri(0, 2, 3);
-        } else {
-          for (const auto& tri : TriangulateFace(eval, f)) {
-            int corner[3] = {-1, -1, -1};
-            for (int k = 0; k < 3; ++k) {
-              for (int i = 0; i < n; ++i) {
-                if (face.v[i] == tri[k]) {
-                  corner[k] = i;
-                  break;
+    for (int slot = 0; slot < slots; ++slot) {
+      const Material& material = object.MaterialSlot(slot);
+      const int image = (material.baseColorImage >= 0 && material.baseColorImage < static_cast<int>(state.images.size()))
+                            ? material.baseColorImage
+                            : -1;
+      const Vec3 emissive = material.emissive * material.emissionStrength;
+      const size_t groupStart = surfaceIndices.size();
+      for (int f = 0; f < faceCount; ++f) {
+        if (static_cast<int>(FaceMaterialAt(eval, f)) != slot) continue;
+        const Face& face = eval.faces[static_cast<size_t>(f)];
+        const int n = static_cast<int>(face.v.size());
+        if (n < 3) continue;
+        const bool faceSelected =
+            tintFaces && f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f] != 0;
+        const Vec3& fn = faceNormals[static_cast<size_t>(f)];
+        const size_t cornerBase = cornerStart.empty() ? 0 : cornerStart[static_cast<size_t>(f)];
+        const int baseVertex = static_cast<int>(surfaceVertices.size() / static_cast<size_t>(kSurfaceFloats));
+        std::vector<int> localCorner(static_cast<size_t>(n));
+        for (int i = 0; i < n; ++i) {
+          const int v = face.v[static_cast<size_t>(i)];
+          Vec3 baseColor = hasColor ? Vec3{eval.cornerColor[cornerBase + i].x, eval.cornerColor[cornerBase + i].y,
+                                           eval.cornerColor[cornerBase + i].z}
+                                    : material.color;
+          float alpha = material.opacity;
+          if (hasColor) alpha *= Clamp(eval.cornerColor[cornerBase + i].w, 0.0f, 1.0f);
+          const Vec3 color = faceSelected ? Lerp(baseColor, accent, 0.55f) : baseColor;
+          const Vec4 rgba{color.x, color.y, color.z, alpha};
+          const Vec2 uv = hasUV ? eval.cornerUV[cornerBase + i] : Vec2{0.0f, 0.0f};
+          int surfaceIndex = -1;
+          if (smoothAllowed && v >= 0 && v < vertCount) {
+            const Vec3& vn = vertexNormals[static_cast<size_t>(v)];
+            if (LengthSq(vn) > 0.5f && Dot(fn, vn) >= objectCosLimit) {
+              if (valueShare) {
+                uint64_t key = static_cast<uint64_t>(v) * 1315423911ull + static_cast<uint64_t>(slot + 1) * 2654435761ull;
+                auto mixKey = [&](float value) {
+                  uint32_t bits = 0;
+                  std::memcpy(&bits, &value, sizeof(bits));
+                  key ^= static_cast<uint64_t>(bits) + 0x9e3779b97f4a7c15ull + (key << 6) + (key >> 2);
+                };
+                if (faceSelected) mixKey(1.0f);
+                if (hasUV) { mixKey(uv.x); mixKey(uv.y); }
+                if (hasColor) { mixKey(rgba.x); mixKey(rgba.y); mixKey(rgba.z); mixKey(rgba.w); }
+                // Keep the exact vertex identity in the key so hash collisions between
+                // neighbouring vertices cannot reuse the wrong slot.
+                key ^= static_cast<uint64_t>(v) * 0x9e3779b97f4a7c15ull;
+                auto it = smoothMap.find(key);
+                if (it == smoothMap.end()) {
+                  const int slotIndex = emitVertex(eval.positions[static_cast<size_t>(v)], vn, rgba,
+                                                   material.roughness, material.metalness, emissive, uv);
+                  smoothMap.emplace(key, slotIndex);
+                  surfaceIndex = slotIndex;
+                } else {
+                  surfaceIndex = it->second;
                 }
+              } else {
+                std::vector<int>& table = faceSelected ? smoothSelected : smoothPlain;
+                const size_t key = static_cast<size_t>(slot) * static_cast<size_t>(vertCount) + static_cast<size_t>(v);
+                int& slotIndex = table[key];
+                if (slotIndex < 0) {
+                  slotIndex = emitVertex(eval.positions[static_cast<size_t>(v)], vn, rgba, material.roughness,
+                                         material.metalness, emissive, uv);
+                }
+                surfaceIndex = slotIndex;
               }
             }
-            if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) continue;
-            pushTri(corner[0], corner[1], corner[2]);
           }
+          if (surfaceIndex < 0) {
+            surfaceIndex = emitVertex(eval.positions[static_cast<size_t>(v)], fn, rgba, material.roughness,
+                                      material.metalness, emissive, uv);
+          }
+          localCorner[static_cast<size_t>(i)] = surfaceIndex - baseVertex;
         }
-      } else {
-        for (const auto& tri : TriangulateFace(eval, f)) {
+        auto pushTri = [&](int a, int b, int c) {
+          surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[static_cast<size_t>(a)]));
+          surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[static_cast<size_t>(b)]));
+          surfaceIndices.push_back(static_cast<uint32_t>(baseVertex + localCorner[static_cast<size_t>(c)]));
+        };
+        auto pushTriVerts = [&](int a, int b, int c) {
           int corner[3] = {-1, -1, -1};
+          const int values[3] = {a, b, c};
           for (int k = 0; k < 3; ++k) {
             for (int i = 0; i < n; ++i) {
-              if (face.v[i] == tri[k]) {
+              if (face.v[static_cast<size_t>(i)] == values[k]) {
                 corner[k] = i;
                 break;
               }
             }
           }
-          if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) continue;
+          if (corner[0] < 0 || corner[1] < 0 || corner[2] < 0) return;
           pushTri(corner[0], corner[1], corner[2]);
+        };
+        if (n == 3) {
+          pushTri(0, 1, 2);
+        } else if (n == 4) {
+          bool convex = true;
+          for (int i = 0; i < 4 && convex; ++i) {
+            const Vec3& a = eval.positions[static_cast<size_t>(face.v[static_cast<size_t>(i)])];
+            const Vec3& b = eval.positions[static_cast<size_t>(face.v[static_cast<size_t>((i + 1) % 4)])];
+            const Vec3& c = eval.positions[static_cast<size_t>(face.v[static_cast<size_t>((i + 2) % 4)])];
+            if (Dot(Cross(b - a, c - b), fn) <= 0.0f) convex = false;
+          }
+          if (convex) {
+            pushTri(0, 1, 2);
+            pushTri(0, 2, 3);
+          } else {
+            for (const auto& tri : TriangulateFace(eval, f)) pushTriVerts(tri[0], tri[1], tri[2]);
+          }
+        } else {
+          for (const auto& tri : TriangulateFace(eval, f)) pushTriVerts(tri[0], tri[1], tri[2]);
         }
+      }
+      if (surfaceIndices.size() > groupStart) {
+        SurfaceGroup group;
+        group.indexOffset = static_cast<uint32_t>(groupStart);
+        group.indexCount = static_cast<uint32_t>(surfaceIndices.size() - groupStart);
+        group.image = image;
+        surfaceGroups.push_back(group);
+      }
+    }
+    if (fastSculpt && !valueShare) {
+      bool allMapped = smoothPlain.size() == static_cast<size_t>(vertCount);
+      sculptSlotOfVertex.assign(static_cast<size_t>(vertCount), -1);
+      for (int v = 0; v < vertCount && allMapped; ++v) {
+        const int slotIndex = smoothPlain[static_cast<size_t>(v)];
+        if (slotIndex < 0) {
+          allMapped = false;
+          break;
+        }
+        sculptSlotOfVertex[static_cast<size_t>(v)] = slotIndex;
+      }
+      if (allMapped) {
+        sculptSurfaceActive = true;
+        sculptSurfaceWorld = worldM;
+      } else {
+        sculptSlotOfVertex.clear();
       }
     }
   }
@@ -2957,7 +3597,7 @@ void Document::BuildLines() {
   lineVertices.clear();
   if (sculptMode) return;
   const Object* obj = ActiveObject();
-  if (!obj || !obj->visible) return;
+  if (!obj || !ObjectIsVisible(state.active)) return;
   SyncSelectionCounts();
   const float accent[4] = {1.0f, 0.45f, 0.12f, 1.0f};
   auto pushWorld = [&](const Vec3& wp, const float color[4]) {
@@ -2969,27 +3609,29 @@ void Document::BuildLines() {
     lineVertices.push_back(color[2]);
     lineVertices.push_back(color[3]);
   };
+  auto budgetAllows = [&](size_t extraFloats) -> bool {
+    if (memoryBudget == 0) return true;
+    const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
+                           surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
+                           pointVertices.capacity() * sizeof(float);
+    const size_t extra = extraFloats * sizeof(float);
+    return extra <= memoryBudget && current <= memoryBudget - extra;
+  };
   const int meshFaces = obj->mesh.FaceCount();
   const int meshVerts = obj->mesh.VertexCount();
-  const bool heavy = meshFaces > 120000;
   if (state.mode == SelectionMode::Object) {
-    if (heavy) return;
-    Mesh evalStorage;
-    const Mesh* evalPtr = &obj->mesh;
-    if (obj->HasEnabledModifiers()) {
-      evalStorage = EvaluateObject(*obj, &state.objects);
-      evalPtr = &evalStorage;
-    }
+    const Mesh* evalPtr = EvaluatedMesh(state.active);
+    if (!evalPtr) return;
     const Mesh& eval = *evalPtr;
-    if (eval.faces.empty() || eval.FaceCount() > 120000) return;
+    if (eval.faces.empty()) return;
     const Topology topo = BuildTopology(eval);
+    const bool full = budgetAllows(topo.edges.size() * 14);
     const Vec3 eye = camera.Eye();
     for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
       const Edge& edge = topo.edges[e];
-      bool silhouette = false;
-      if (topo.edgeFaces[e].size() == 1) {
-        silhouette = true;
-      } else if (topo.edgeFaces[e].size() == 2) {
+      const int faceCount = static_cast<int>(topo.edgeFaces[e].size());
+      bool silhouette = full && faceCount == 1;
+      if (full && faceCount == 2) {
         const int f0 = topo.edgeFaces[e][0];
         const int f1 = topo.edgeFaces[e][1];
         const Vec3 p0 = WorldPoint(*obj, eval.positions[edge.a]);
@@ -3008,14 +3650,14 @@ void Document::BuildLines() {
     }
     return;
   }
-  if (heavy) {
-    // On very dense meshes only the selected elements get overlay lines, which keeps
-    // selection feedback while avoiding millions of wire vertices.
-    constexpr size_t kMaxOverlayLineVerts = 600000;
-    auto room = [&]() { return lineVertices.size() < kMaxOverlayLineVerts * 7; };
+  // Full wire when the memory budget allows; otherwise only selected elements
+  // are drawn, keeping interaction responsive without an arbitrary face cutoff.
+  const Topology topo = BuildTopology(obj->mesh);
+  const size_t wireFloats = topo.edges.size() * 14;
+  if (!budgetAllows(wireFloats)) {
+    const float soft[4] = {1.0f, 0.45f, 0.12f, 0.85f};
     if (state.mode == SelectionMode::Edge) {
       for (uint64_t key : state.sel.edges) {
-        if (!room()) break;
         const int a = static_cast<int>(key >> 32);
         const int b = static_cast<int>(key & 0xFFFFFFFFu);
         if (a < 0 || b < 0 || a >= meshVerts || b >= meshVerts) continue;
@@ -3023,13 +3665,12 @@ void Document::BuildLines() {
         pushWorld(WorldPoint(*obj, obj->mesh.positions[b]), accent);
       }
     } else if (state.mode == SelectionMode::Face) {
-      const float soft[4] = {1.0f, 0.45f, 0.12f, 0.85f};
       const int limit = std::min(meshFaces, static_cast<int>(state.sel.faces.size()));
-      for (int f = 0; f < limit && room(); ++f) {
+      for (int f = 0; f < limit; ++f) {
         if (!state.sel.faces[f]) continue;
         const Face& face = obj->mesh.faces[f];
         const int n = static_cast<int>(face.v.size());
-        for (int i = 0; i < n && room(); ++i) {
+        for (int i = 0; i < n; ++i) {
           const int a = face.v[i];
           const int b = face.v[(i + 1) % n];
           if (a < 0 || b < 0 || a >= meshVerts || b >= meshVerts) continue;
@@ -3040,8 +3681,8 @@ void Document::BuildLines() {
     }
     return;
   }
+  lineVertices.reserve(wireFloats);
   const float wire[4] = {0.035f, 0.035f, 0.035f, 0.72f};
-  const Topology topo = BuildTopology(obj->mesh);
   for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
     const Edge& edge = topo.edges[e];
     bool selected = false;
@@ -3065,7 +3706,7 @@ void Document::BuildPoints() {
   pointVertices.clear();
   if (sculptMode) return;
   const Object* obj = ActiveObject();
-  if (!obj || !obj->visible || state.mode != SelectionMode::Vertex) return;
+  if (!obj || !ObjectIsVisible(state.active) || state.mode != SelectionMode::Vertex) return;
   SyncSelectionCounts();
   auto pushPoint = [&](int v, bool selected) {
     const Vec3 wp = WorldPoint(*obj, obj->mesh.positions[v]);
@@ -3087,14 +3728,22 @@ void Document::BuildPoints() {
     }
   };
   const int count = obj->mesh.VertexCount();
-  if (count > 60000) {
-    constexpr size_t kMaxHeavyPoints = 40000;
+  bool full = true;
+  if (memoryBudget > 0) {
+    const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
+                           surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
+                           pointVertices.capacity() * sizeof(float);
+    const size_t extra = static_cast<size_t>(count) * 8 * sizeof(float);
+    full = extra <= memoryBudget && current <= memoryBudget - extra;
+  }
+  if (!full) {
     const int limit = std::min(count, static_cast<int>(state.sel.verts.size()));
-    for (int v = 0; v < limit && pointVertices.size() < kMaxHeavyPoints * 8; ++v) {
+    for (int v = 0; v < limit; ++v) {
       if (state.sel.verts[v]) pushPoint(v, true);
     }
     return;
   }
+  pointVertices.reserve(static_cast<size_t>(count) * 8);
   for (int v = 0; v < count; ++v) pushPoint(v, state.sel.verts[v] != 0);
 }
 
@@ -3284,6 +3933,35 @@ std::string Document::SceneJson() const {
         << FormatFloat(euler.z) << "],";
     out << "\"scale\":[" << FormatFloat(o.scale.x) << "," << FormatFloat(o.scale.y) << ","
         << FormatFloat(o.scale.z) << "],";
+    out << "\"parent\":" << o.parent << ",";
+    out << "\"collection\":" << o.collection << ",";
+    out << "\"matCount\":" << o.MaterialCount() << ",";
+    out << "\"matSlot\":" << o.activeMaterialSlot << ",";
+    out << "\"groups\":" << o.mesh.vertexGroups.size() << ",";
+    out << "\"groupNames\":[";
+    for (size_t gi = 0; gi < o.mesh.vertexGroups.size(); ++gi) {
+      if (gi > 0) out << ",";
+      out << "\"" << JsonEscape(o.mesh.vertexGroups[gi].name) << "\"";
+    }
+    out << "],";
+    out << "\"hasUV\":" << (o.mesh.cornerUV.size() == o.mesh.CornerCount() ? "true" : "false") << ",";
+    out << "\"materials\":[";
+    for (int mi = 0; mi < o.MaterialCount(); ++mi) {
+      const Material& mat = o.MaterialSlot(mi);
+      if (mi > 0) out << ",";
+      const int mr = ClampInt(static_cast<int>(mat.color.x * 255.0f + 0.5f), 0, 255);
+      const int mg = ClampInt(static_cast<int>(mat.color.y * 255.0f + 0.5f), 0, 255);
+      const int mb = ClampInt(static_cast<int>(mat.color.z * 255.0f + 0.5f), 0, 255);
+      char mhex[16];
+      std::snprintf(mhex, sizeof(mhex), "#%02X%02X%02X", mr, mg, mb);
+      out << "{\"color\":\"" << mhex << "\",\"roughness\":" << FormatFloat(mat.roughness)
+          << ",\"metalness\":" << FormatFloat(mat.metalness)
+          << ",\"emissive\":[" << FormatFloat(mat.emissive.x) << "," << FormatFloat(mat.emissive.y) << ","
+          << FormatFloat(mat.emissive.z) << "],\"emission\":" << FormatFloat(mat.emissionStrength)
+          << ",\"opacity\":" << FormatFloat(mat.opacity)
+          << ",\"image\":" << mat.baseColorImage << "}";
+    }
+    out << "],";
     out << "\"modifiers\":[";
     for (int m = 0; m < static_cast<int>(o.modifiers.size()); ++m) {
       const Modifier& mod = o.modifiers[m];
@@ -3301,6 +3979,13 @@ std::string Document::SceneJson() const {
   out << "\"yaw\":" << FormatFloat(state.sceneCamera.yaw) << ",\"pitch\":" << FormatFloat(state.sceneCamera.pitch)
       << ",\"distance\":" << FormatFloat(state.sceneCamera.distance) << ",\"fov\":"
       << FormatFloat(state.sceneCamera.fovDeg) << ",\"ortho\":" << (state.sceneCamera.ortho ? "true" : "false") << "},";
+  out << "\"collections\":[";
+  for (int ci = 0; ci < static_cast<int>(state.collections.size()); ++ci) {
+    if (ci > 0) out << ",";
+    out << "{\"name\":\"" << JsonEscape(state.collections[static_cast<size_t>(ci)].name) << "\",\"visible\":"
+        << (state.collections[static_cast<size_t>(ci)].visible ? "true" : "false") << "}";
+  }
+  out << "],\"imageCount\":" << state.images.size() << ",";
   out << "\"activeLight\":" << state.activeLight << ",";
   out << "\"lights\":[";
   for (int i = 0; i < static_cast<int>(state.lights.size()); ++i) {

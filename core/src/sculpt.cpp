@@ -439,6 +439,549 @@ bool ApplySculptBrush(Mesh& mesh, int brush, const Vec3& center, const Vec3& nor
   return moved;
 }
 
+namespace {
+
+void ClampGridRange(const SculptAccel& accel, const Vec3& center, float radius, int outMin[3], int outMax[3]) {
+  const float pad = radius + accel.cell;
+  const float lo[3] = {center.x - pad, center.y - pad, center.z - pad};
+  const float hi[3] = {center.x + pad, center.y + pad, center.z + pad};
+  const int dims[3] = {accel.nx, accel.ny, accel.nz};
+  for (int axis = 0; axis < 3; ++axis) {
+    const float g0 = accel.gmin[axis];
+    int a = static_cast<int>(std::floor((lo[axis] - g0) / accel.cell));
+    int b = static_cast<int>(std::floor((hi[axis] - g0) / accel.cell));
+    if (a < 0) a = 0;
+    if (b >= dims[axis]) b = dims[axis] - 1;
+    if (a > b) {
+      outMin[axis] = 0;
+      outMax[axis] = -1;
+    } else {
+      outMin[axis] = a;
+      outMax[axis] = b;
+    }
+  }
+}
+
+void GatherNearbyVertices(const SculptAccel& accel, const Vec3& center, float radius, std::vector<int>& out) {
+  out.clear();
+  if (!accel.valid || accel.cell <= 1.0e-9f || accel.cellStart.size() < 2) return;
+  int lo[3];
+  int hi[3];
+  ClampGridRange(accel, center, radius, lo, hi);
+  if (lo[0] > hi[0] || lo[1] > hi[1] || lo[2] > hi[2]) return;
+  for (int z = lo[2]; z <= hi[2]; ++z) {
+    for (int y = lo[1]; y <= hi[1]; ++y) {
+      const int row = accel.nx * (y + accel.ny * z);
+      for (int x = lo[0]; x <= hi[0]; ++x) {
+        const int c = row + x;
+        if (c < 0 || c + 1 >= static_cast<int>(accel.cellStart.size())) continue;
+        for (int k = accel.cellStart[c]; k < accel.cellStart[c + 1]; ++k) out.push_back(accel.cellVerts[k]);
+      }
+    }
+  }
+}
+
+int CellCoord(float value, float minValue, float cell, int dim) {
+  int c = static_cast<int>(std::floor((value - minValue) / cell));
+  if (c < 0) c = 0;
+  if (c >= dim) c = dim - 1;
+  return c;
+}
+
+int BuildBvhNode(SculptAccel& accel, const Mesh& mesh, int start, int end, int parent) {
+  const int index = static_cast<int>(accel.nodes.size());
+  accel.nodes.push_back(SculptBvhNode{});
+  SculptBvhNode node;
+  node.parent = parent;
+  node.start = start;
+  node.count = end - start;
+  auto triBounds = [&](const SculptTri& t, Vec3& mn, Vec3& mx) {
+    const Vec3& a = mesh.positions[t.a];
+    const Vec3& b = mesh.positions[t.b];
+    const Vec3& c = mesh.positions[t.c];
+    mn = MinVec(a, MinVec(b, c));
+    mx = MaxVec(a, MaxVec(b, c));
+  };
+  Vec3 bmin;
+  Vec3 bmax;
+  Vec3 cmin;
+  Vec3 cmax;
+  for (int i = start; i < end; ++i) {
+    const SculptTri& t = accel.tris[static_cast<size_t>(accel.triOrder[static_cast<size_t>(i)])];
+    Vec3 mn;
+    Vec3 mx;
+    triBounds(t, mn, mx);
+    if (i == start) {
+      bmin = mn;
+      bmax = mx;
+      cmin = (mn + mx) * 0.5f;
+      cmax = cmin;
+    } else {
+      bmin = MinVec(bmin, mn);
+      bmax = MaxVec(bmax, mx);
+      const Vec3 center = (mn + mx) * 0.5f;
+      cmin = MinVec(cmin, center);
+      cmax = MaxVec(cmax, center);
+    }
+  }
+  node.bmin = bmin;
+  node.bmax = bmax;
+  if (end - start <= 4) {
+    for (int i = start; i < end; ++i) {
+      accel.triLeaf[static_cast<size_t>(accel.triOrder[static_cast<size_t>(i)])] = index;
+    }
+    accel.nodes[static_cast<size_t>(index)] = node;
+    return index;
+  }
+  const Vec3 extent = cmax - cmin;
+  int axis = 0;
+  if (extent.y > extent.x && extent.y >= extent.z) axis = 1;
+  else if (extent.z > extent.x && extent.z > extent.y) axis = 2;
+  const int mid = (start + end) / 2;
+  std::nth_element(accel.triOrder.begin() + start, accel.triOrder.begin() + mid, accel.triOrder.begin() + end,
+                   [&](int lhs, int rhs) {
+                     const SculptTri& a = accel.tris[static_cast<size_t>(lhs)];
+                     const SculptTri& b = accel.tris[static_cast<size_t>(rhs)];
+                     const float ca = (mesh.positions[a.a][axis] + mesh.positions[a.b][axis] + mesh.positions[a.c][axis]);
+                     const float cb = (mesh.positions[b.a][axis] + mesh.positions[b.b][axis] + mesh.positions[b.c][axis]);
+                     return ca < cb;
+                   });
+  const int left = BuildBvhNode(accel, mesh, start, mid, index);
+  const int right = BuildBvhNode(accel, mesh, mid, end, index);
+  node.left = left;
+  node.right = right;
+  accel.nodes[static_cast<size_t>(index)] = node;
+  return index;
+}
+
+bool RayBox(const Vec3& origin, const Vec3& invDir, const Vec3& bmin, const Vec3& bmax, float maxT) {
+  float t0 = 0.0f;
+  float t1 = maxT;
+  for (int axis = 0; axis < 3; ++axis) {
+    const float o = origin[axis];
+    const float d = invDir[axis];
+    if (std::fabs(d) < 1.0e-12f) {
+      if (o < bmin[axis] || o > bmax[axis]) return false;
+      continue;
+    }
+    float ta = (bmin[axis] - o) * d;
+    float tb = (bmax[axis] - o) * d;
+    if (ta > tb) std::swap(ta, tb);
+    if (ta > t0) t0 = ta;
+    if (tb < t1) t1 = tb;
+    if (t0 > t1) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+void BuildSculptAccel(const Mesh& mesh, SculptAccel& accel) {
+  const int vertexCount = mesh.VertexCount();
+  const int faceCount = mesh.FaceCount();
+  accel = SculptAccel{};
+  accel.faceStart.assign(static_cast<size_t>(vertexCount) + 1, 0);
+  for (const Face& face : mesh.faces) {
+    for (int v : face.v) {
+      if (v >= 0 && v < vertexCount) accel.faceStart[static_cast<size_t>(v) + 1]++;
+    }
+  }
+  for (int v = 0; v < vertexCount; ++v) {
+    accel.faceStart[static_cast<size_t>(v) + 1] += accel.faceStart[static_cast<size_t>(v)];
+  }
+  accel.vertFaces.resize(accel.faceStart.back());
+  std::vector<int> cursor(accel.faceStart.begin(), accel.faceStart.end() - 1);
+  for (int f = 0; f < faceCount; ++f) {
+    for (int v : mesh.faces[static_cast<size_t>(f)].v) {
+      if (v >= 0 && v < vertexCount) accel.vertFaces[static_cast<size_t>(cursor[static_cast<size_t>(v)]++)] = f;
+    }
+  }
+
+  const Aabb bounds = MeshBounds(mesh);
+  if (bounds.valid && vertexCount > 0) {
+    accel.gmin = bounds.min;
+    accel.gmax = bounds.max;
+    const Vec3 ext = bounds.max - bounds.min;
+    const float maxExt = std::max(ext.x, std::max(ext.y, ext.z));
+    if (maxExt > 1.0e-8f) {
+      const int dim = std::max(4, std::min(96, static_cast<int>(std::ceil(std::cbrt(static_cast<double>(vertexCount) / 3.0)))));
+      accel.cell = std::max(maxExt / static_cast<float>(dim), maxExt * 1.0e-6f);
+      accel.nx = std::max(1, std::min(128, static_cast<int>(std::floor(ext.x / accel.cell)) + 1));
+      accel.ny = std::max(1, std::min(128, static_cast<int>(std::floor(ext.y / accel.cell)) + 1));
+      accel.nz = std::max(1, std::min(128, static_cast<int>(std::floor(ext.z / accel.cell)) + 1));
+      const size_t cells = static_cast<size_t>(accel.nx) * static_cast<size_t>(accel.ny) * static_cast<size_t>(accel.nz);
+      accel.cellStart.assign(cells + 1, 0);
+      std::vector<int> cellOf(static_cast<size_t>(vertexCount), 0);
+      for (int v = 0; v < vertexCount; ++v) {
+        const Vec3& p = mesh.positions[static_cast<size_t>(v)];
+        const int ix = CellCoord(p.x, accel.gmin.x, accel.cell, accel.nx);
+        const int iy = CellCoord(p.y, accel.gmin.y, accel.cell, accel.ny);
+        const int iz = CellCoord(p.z, accel.gmin.z, accel.cell, accel.nz);
+        const int c = ix + accel.nx * (iy + accel.ny * iz);
+        cellOf[static_cast<size_t>(v)] = c;
+        accel.cellStart[static_cast<size_t>(c) + 1]++;
+      }
+      for (size_t c = 0; c < cells; ++c) accel.cellStart[c + 1] += accel.cellStart[c];
+      accel.cellVerts.resize(static_cast<size_t>(vertexCount));
+      std::vector<int> fill(accel.cellStart.begin(), accel.cellStart.end() - 1);
+      for (int v = 0; v < vertexCount; ++v) {
+        const int c = cellOf[static_cast<size_t>(v)];
+        accel.cellVerts[static_cast<size_t>(fill[static_cast<size_t>(c)]++)] = v;
+      }
+    }
+  }
+
+  accel.faceTriStart.assign(static_cast<size_t>(faceCount) + 1, 0);
+  for (int f = 0; f < faceCount; ++f) {
+    accel.faceTriStart[static_cast<size_t>(f)] = static_cast<int>(accel.tris.size());
+    const auto faceTris = TriangulateFace(mesh, f);
+    for (const auto& tri : faceTris) {
+      if (tri[0] < 0 || tri[1] < 0 || tri[2] < 0 || tri[0] >= vertexCount || tri[1] >= vertexCount ||
+          tri[2] >= vertexCount) {
+        continue;
+      }
+      accel.tris.push_back(SculptTri{tri[0], tri[1], tri[2], f});
+    }
+  }
+  accel.faceTriStart[static_cast<size_t>(faceCount)] = static_cast<int>(accel.tris.size());
+  accel.triOrder.resize(accel.tris.size());
+  for (int i = 0; i < static_cast<int>(accel.triOrder.size()); ++i) accel.triOrder[static_cast<size_t>(i)] = i;
+  accel.triLeaf.assign(accel.tris.size(), -1);
+  if (!accel.tris.empty()) {
+    accel.nodes.reserve(accel.tris.size() * 2);
+    accel.root = BuildBvhNode(accel, mesh, 0, static_cast<int>(accel.tris.size()), -1);
+  }
+  accel.valid = true;
+}
+
+void RefitSculptAccel(const Mesh& mesh, SculptAccel& accel, const std::vector<int>& movedVerts) {
+  if (!accel.valid || accel.root < 0 || movedVerts.empty()) return;
+  std::vector<int> dirtyLeaves;
+  for (int v : movedVerts) {
+    if (v < 0 || v + 1 >= static_cast<int>(accel.faceStart.size())) continue;
+    for (int i = accel.faceStart[static_cast<size_t>(v)]; i < accel.faceStart[static_cast<size_t>(v) + 1]; ++i) {
+      const int f = accel.vertFaces[static_cast<size_t>(i)];
+      if (f < 0 || f + 1 >= static_cast<int>(accel.faceTriStart.size())) continue;
+      for (int t = accel.faceTriStart[static_cast<size_t>(f)]; t < accel.faceTriStart[static_cast<size_t>(f) + 1]; ++t) {
+        if (t >= 0 && t < static_cast<int>(accel.triLeaf.size())) {
+          const int leaf = accel.triLeaf[static_cast<size_t>(t)];
+          if (leaf >= 0) dirtyLeaves.push_back(leaf);
+        }
+      }
+    }
+  }
+  if (dirtyLeaves.empty()) return;
+  std::sort(dirtyLeaves.begin(), dirtyLeaves.end());
+  dirtyLeaves.erase(std::unique(dirtyLeaves.begin(), dirtyLeaves.end()), dirtyLeaves.end());
+  auto triBounds = [&](const SculptTri& t, Vec3& mn, Vec3& mx) {
+    const Vec3& a = mesh.positions[static_cast<size_t>(t.a)];
+    const Vec3& b = mesh.positions[static_cast<size_t>(t.b)];
+    const Vec3& c = mesh.positions[static_cast<size_t>(t.c)];
+    mn = MinVec(a, MinVec(b, c));
+    mx = MaxVec(a, MaxVec(b, c));
+  };
+  std::vector<int> parents;
+  for (int leaf : dirtyLeaves) {
+    SculptBvhNode& node = accel.nodes[static_cast<size_t>(leaf)];
+    Vec3 bmin;
+    Vec3 bmax;
+    for (int i = node.start; i < node.start + node.count; ++i) {
+      Vec3 mn;
+      Vec3 mx;
+      triBounds(accel.tris[static_cast<size_t>(accel.triOrder[static_cast<size_t>(i)])], mn, mx);
+      if (i == node.start) {
+        bmin = mn;
+        bmax = mx;
+      } else {
+        bmin = MinVec(bmin, mn);
+        bmax = MaxVec(bmax, mx);
+      }
+    }
+    if (node.count > 0) {
+      node.bmin = bmin;
+      node.bmax = bmax;
+    }
+    int p = node.parent;
+    while (p >= 0 && p < static_cast<int>(accel.nodes.size())) {
+      parents.push_back(p);
+      p = accel.nodes[static_cast<size_t>(p)].parent;
+    }
+  }
+  std::sort(parents.begin(), parents.end());
+  parents.erase(std::unique(parents.begin(), parents.end()), parents.end());
+  // Recompute internal nodes from deepest to root so children are updated first.
+  std::sort(parents.begin(), parents.end(), [&](int a, int b) {
+    auto depth = [&](int index) {
+      int d = 0;
+      int p = index;
+      while (p >= 0 && d < 128) {
+        p = accel.nodes[static_cast<size_t>(p)].parent;
+        ++d;
+      }
+      return d;
+    };
+    return depth(a) > depth(b);
+  });
+  for (int index : parents) {
+    SculptBvhNode& node = accel.nodes[static_cast<size_t>(index)];
+    if (node.Leaf()) continue;
+    if (node.left < 0 || node.right < 0) continue;
+    const SculptBvhNode& l = accel.nodes[static_cast<size_t>(node.left)];
+    const SculptBvhNode& r = accel.nodes[static_cast<size_t>(node.right)];
+    node.bmin = MinVec(l.bmin, r.bmin);
+    node.bmax = MaxVec(l.bmax, r.bmax);
+  }
+}
+
+namespace {
+
+bool RayTriangleSculpt(const Vec3& origin, const Vec3& dir, const Vec3& a, const Vec3& b, const Vec3& c,
+                       float* outT) {
+  const Vec3 e1 = b - a;
+  const Vec3 e2 = c - a;
+  const Vec3 p = Cross(dir, e2);
+  const float det = Dot(e1, p);
+  if (std::fabs(det) < 1.0e-9f) return false;
+  const float inv = 1.0f / det;
+  const Vec3 tv = origin - a;
+  const float u = Dot(tv, p) * inv;
+  if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) return false;
+  const Vec3 q = Cross(tv, e1);
+  const float v = Dot(dir, q) * inv;
+  if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) return false;
+  const float t = Dot(e2, q) * inv;
+  if (t <= 1.0e-4f) return false;
+  *outT = t;
+  return true;
+}
+
+}  // namespace
+
+bool RaycastSculptBvh(const Mesh& mesh, const SculptAccel& accel, const Vec3& origin, const Vec3& dir,
+                      float* outT, int* outFace) {
+  if (!accel.valid || accel.root < 0 || accel.nodes.empty()) return false;
+  const Vec3 invDir{std::fabs(dir.x) > 1.0e-12f ? 1.0f / dir.x : 1.0e12f,
+                    std::fabs(dir.y) > 1.0e-12f ? 1.0f / dir.y : 1.0e12f,
+                    std::fabs(dir.z) > 1.0e-12f ? 1.0f / dir.z : 1.0e12f};
+  float bestT = std::numeric_limits<float>::infinity();
+  int bestFace = -1;
+  std::vector<int> stack;
+  stack.reserve(64);
+  stack.push_back(accel.root);
+  while (!stack.empty()) {
+    const int index = stack.back();
+    stack.pop_back();
+    if (index < 0 || index >= static_cast<int>(accel.nodes.size())) continue;
+    const SculptBvhNode& node = accel.nodes[static_cast<size_t>(index)];
+    if (!RayBox(origin, invDir, node.bmin, node.bmax, bestT)) continue;
+    if (node.Leaf()) {
+      for (int i = node.start; i < node.start + node.count; ++i) {
+        const int ti = accel.triOrder[static_cast<size_t>(i)];
+        if (ti < 0 || ti >= static_cast<int>(accel.tris.size())) continue;
+        const SculptTri& tri = accel.tris[static_cast<size_t>(ti)];
+        float t = 0.0f;
+        if (RayTriangleSculpt(origin, dir, mesh.positions[static_cast<size_t>(tri.a)],
+                        mesh.positions[static_cast<size_t>(tri.b)],
+                        mesh.positions[static_cast<size_t>(tri.c)], &t) &&
+            t < bestT) {
+          bestT = t;
+          bestFace = tri.face;
+        }
+      }
+    } else {
+      stack.push_back(node.left);
+      stack.push_back(node.right);
+    }
+  }
+  if (bestFace < 0) return false;
+  if (outT) *outT = bestT;
+  if (outFace) *outFace = bestFace;
+  return true;
+}
+
+Vec3 LocalVertexNormal(const Mesh& mesh, const SculptAccel& accel, int vertex) {
+  if (vertex < 0 || vertex + 1 >= static_cast<int>(accel.faceStart.size())) return Vec3{0.0f, 0.0f, 0.0f};
+  const int vertexCount = mesh.VertexCount();
+  Vec3 sum{0.0f, 0.0f, 0.0f};
+  for (int i = accel.faceStart[static_cast<size_t>(vertex)]; i < accel.faceStart[static_cast<size_t>(vertex) + 1]; ++i) {
+    const int f = accel.vertFaces[static_cast<size_t>(i)];
+    if (f < 0 || f >= mesh.FaceCount()) continue;
+    const Face& face = mesh.faces[static_cast<size_t>(f)];
+    if (face.v.size() < 3) continue;
+    int a = face.v[0];
+    if (a < 0 || a >= vertexCount) continue;
+    const Vec3& pa = mesh.positions[static_cast<size_t>(a)];
+    for (size_t k = 1; k + 1 < face.v.size(); ++k) {
+      const int b = face.v[k];
+      const int c = face.v[k + 1];
+      if (b < 0 || c < 0 || b >= vertexCount || c >= vertexCount) continue;
+      sum += Cross(mesh.positions[static_cast<size_t>(b)] - pa, mesh.positions[static_cast<size_t>(c)] - pa);
+    }
+  }
+  const float lenSq = LengthSq(sum);
+  if (lenSq > 1.0e-14f) return sum / std::sqrt(lenSq);
+  return Vec3{0.0f, 0.0f, 0.0f};
+}
+
+bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, const Vec3& center,
+                           const Vec3& normalIn, float radius, float strengthIn, bool subtract,
+                           std::vector<int>* movedOut) {
+  if (!accel.valid || mesh.Empty() || radius <= 1.0e-6f) return false;
+  const int brushValue = brush;
+  if (brushValue == static_cast<int>(SculptBrush::Grab)) return false;
+  const float strength = Clamp(strengthIn, 0.0f, 1.0f);
+  if (strength <= 1.0e-5f) return false;
+  const float sign = subtract ? -1.0f : 1.0f;
+  const Vec3 normal = LengthSq(normalIn) > 1.0e-10f ? Normalize(normalIn) : Vec3{0.0f, 1.0f, 0.0f};
+  const float radiusSq = radius * radius;
+
+  std::vector<int> candidates;
+  GatherNearbyVertices(accel, center, radius, candidates);
+  std::vector<int> active;
+  std::vector<float> weights;
+  active.reserve(candidates.size());
+  weights.reserve(candidates.size());
+  for (int v : candidates) {
+    if (v < 0 || v >= mesh.VertexCount()) continue;
+    const float distSq = LengthSq(mesh.positions[static_cast<size_t>(v)] - center);
+    if (distSq >= radiusSq) continue;
+    const float w = SculptFalloff(std::sqrt(distSq), radius);
+    if (w <= 0.0f) continue;
+    active.push_back(v);
+    weights.push_back(w);
+  }
+  if (active.empty()) return false;
+
+  std::vector<Vec3> normals;
+  if (brushValue == static_cast<int>(SculptBrush::Draw) || brushValue == static_cast<int>(SculptBrush::Inflate) ||
+      brushValue == static_cast<int>(SculptBrush::Smooth)) {
+    normals.resize(active.size());
+    for (size_t i = 0; i < active.size(); ++i) normals[i] = LocalVertexNormal(mesh, accel, active[i]);
+  }
+  // Smooth neighbors are read from positions captured before any vertex moves.
+  std::vector<Vec3> base;
+  if (brushValue == static_cast<int>(SculptBrush::Smooth)) {
+    base = mesh.positions;
+  }
+  const int vertexCount = mesh.VertexCount();
+  bool moved = false;
+  for (size_t i = 0; i < active.size(); ++i) {
+    const int v = active[i];
+    const Vec3 p = mesh.positions[static_cast<size_t>(v)];
+    const float w = weights[i];
+    Vec3 next = p;
+    switch (brushValue) {
+      case static_cast<int>(SculptBrush::Draw): {
+        const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
+        next = p + n * (sign * strength * radius * 0.12f * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Inflate): {
+        const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
+        next = p + n * (sign * strength * radius * 0.10f * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Smooth): {
+        Vec3 sum{0.0f, 0.0f, 0.0f};
+        int count = 0;
+        if (v >= 0 && v + 1 < static_cast<int>(accel.faceStart.size())) {
+          for (int fi = accel.faceStart[static_cast<size_t>(v)]; fi < accel.faceStart[static_cast<size_t>(v) + 1]; ++fi) {
+            const int f = accel.vertFaces[static_cast<size_t>(fi)];
+            if (f < 0 || f >= mesh.FaceCount()) continue;
+            for (int u : mesh.faces[static_cast<size_t>(f)].v) {
+              if (u == v || u < 0 || u >= vertexCount) continue;
+              sum += base[static_cast<size_t>(u)];
+              ++count;
+            }
+          }
+        }
+        if (count > 0) {
+          const Vec3 avg = sum / static_cast<float>(count);
+          if (subtract) next = p + (p - avg) * (strength * 0.25f * w);
+          else next = p + (avg - p) * (Clamp(strength * 0.65f * w, 0.0f, 1.0f));
+        }
+        break;
+      }
+      case static_cast<int>(SculptBrush::Flatten): {
+        const float h = Dot(p - center, normal);
+        next = p - normal * (h * strength * 0.6f * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Pinch): {
+        const Vec3 toCenter = center - p;
+        const Vec3 tangent = toCenter - normal * Dot(toCenter, normal);
+        next = p + tangent * (sign * strength * 0.35f * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Twist): {
+        const float angle = sign * strength * 0.35f * w;
+        next = RotateAroundAxis(p, center, normal, angle);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Clay): {
+        const float target = sign * strength * radius * 0.15f;
+        const float h = Dot(p - center, normal);
+        const float limit = radius * 0.15f * strength;
+        const float deltaH = Clamp(target - h, -limit, limit) * w * 0.6f;
+        next = p + normal * deltaH;
+        break;
+      }
+      default:
+        break;
+    }
+    if (LengthSq(next - p) > 1.0e-16f) {
+      mesh.positions[static_cast<size_t>(v)] = next;
+      moved = true;
+      if (movedOut) movedOut->push_back(v);
+    }
+  }
+  return moved;
+}
+
+void ApplySculptGrabLocal(Mesh& mesh, const SculptAccel& accel, const std::vector<Vec3>& base,
+                          const Vec3& anchor, const Vec3& mirrorAnchor, float radius, const Vec3& delta,
+                          const Vec3& mirrorDelta, bool symmetry, std::vector<int>* movedOut) {
+  if (!accel.valid || base.size() != mesh.positions.size() || radius <= 1.0e-6f) return;
+  const bool hasDelta = LengthSq(delta) > 1.0e-16f;
+  const bool hasMirror = symmetry && LengthSq(mirrorDelta) > 1.0e-16f;
+  if (!hasDelta && !hasMirror) return;
+  std::vector<int> candidates;
+  GatherNearbyVertices(accel, anchor, radius, candidates);
+  const float radiusSq = radius * radius;
+  auto applyAt = [&](const Vec3& center, const Vec3& move, bool allow) {
+    if (!allow) return;
+    for (int v : candidates) {
+      if (v < 0 || v >= mesh.VertexCount()) continue;
+      const Vec3& bp = base[static_cast<size_t>(v)];
+      const float distSq = LengthSq(bp - center);
+      if (distSq >= radiusSq) continue;
+      const float t = 1.0f - distSq / radiusSq;
+      const float w = t * t;
+      if (w <= 0.0f) continue;
+      mesh.positions[static_cast<size_t>(v)] = mesh.positions[static_cast<size_t>(v)] + move * w;
+      if (movedOut) movedOut->push_back(v);
+    }
+  };
+  applyAt(anchor, delta, hasDelta);
+  if (symmetry) {
+    std::vector<int> mirrorCandidates;
+    GatherNearbyVertices(accel, mirrorAnchor, radius, mirrorCandidates);
+    if (hasMirror) {
+      for (int v : mirrorCandidates) {
+        if (v < 0 || v >= mesh.VertexCount()) continue;
+        const Vec3& bp = base[static_cast<size_t>(v)];
+        const float distSq = LengthSq(bp - mirrorAnchor);
+        if (distSq >= radiusSq) continue;
+        const float t = 1.0f - distSq / radiusSq;
+        const float w = t * t;
+        if (w <= 0.0f) continue;
+        mesh.positions[static_cast<size_t>(v)] = mesh.positions[static_cast<size_t>(v)] + mirrorDelta * w;
+        if (movedOut) movedOut->push_back(v);
+      }
+    }
+  }
+}
+
 Mesh VoxelRemeshMesh(const Mesh& mesh, float voxelSize) {
   if (mesh.Empty()) return Mesh{};
   const Aabb bounds = MeshBounds(mesh);
