@@ -27,12 +27,12 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 1.0.1
+## Recursos da versão 1.0.2
 
 - Manual completo integrado em Ajuda > Manual completo, com 14 capítulos para iniciantes: primeiros passos, tela, câmera, seleção, transformação, modelagem, modificadores, cores e materiais, luzes e câmera, importar e exportar, projetos e autosave, atualizações, mouse e caneta, tutorial do primeiro modelo passo a passo e solução de problemas.
 - Exportar PNG limpo: renderização fora da tela, sem grade, gizmo, marcadores de luz, contornos de seleção ou pontos de edição. Opções de tamanho tela, 2x e 4K, fundo escuro ou transparente, vista atual ou câmera da cena, com antialiasing MSAA quando o aparelho suporta.
 - Atualizações pelo próprio aplicativo: consulta o manifesto `caligo-modeler/latest.json` do canal oficial da Kizuri Studio ao abrir e em Ajuda > Atualizações, baixa o APK com verificação SHA-256, confere pacote e assinatura de produção, pede a permissão de instalar aplicativos desconhecidos quando necessário e abre o instalador do Android via FileProvider. Projetos salvos e autosave são mantidos.
-- Versão estável 1.0.1 assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases` com manifesto separado por aplicativo. O workflow de release no repositório de releases compila, confere a assinatura com apksigner e publica o APK e o manifesto do aplicativo.
+- Versão estável 1.0.2 assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases` com manifesto separado por aplicativo. O workflow de release no repositório de releases compila, confere a assinatura com apksigner e publica o APK e o manifesto do aplicativo.
 - Animação de abertura própria do Caligo Modeler: logotipo horizontal da Kizuri Studio com o selo e o nome, aparece suavemente sobre o fundo escuro, fica na tela e some suavemente revelando o modelador. Toca em toda abertura do aplicativo, não pode ser pulada por toque ou botão voltar e respeita a escala de animação do sistema (0 mostra o quadro final por um instante).
 - Importação de modelos em segundo plano com aviso de progresso em tela cheia, sem congelar a interface.
 - Limites seguros de importação: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo e mantém a cena atual, sem fechar.
