@@ -336,14 +336,35 @@ bool ApplySculptBrush(Mesh& mesh, int brush, const Vec3& center, const Vec3& nor
   const Vec3 normal = LengthSq(normalIn) > 1.0e-10f ? Normalize(normalIn) : Vec3{0.0f, 1.0f, 0.0f};
   const float radiusSq = radius * radius;
   const int brushValue = brush;
+  const int vertexCount = mesh.VertexCount();
+  const bool maskBrush = brushValue == static_cast<int>(SculptBrush::Mask);
+  if (maskBrush && mesh.mask.size() != mesh.positions.size()) {
+    mesh.mask.assign(mesh.positions.size(), 0.0f);
+  }
+  const bool hasMask = !maskBrush && mesh.mask.size() == mesh.positions.size();
   if (brushValue == static_cast<int>(SculptBrush::Grab)) {
     if (LengthSq(delta) < 1.0e-12f) return false;
     bool moved = false;
-    for (Vec3& p : mesh.positions) {
-      const float w = SculptFalloff(Length(p - center), radius);
+    for (int v = 0; v < vertexCount; ++v) {
+      if (hasMask && mesh.mask[static_cast<size_t>(v)] >= 0.999f) continue;
+      const float w = SculptFalloff(Length(mesh.positions[static_cast<size_t>(v)] - center), radius);
       if (w <= 0.0f) continue;
-      p += delta * w;
+      const float maskScale = hasMask ? Clamp(1.0f - mesh.mask[static_cast<size_t>(v)], 0.0f, 1.0f) : 1.0f;
+      mesh.positions[static_cast<size_t>(v)] += delta * (w * maskScale);
       moved = true;
+    }
+    return moved;
+  }
+  if (maskBrush) {
+    bool moved = false;
+    for (int v = 0; v < vertexCount; ++v) {
+      const float w = SculptFalloff(Length(mesh.positions[static_cast<size_t>(v)] - center), radius);
+      if (w <= 0.0f) continue;
+      const float value = Clamp(mesh.mask[static_cast<size_t>(v)] + sign * strength * 0.35f * w, 0.0f, 1.0f);
+      if (std::fabs(value - mesh.mask[static_cast<size_t>(v)]) > 1.0e-5f) {
+        mesh.mask[static_cast<size_t>(v)] = value;
+        moved = true;
+      }
     }
     return moved;
   }
@@ -354,7 +375,6 @@ bool ApplySculptBrush(Mesh& mesh, int brush, const Vec3& center, const Vec3& nor
   const std::vector<Vec3> base = mesh.positions;
   if (brushValue == static_cast<int>(SculptBrush::Smooth)) {
     const Topology topo = BuildTopology(mesh);
-    // Build per-vertex adjacency compactly.
     std::vector<int> counts(mesh.VertexCount(), 0);
     for (const Edge& e : topo.edges) {
       if (e.a >= 0 && e.b >= 0 && e.a < mesh.VertexCount() && e.b < mesh.VertexCount()) {
@@ -374,22 +394,25 @@ bool ApplySculptBrush(Mesh& mesh, int brush, const Vec3& center, const Vec3& nor
   }
 
   bool moved = false;
-  for (int v = 0; v < mesh.VertexCount(); ++v) {
+  for (int v = 0; v < vertexCount; ++v) {
+    if (hasMask && mesh.mask[static_cast<size_t>(v)] >= 0.999f) continue;
     const Vec3 p = base[v];
     const float distSq = LengthSq(p - center);
     if (distSq >= radiusSq) continue;
     const float w = SculptFalloff(std::sqrt(distSq), radius);
     if (w <= 0.0f) continue;
+    const float maskScale = hasMask ? Clamp(1.0f - mesh.mask[static_cast<size_t>(v)], 0.0f, 1.0f) : 1.0f;
+    const float localStrength = strength * maskScale;
     Vec3 next = p;
     switch (brushValue) {
       case static_cast<int>(SculptBrush::Draw): {
         const Vec3 n = LengthSq(normals[v]) > 0.25f ? normals[v] : normal;
-        next = p + n * (sign * strength * radius * 0.12f * w);
+        next = p + n * (sign * localStrength * radius * 0.12f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Inflate): {
         const Vec3 n = LengthSq(normals[v]) > 0.25f ? normals[v] : normal;
-        next = p + n * (sign * strength * radius * 0.10f * w);
+        next = p + n * (sign * localStrength * radius * 0.10f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Smooth): {
@@ -399,33 +422,62 @@ bool ApplySculptBrush(Mesh& mesh, int brush, const Vec3& center, const Vec3& nor
           Vec3 sum{0.0f, 0.0f, 0.0f};
           for (int i = begin; i < end; ++i) sum += base[neighbors[i]];
           const Vec3 avg = sum / static_cast<float>(end - begin);
-          if (subtract) next = p + (p - avg) * (strength * 0.25f * w);
-          else next = p + (avg - p) * (Clamp(strength * 0.65f * w, 0.0f, 1.0f));
+          if (subtract) next = p + (p - avg) * (localStrength * 0.25f * w);
+          else next = p + (avg - p) * (Clamp(localStrength * 0.65f * w, 0.0f, 1.0f));
         }
         break;
       }
       case static_cast<int>(SculptBrush::Flatten): {
         const float h = Dot(p - center, normal);
-        next = p - normal * (h * strength * 0.6f * w);
+        next = p - normal * (h * localStrength * 0.6f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Pinch): {
         const Vec3 toCenter = center - p;
         const Vec3 tangent = toCenter - normal * Dot(toCenter, normal);
-        next = p + tangent * (sign * strength * 0.35f * w);
+        next = p + tangent * (sign * localStrength * 0.35f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Twist): {
-        const float angle = sign * strength * 0.35f * w;
+        const float angle = sign * localStrength * 0.35f * w;
         next = RotateAroundAxis(p, center, normal, angle);
         break;
       }
       case static_cast<int>(SculptBrush::Clay): {
-        const float target = sign * strength * radius * 0.15f;
+        const float target = sign * localStrength * radius * 0.15f;
         const float h = Dot(p - center, normal);
-        const float limit = radius * 0.15f * strength;
+        const float limit = radius * 0.15f * localStrength;
         const float deltaH = Clamp(target - h, -limit, limit) * w * 0.6f;
         next = p + normal * deltaH;
+        break;
+      }
+      case static_cast<int>(SculptBrush::Crease): {
+        const Vec3 n = LengthSq(normals[v]) > 0.25f ? normals[v] : normal;
+        next = p - n * (sign * localStrength * radius * 0.17f * w * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Fold): {
+        const Vec3 n = LengthSq(normals[v]) > 0.25f ? normals[v] : normal;
+        const Vec3 toCenter = center - p;
+        const Vec3 tangent = toCenter - n * Dot(toCenter, n);
+        next = p + n * (sign * localStrength * radius * 0.14f * w) +
+               tangent * (sign * localStrength * 0.30f * w * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Stretch): {
+        const Vec3 n = LengthSq(normals[v]) > 0.25f ? normals[v] : normal;
+        const Vec3 radial = p - center;
+        const Vec3 tangent = radial - n * Dot(radial, n);
+        next = p + tangent * (sign * localStrength * 0.45f * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Pattern): {
+        const Vec3 n = LengthSq(normals[v]) > 0.25f ? normals[v] : normal;
+        Vec3 tangent = Cross(n, Vec3{0.0f, 1.0f, 0.0f});
+        if (LengthSq(tangent) < 1.0e-6f) tangent = Cross(n, Vec3{1.0f, 0.0f, 0.0f});
+        tangent = Normalize(tangent);
+        const float phase = Dot(p - center, tangent) / std::max(radius, 1.0e-5f) * kPi * 6.0f;
+        next = p + n * (sign * localStrength * radius * 0.08f * w * std::sin(phase));
         break;
       }
       default:
@@ -654,6 +706,154 @@ void BuildSculptAccel(const Mesh& mesh, SculptAccel& accel) {
   accel.valid = true;
 }
 
+void BuildPickAccel(const Mesh& mesh, SculptAccel& accel) {
+  const int vertexCount = mesh.VertexCount();
+  const int faceCount = mesh.FaceCount();
+  accel = SculptAccel{};
+  accel.faceTriStart.assign(static_cast<size_t>(faceCount) + 1, 0);
+  for (int f = 0; f < faceCount; ++f) {
+    accel.faceTriStart[static_cast<size_t>(f)] = static_cast<int>(accel.tris.size());
+    const auto faceTris = TriangulateFace(mesh, f);
+    for (const auto& tri : faceTris) {
+      if (tri[0] < 0 || tri[1] < 0 || tri[2] < 0 || tri[0] >= vertexCount || tri[1] >= vertexCount ||
+          tri[2] >= vertexCount) {
+        continue;
+      }
+      accel.tris.push_back(SculptTri{tri[0], tri[1], tri[2], f});
+    }
+  }
+  accel.faceTriStart[static_cast<size_t>(faceCount)] = static_cast<int>(accel.tris.size());
+  accel.triOrder.resize(accel.tris.size());
+  for (int i = 0; i < static_cast<int>(accel.triOrder.size()); ++i) accel.triOrder[static_cast<size_t>(i)] = i;
+  accel.triLeaf.assign(accel.tris.size(), -1);
+  if (!accel.tris.empty()) {
+    accel.nodes.reserve(accel.tris.size() * 2);
+    accel.root = BuildBvhNode(accel, mesh, 0, static_cast<int>(accel.tris.size()), -1);
+  }
+  accel.valid = true;
+}
+
+int DynamicSubdivideMesh(Mesh& mesh, const Vec3& center, float radius, float maxEdge, int passes) {
+  if (mesh.faces.empty() || radius <= 1.0e-6f || maxEdge <= 1.0e-6f || passes <= 0) return 0;
+  const float radiusSq = radius * radius;
+  const float maxEdgeSq = maxEdge * maxEdge;
+  const size_t originalVerts = mesh.positions.size();
+  int added = 0;
+  bool any = false;
+  for (int pass = 0; pass < passes; ++pass) {
+    std::vector<Face> nextFaces;
+    nextFaces.reserve(mesh.faces.size() + mesh.faces.size() / 4);
+    bool passChanged = false;
+    for (size_t fi = 0; fi < mesh.faces.size(); ++fi) {
+      const Face& face = mesh.faces[fi];
+      if (face.v.size() != 3) {
+        nextFaces.push_back(face);
+        continue;
+      }
+      const int a = face.v[0];
+      const int b = face.v[1];
+      const int c = face.v[2];
+      if (a < 0 || b < 0 || c < 0 || a >= mesh.VertexCount() || b >= mesh.VertexCount() ||
+          c >= mesh.VertexCount()) {
+        nextFaces.push_back(face);
+        continue;
+      }
+      const Vec3& pa = mesh.positions[static_cast<size_t>(a)];
+      const Vec3& pb = mesh.positions[static_cast<size_t>(b)];
+      const Vec3& pc = mesh.positions[static_cast<size_t>(c)];
+      const Vec3 centroid = (pa + pb + pc) / 3.0f;
+      if (LengthSq(centroid - center) > radiusSq) {
+        nextFaces.push_back(face);
+        continue;
+      }
+      const float ab = LengthSq(pb - pa);
+      const float bc = LengthSq(pc - pb);
+      const float ca = LengthSq(pa - pc);
+      int e0 = a;
+      int e1 = b;
+      int opp = c;
+      float longest = ab;
+      if (bc > longest) {
+        longest = bc;
+        e0 = b;
+        e1 = c;
+        opp = a;
+      }
+      if (ca > longest) {
+        longest = ca;
+        e0 = c;
+        e1 = a;
+        opp = b;
+      }
+      if (longest <= maxEdgeSq) {
+        nextFaces.push_back(face);
+        continue;
+      }
+      const int m = static_cast<int>(mesh.positions.size());
+      mesh.positions.push_back((mesh.positions[static_cast<size_t>(e0)] +
+                                mesh.positions[static_cast<size_t>(e1)]) * 0.5f);
+      if (!mesh.mask.empty() && mesh.mask.size() >= originalVerts) {
+        const float ma = mesh.mask[static_cast<size_t>(e0)];
+        const float mb = mesh.mask[static_cast<size_t>(e1)];
+        mesh.mask.push_back((ma + mb) * 0.5f);
+      }
+      for (VertexGroup& group : mesh.vertexGroups) {
+        if (group.weights.size() < originalVerts) continue;
+        const float wa = group.weights[static_cast<size_t>(e0)];
+        const float wb = group.weights[static_cast<size_t>(e1)];
+        group.weights.push_back((wa + wb) * 0.5f);
+      }
+      nextFaces.push_back(Face{{e0, m, opp}});
+      nextFaces.push_back(Face{{m, e1, opp}});
+      passChanged = true;
+      any = true;
+      added++;
+    }
+    if (!mesh.faceMaterial.empty() && mesh.faceMaterial.size() == mesh.faces.size()) {
+      // Rebuild the material array alongside the new faces in a second pass over the same rules.
+      std::vector<uint16_t> nextMat;
+      nextMat.reserve(nextFaces.size());
+      size_t outIndex = 0;
+      for (size_t fi = 0; fi < mesh.faces.size(); ++fi) {
+        const Face& face = mesh.faces[fi];
+        size_t produced = 1;
+        if (face.v.size() == 3) {
+          const int a = face.v[0];
+          const int b = face.v[1];
+          const int c = face.v[2];
+          if (a >= 0 && b >= 0 && c >= 0 && a < mesh.VertexCount() && b < mesh.VertexCount() && c < mesh.VertexCount()) {
+            const Vec3& pa = mesh.positions[static_cast<size_t>(a)];
+            const Vec3& pb = mesh.positions[static_cast<size_t>(b)];
+            const Vec3& pc = mesh.positions[static_cast<size_t>(c)];
+            const Vec3 centroid = (pa + pb + pc) / 3.0f;
+            if (LengthSq(centroid - center) <= radiusSq) {
+              const float ab = LengthSq(pb - pa);
+              const float bc = LengthSq(pc - pb);
+              const float ca = LengthSq(pa - pc);
+              if (std::max(ab, std::max(bc, ca)) > maxEdgeSq) produced = 2;
+            }
+          }
+        }
+        for (size_t k = 0; k < produced && outIndex < nextFaces.size(); ++k) {
+          nextMat.push_back(mesh.faceMaterial[fi]);
+          ++outIndex;
+        }
+      }
+      if (nextMat.size() == nextFaces.size()) mesh.faceMaterial.swap(nextMat);
+      else mesh.faceMaterial.clear();
+    }
+    mesh.faces.swap(nextFaces);
+    if (!passChanged) break;
+  }
+  if (!any) return 0;
+  mesh.cornerUV.clear();
+  mesh.cornerColor.clear();
+  mesh.cornerNormal.clear();
+  mesh.edgeAttributes.clear();
+  SyncMeshAttributes(mesh);
+  return added;
+}
+
 void RefitSculptAccel(const Mesh& mesh, SculptAccel& accel, const std::vector<int>& movedVerts) {
   if (!accel.valid || accel.root < 0 || movedVerts.empty()) return;
   std::vector<int> dirtyLeaves;
@@ -834,6 +1034,12 @@ bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, cons
   const float sign = subtract ? -1.0f : 1.0f;
   const Vec3 normal = LengthSq(normalIn) > 1.0e-10f ? Normalize(normalIn) : Vec3{0.0f, 1.0f, 0.0f};
   const float radiusSq = radius * radius;
+  const int vertexCount = mesh.VertexCount();
+  const bool maskBrush = brushValue == static_cast<int>(SculptBrush::Mask);
+  if (maskBrush && mesh.mask.size() != mesh.positions.size()) {
+    mesh.mask.assign(mesh.positions.size(), 0.0f);
+  }
+  const bool hasMask = !maskBrush && mesh.mask.size() == mesh.positions.size();
 
   std::vector<int> candidates;
   GatherNearbyVertices(accel, center, radius, candidates);
@@ -842,7 +1048,8 @@ bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, cons
   active.reserve(candidates.size());
   weights.reserve(candidates.size());
   for (int v : candidates) {
-    if (v < 0 || v >= mesh.VertexCount()) continue;
+    if (v < 0 || v >= vertexCount) continue;
+    if (hasMask && mesh.mask[static_cast<size_t>(v)] >= 0.999f) continue;
     const float distSq = LengthSq(mesh.positions[static_cast<size_t>(v)] - center);
     if (distSq >= radiusSq) continue;
     const float w = SculptFalloff(std::sqrt(distSq), radius);
@@ -853,8 +1060,7 @@ bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, cons
   if (active.empty()) return false;
 
   std::vector<Vec3> normals;
-  if (brushValue == static_cast<int>(SculptBrush::Draw) || brushValue == static_cast<int>(SculptBrush::Inflate) ||
-      brushValue == static_cast<int>(SculptBrush::Smooth)) {
+  if (brushValue != static_cast<int>(SculptBrush::Smooth) && brushValue != static_cast<int>(SculptBrush::Mask)) {
     normals.resize(active.size());
     for (size_t i = 0; i < active.size(); ++i) normals[i] = LocalVertexNormal(mesh, accel, active[i]);
   }
@@ -863,22 +1069,32 @@ bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, cons
   if (brushValue == static_cast<int>(SculptBrush::Smooth)) {
     base = mesh.positions;
   }
-  const int vertexCount = mesh.VertexCount();
   bool moved = false;
   for (size_t i = 0; i < active.size(); ++i) {
     const int v = active[i];
     const Vec3 p = mesh.positions[static_cast<size_t>(v)];
     const float w = weights[i];
+    if (maskBrush) {
+      float value = Clamp(mesh.mask[static_cast<size_t>(v)] + sign * strength * 0.35f * w, 0.0f, 1.0f);
+      if (std::fabs(value - mesh.mask[static_cast<size_t>(v)]) > 1.0e-5f) {
+        mesh.mask[static_cast<size_t>(v)] = value;
+        moved = true;
+        if (movedOut) movedOut->push_back(v);
+      }
+      continue;
+    }
+    const float maskScale = hasMask ? Clamp(1.0f - mesh.mask[static_cast<size_t>(v)], 0.0f, 1.0f) : 1.0f;
+    const float localStrength = strength * maskScale;
     Vec3 next = p;
     switch (brushValue) {
       case static_cast<int>(SculptBrush::Draw): {
         const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
-        next = p + n * (sign * strength * radius * 0.12f * w);
+        next = p + n * (sign * localStrength * radius * 0.12f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Inflate): {
         const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
-        next = p + n * (sign * strength * radius * 0.10f * w);
+        next = p + n * (sign * localStrength * radius * 0.10f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Smooth): {
@@ -897,33 +1113,62 @@ bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, cons
         }
         if (count > 0) {
           const Vec3 avg = sum / static_cast<float>(count);
-          if (subtract) next = p + (p - avg) * (strength * 0.25f * w);
-          else next = p + (avg - p) * (Clamp(strength * 0.65f * w, 0.0f, 1.0f));
+          if (subtract) next = p + (p - avg) * (localStrength * 0.25f * w);
+          else next = p + (avg - p) * (Clamp(localStrength * 0.65f * w, 0.0f, 1.0f));
         }
         break;
       }
       case static_cast<int>(SculptBrush::Flatten): {
         const float h = Dot(p - center, normal);
-        next = p - normal * (h * strength * 0.6f * w);
+        next = p - normal * (h * localStrength * 0.6f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Pinch): {
         const Vec3 toCenter = center - p;
         const Vec3 tangent = toCenter - normal * Dot(toCenter, normal);
-        next = p + tangent * (sign * strength * 0.35f * w);
+        next = p + tangent * (sign * localStrength * 0.35f * w);
         break;
       }
       case static_cast<int>(SculptBrush::Twist): {
-        const float angle = sign * strength * 0.35f * w;
+        const float angle = sign * localStrength * 0.35f * w;
         next = RotateAroundAxis(p, center, normal, angle);
         break;
       }
       case static_cast<int>(SculptBrush::Clay): {
-        const float target = sign * strength * radius * 0.15f;
+        const float target = sign * localStrength * radius * 0.15f;
         const float h = Dot(p - center, normal);
-        const float limit = radius * 0.15f * strength;
+        const float limit = radius * 0.15f * localStrength;
         const float deltaH = Clamp(target - h, -limit, limit) * w * 0.6f;
         next = p + normal * deltaH;
+        break;
+      }
+      case static_cast<int>(SculptBrush::Crease): {
+        const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
+        next = p - n * (sign * localStrength * radius * 0.17f * w * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Fold): {
+        const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
+        const Vec3 toCenter = center - p;
+        const Vec3 tangent = toCenter - n * Dot(toCenter, n);
+        next = p + n * (sign * localStrength * radius * 0.14f * w) +
+               tangent * (sign * localStrength * 0.30f * w * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Stretch): {
+        const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
+        const Vec3 radial = p - center;
+        const Vec3 tangent = radial - n * Dot(radial, n);
+        next = p + tangent * (sign * localStrength * 0.45f * w);
+        break;
+      }
+      case static_cast<int>(SculptBrush::Pattern): {
+        const Vec3 n = LengthSq(normals[i]) > 0.25f ? normals[i] : normal;
+        Vec3 tangent = Cross(n, Vec3{0.0f, 1.0f, 0.0f});
+        if (LengthSq(tangent) < 1.0e-6f) tangent = Cross(n, Vec3{1.0f, 0.0f, 0.0f});
+        tangent = Normalize(tangent);
+        const float phase = Dot(p - center, tangent) / std::max(radius, 1.0e-5f) * kPi * 6.0f;
+        next = p + n * (sign * localStrength * radius * 0.08f * w * std::sin(phase));
         break;
       }
       default:

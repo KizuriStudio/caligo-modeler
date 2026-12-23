@@ -17,25 +17,6 @@ namespace caligo {
 
 namespace {
 
-bool RayTriangle(const Vec3& origin, const Vec3& dir, const Vec3& a, const Vec3& b, const Vec3& c, float* outT) {
-  const Vec3 e1 = b - a;
-  const Vec3 e2 = c - a;
-  const Vec3 p = Cross(dir, e2);
-  const float det = Dot(e1, p);
-  if (std::fabs(det) < 1.0e-9f) return false;
-  const float inv = 1.0f / det;
-  const Vec3 tv = origin - a;
-  const float u = Dot(tv, p) * inv;
-  if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) return false;
-  const Vec3 q = Cross(tv, e1);
-  const float v = Dot(dir, q) * inv;
-  if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) return false;
-  const float t = Dot(e2, q) * inv;
-  if (t <= 1.0e-4f) return false;
-  *outT = t;
-  return true;
-}
-
 std::string JsonEscape(const std::string& text) {
   std::string out;
   out.reserve(text.size() + 8);
@@ -120,7 +101,6 @@ Vec3 QuatToEulerDeg(const Quat& qIn) {
   const float wy = q.w * q.y;
   const float wz = q.w * q.z;
   const float r00 = 1.0f - 2.0f * (yy + zz);
-  const float r01 = 2.0f * (xy - wz);
   const float r10 = 2.0f * (xy + wz);
   const float r11 = 1.0f - 2.0f * (xx + zz);
   const float r12 = 2.0f * (yz - wx);
@@ -358,7 +338,10 @@ size_t Document::EstimateMemoryBytes(const DocumentState& st) {
   for (const Object& o : st.objects) {
     bytes += o.mesh.positions.capacity() * sizeof(Vec3) + 64;
     bytes += o.mesh.faces.capacity() * sizeof(Face);
-    for (const Face& f : o.mesh.faces) bytes += f.v.capacity() * sizeof(int) + 16;
+    // Approximate the per-face vertex storage without walking every face; this
+    // keeps memory estimates cheap even on million triangle meshes.
+    bytes += o.mesh.faces.size() * 24;
+    bytes += o.mesh.mask.capacity() * sizeof(float);
     bytes += o.mesh.cornerUV.capacity() * sizeof(Vec2);
     bytes += o.mesh.cornerColor.capacity() * sizeof(Vec4);
     bytes += o.mesh.cornerNormal.capacity() * sizeof(Vec3);
@@ -380,7 +363,43 @@ size_t Document::EstimateStateBytes() const { return EstimateMemoryBytes(state);
 void Document::InvalidateStatsCache() const {
   statsCached = false;
   statsSig = 0;
+  dimsCached = false;
 }
+
+namespace {
+
+size_t UndoEntryBytes(const UndoEntry& entry) {
+  if (entry.vertexDelta) {
+    return entry.verts.capacity() * sizeof(int) + entry.beforePositions.capacity() * sizeof(Vec3) +
+           entry.afterPositions.capacity() * sizeof(Vec3) + entry.beforeMask.capacity() * sizeof(float) +
+           entry.afterMask.capacity() * sizeof(float) + 64;
+  }
+  return Document::EstimateMemoryBytes(entry.state);
+}
+
+void ApplyUndoEntryToMesh(const UndoEntry& entry, std::vector<Object>& objects, bool useBefore) {
+  if (!entry.vertexDelta || entry.objectIndex < 0 || entry.objectIndex >= static_cast<int>(objects.size())) return;
+  Object& object = objects[static_cast<size_t>(entry.objectIndex)];
+  Mesh& mesh = object.mesh;
+  const std::vector<Vec3>& positions = useBefore ? entry.beforePositions : entry.afterPositions;
+  const size_t count = std::min(entry.verts.size(), positions.size());
+  for (size_t i = 0; i < count; ++i) {
+    const int v = entry.verts[i];
+    if (v >= 0 && v < mesh.VertexCount()) mesh.positions[static_cast<size_t>(v)] = positions[i];
+  }
+  if (entry.hasMask) {
+    const std::vector<float>& maskValues = useBefore ? entry.beforeMask : entry.afterMask;
+    if (maskValues.size() == entry.verts.size() && !entry.verts.empty()) {
+      if (mesh.mask.size() != mesh.positions.size()) mesh.mask.resize(mesh.positions.size(), 0.0f);
+      for (size_t i = 0; i < entry.verts.size(); ++i) {
+        const int v = entry.verts[i];
+        if (v >= 0 && v < mesh.VertexCount()) mesh.mask[static_cast<size_t>(v)] = maskValues[i];
+      }
+    }
+  }
+}
+
+}  // namespace
 
 void Document::TrimUndoStacks() {
   // Keep the history bounded in both step count and memory so heavy meshes do not
@@ -388,24 +407,29 @@ void Document::TrimUndoStacks() {
   constexpr size_t kMaxUndoBytes = 160ull * 1024ull * 1024ull;
   constexpr size_t kMaxStackEntries = 64;
   size_t total = 0;
-  for (const UndoEntry& entry : undoStack) total += EstimateMemoryBytes(entry.state);
+  for (const UndoEntry& entry : undoStack) total += UndoEntryBytes(entry);
   while (undoStack.size() > 1 && (undoStack.size() > kMaxStackEntries || total > kMaxUndoBytes)) {
-    total -= EstimateMemoryBytes(undoStack.front().state);
+    total -= UndoEntryBytes(undoStack.front());
     undoStack.erase(undoStack.begin());
   }
   total = 0;
-  for (const UndoEntry& entry : redoStack) total += EstimateMemoryBytes(entry.state);
+  for (const UndoEntry& entry : redoStack) total += UndoEntryBytes(entry);
   while (redoStack.size() > 1 && (redoStack.size() > kMaxStackEntries || total > kMaxUndoBytes)) {
-    total -= EstimateMemoryBytes(redoStack.front().state);
+    total -= UndoEntryBytes(redoStack.front());
     redoStack.erase(redoStack.begin());
   }
 }
 
 void Document::PushUndo(const DocumentState& before, const std::string& label) {
-  undoStack.push_back({before, label});
+  if (label.rfind("Subdividir multirres", 0) != 0) ResetMultiresCache();
+  UndoEntry entry;
+  entry.state = before;
+  entry.label = label;
+  undoStack.push_back(std::move(entry));
   redoStack.clear();
   TrimUndoStacks();
   InvalidateEvaluation();
+  InvalidateStatsCache();
   ++revision;
 }
 
@@ -413,11 +437,20 @@ bool Document::Undo() {
   if (undoStack.empty()) return false;
   UndoEntry entry = std::move(undoStack.back());
   undoStack.pop_back();
-  redoStack.push_back({state, entry.label});
-  TrimUndoStacks();
-  state = std::move(entry.state);
+  if (entry.vertexDelta) {
+    ApplyUndoEntryToMesh(entry, state.objects, true);
+    redoStack.push_back(std::move(entry));
+  } else {
+    UndoEntry inverse;
+    inverse.state = state;
+    inverse.label = entry.label;
+    redoStack.push_back(std::move(inverse));
+    state = std::move(entry.state);
+  }
   session.active = false;
   InvalidateEvaluation();
+  InvalidateStatsCache();
+  if (!entry.vertexDelta) ResetMultiresCache();
   ++revision;
   return true;
 }
@@ -426,11 +459,20 @@ bool Document::Redo() {
   if (redoStack.empty()) return false;
   UndoEntry entry = std::move(redoStack.back());
   redoStack.pop_back();
-  undoStack.push_back({state, entry.label});
-  TrimUndoStacks();
-  state = std::move(entry.state);
+  if (entry.vertexDelta) {
+    ApplyUndoEntryToMesh(entry, state.objects, false);
+    undoStack.push_back(std::move(entry));
+  } else {
+    UndoEntry inverse;
+    inverse.state = state;
+    inverse.label = entry.label;
+    undoStack.push_back(std::move(inverse));
+    state = std::move(entry.state);
+  }
   session.active = false;
   InvalidateEvaluation();
+  InvalidateStatsCache();
+  if (!entry.vertexDelta) ResetMultiresCache();
   ++revision;
   return true;
 }
@@ -580,13 +622,6 @@ Mat4 Document::ProjMatrix() const { return camera.Proj(Aspect()); }
 
 namespace {
 
-Mat4 ObjectWorldMatrixFor(const Object& object, const std::vector<Object>& objects) {
-  for (size_t i = 0; i < objects.size(); ++i) {
-    if (&objects[i] == &object) return ObjectWorldMatrix(object, objects);
-  }
-  return ObjectWorldMatrix(object, objects);
-}
-
 Vec3 TransformNormalAffine(const Mat4& m, const Vec3& n) {
   const Vec3 c0{m.m[0], m.m[1], m.m[2]};
   const Vec3 c1{m.m[4], m.m[5], m.m[6]};
@@ -596,34 +631,36 @@ Vec3 TransformNormalAffine(const Mat4& m, const Vec3& n) {
   return len > 1.0e-12f ? r / len : Vec3{0.0f, 0.0f, 0.0f};
 }
 
-Mat4 InvertLocalMatrix(const Object& object) {
-  const Vec3 safeScale{std::fabs(object.scale.x) > 1.0e-6f ? object.scale.x : 1.0f,
-                       std::fabs(object.scale.y) > 1.0e-6f ? object.scale.y : 1.0f,
-                       std::fabs(object.scale.z) > 1.0e-6f ? object.scale.z : 1.0f};
-  Quat inv = QuatNormalize(object.rotation);
-  inv = {-inv.x, -inv.y, -inv.z, inv.w};
-  const Vec3 t = QuatRotate(inv, -object.position);
-  const Vec3 c0 = QuatRotate(inv, {1.0f / safeScale.x, 0.0f, 0.0f});
-  const Vec3 c1 = QuatRotate(inv, {0.0f, 1.0f / safeScale.y, 0.0f});
-  const Vec3 c2 = QuatRotate(inv, {0.0f, 0.0f, 1.0f / safeScale.z});
-  Mat4 m;
-  m.m[0] = c0.x; m.m[1] = c0.y; m.m[2] = c0.z; m.m[3] = 0.0f;
-  m.m[4] = c1.x; m.m[5] = c1.y; m.m[6] = c1.z; m.m[7] = 0.0f;
-  m.m[8] = c2.x; m.m[9] = c2.y; m.m[10] = c2.z; m.m[11] = 0.0f;
-  m.m[12] = t.x; m.m[13] = t.y; m.m[14] = t.z; m.m[15] = 1.0f;
-  return m;
+bool Mat4InvertAffine(const Mat4& m, Mat4* out) {
+  const Vec3 c0{m.m[0], m.m[1], m.m[2]};
+  const Vec3 c1{m.m[4], m.m[5], m.m[6]};
+  const Vec3 c2{m.m[8], m.m[9], m.m[10]};
+  const float det = Dot(c0, Cross(c1, c2));
+  if (std::fabs(det) < 1.0e-14f) return false;
+  const float invDet = 1.0f / det;
+  const Vec3 r0 = Cross(c1, c2) * invDet;
+  const Vec3 r1 = Cross(c2, c0) * invDet;
+  const Vec3 r2 = Cross(c0, c1) * invDet;
+  const Vec3 t{m.m[12], m.m[13], m.m[14]};
+  Mat4 r;
+  r.m[0] = r0.x; r.m[4] = r0.y; r.m[8] = r0.z; r.m[12] = -Dot(r0, t);
+  r.m[1] = r1.x; r.m[5] = r1.y; r.m[9] = r1.z; r.m[13] = -Dot(r1, t);
+  r.m[2] = r2.x; r.m[6] = r2.y; r.m[10] = r2.z; r.m[14] = -Dot(r2, t);
+  r.m[3] = 0.0f; r.m[7] = 0.0f; r.m[11] = 0.0f; r.m[15] = 1.0f;
+  if (out) *out = r;
+  return true;
 }
 
 }  // namespace
 
 Vec3 Document::WorldPoint(const Object& object, const Vec3& local) const {
-  const Mat4 m = ObjectWorldMatrixFor(object, state.objects);
+  const Mat4 m = ObjectWorldMatrix(object, state.objects);
   const Vec4 p = Mat4MulVec4(m, {local.x, local.y, local.z, 1.0f});
   return {p.x, p.y, p.z};
 }
 
 Vec3 Document::WorldNormal(const Object& object, const Vec3& local) const {
-  const Mat4 m = ObjectWorldMatrixFor(object, state.objects);
+  const Mat4 m = ObjectWorldMatrix(object, state.objects);
   return TransformNormalAffine(m, local);
 }
 
@@ -637,13 +674,15 @@ std::vector<int> Document::SelectedVertexIndices() const {
       if (state.sel.verts[v]) result.push_back(v);
     }
   } else if (state.mode == SelectionMode::Edge) {
-    Topology topo = BuildTopology(mesh);
+    // Edge keys already store both endpoint indices, so no topology rebuild is
+    // needed to recover the selected vertices.
     std::unordered_set<int> set;
-    for (const Edge& edge : topo.edges) {
-      if (state.sel.edges.count(EdgeKey(edge.a, edge.b))) {
-        set.insert(edge.a);
-        set.insert(edge.b);
-      }
+    const int vertexCount = mesh.VertexCount();
+    for (uint64_t key : state.sel.edges) {
+      const int a = static_cast<int>(key >> 32);
+      const int b = static_cast<int>(key & 0xFFFFFFFFu);
+      if (a >= 0 && a < vertexCount) set.insert(a);
+      if (b >= 0 && b < vertexCount) set.insert(b);
     }
     result.assign(set.begin(), set.end());
     std::sort(result.begin(), result.end());
@@ -1150,8 +1189,14 @@ void Document::DeleteActiveObject() {
   if (!ActiveObject()) return;
   const DocumentState before = state;
   const int removedIndex = state.active;
+  const int removedParent = state.objects[static_cast<size_t>(removedIndex)].parent;
   state.objects.erase(state.objects.begin() + removedIndex);
   for (Object& object : state.objects) {
+    // Children of the removed object are re-parented to its parent, matching
+    // Blender: deleting a parent never deletes or corrupts the children.
+    if (object.parent == removedIndex) object.parent = removedParent;
+    else if (object.parent > removedIndex) object.parent -= 1;
+    if (object.parent == removedIndex) object.parent = -1;
     for (Modifier& modifier : object.modifiers) {
       if (modifier.type != ModifierType::Boolean) continue;
       const int targetIndex = static_cast<int>(modifier.params[1] + (modifier.params[1] >= 0.0f ? 0.5f : -0.5f));
@@ -1159,6 +1204,11 @@ void Document::DeleteActiveObject() {
       else if (targetIndex > removedIndex) modifier.params[1] = static_cast<float>(targetIndex - 1);
     }
   }
+  for (PickCache& cache : pickCaches) {
+    if (cache.object == removedIndex) cache.revision = 0;
+    else if (cache.object > removedIndex) cache.object -= 1;
+  }
+  ResetMultiresCache();
   if (state.objects.empty()) {
     state.active = -1;
     state.sel = Selection{};
@@ -1173,12 +1223,42 @@ void Document::DuplicateActiveObject() {
   const Object* active = ActiveObject();
   if (!active) return;
   const DocumentState before = state;
-  Object copy = *active;
-  copy.name = UniqueName(state.objects, active->name + " c\u00f3pia");
-  copy.position.x += 0.7f;
-  state.objects.push_back(std::move(copy));
-  state.active = static_cast<int>(state.objects.size()) - 1;
-  state.sel.Resize(state.objects.back().mesh);
+  const int rootIndex = state.active;
+  const int originalCount = static_cast<int>(state.objects.size());
+  // Collect the active object and its descendants so duplicating a parent
+  // brings the whole subtree, preserving local transforms and hierarchy.
+  std::vector<int> subtree;
+  std::vector<bool> inSubtree(static_cast<size_t>(originalCount), false);
+  subtree.push_back(rootIndex);
+  inSubtree[static_cast<size_t>(rootIndex)] = true;
+  for (size_t i = 0; i < subtree.size(); ++i) {
+    const int parent = subtree[i];
+    for (int oi = 0; oi < originalCount; ++oi) {
+      if (inSubtree[static_cast<size_t>(oi)]) continue;
+      if (state.objects[static_cast<size_t>(oi)].parent == parent) {
+        inSubtree[static_cast<size_t>(oi)] = true;
+        subtree.push_back(oi);
+      }
+    }
+  }
+  std::vector<int> newIndex(static_cast<size_t>(originalCount), -1);
+  // Assign sequential indices in traversal order.
+  int nextIndex = originalCount;
+  for (int oi : subtree) newIndex[static_cast<size_t>(oi)] = nextIndex++;
+  for (size_t k = 0; k < subtree.size(); ++k) {
+    const int src = subtree[k];
+    Object copy = state.objects[static_cast<size_t>(src)];
+    copy.name = UniqueName(state.objects, copy.name + " c\u00f3pia");
+    const int parent = copy.parent;
+    if (parent >= 0 && parent < originalCount && newIndex[static_cast<size_t>(parent)] >= 0) {
+      copy.parent = newIndex[static_cast<size_t>(parent)];
+    }
+    if (src == rootIndex) copy.position.x += 0.7f;
+    state.objects.push_back(std::move(copy));
+  }
+  state.active = newIndex[static_cast<size_t>(rootIndex)];
+  state.sel.Resize(state.objects[state.active].mesh);
+  ResetMultiresCache();
   PushUndo(before, "Duplicar objeto");
 }
 
@@ -1911,11 +1991,14 @@ bool Document::PickVertex(float x, float y, float thresholdPx, int* outVertex) c
   float bestDist = thresholdPx;
   float bestDepth = std::numeric_limits<float>::infinity();
   int best = -1;
+  const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
   for (int v = 0; v < obj->mesh.VertexCount(); ++v) {
+    const Vec4 p4 = Mat4MulVec4(world, {obj->mesh.positions[v].x, obj->mesh.positions[v].y,
+                                        obj->mesh.positions[v].z, 1.0f});
     float sx = 0.0f;
     float sy = 0.0f;
     float depth = 0.0f;
-    if (!ProjectPoint(WorldPoint(*obj, obj->mesh.positions[v]), &sx, &sy, &depth)) continue;
+    if (!ProjectPoint({p4.x, p4.y, p4.z}, &sx, &sy, &depth)) continue;
     const float d = std::sqrt((sx - x) * (sx - x) + (sy - y) * (sy - y));
     if (d > thresholdPx) continue;
     if (best < 0 || d < bestDist - 1.0f || (std::fabs(d - bestDist) <= 1.0f && depth < bestDepth)) {
@@ -1932,11 +2015,53 @@ bool Document::PickVertex(float x, float y, float thresholdPx, int* outVertex) c
 bool Document::PickEdge(float x, float y, float thresholdPx, uint64_t* outKey) const {
   const Object* obj = ActiveObject();
   if (!obj) return false;
+  const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+  const int meshFaces = obj->mesh.FaceCount();
+  if (meshFaces > 50000) {
+    // Dense meshes skip building the full edge topology: raycast to the hit face
+    // and pick the closest edge of that face on screen.
+    int face = -1;
+    if (!PickFace(x, y, &face) || face < 0 || face >= meshFaces) return false;
+    const Face& f = obj->mesh.faces[static_cast<size_t>(face)];
+    const int n = static_cast<int>(f.v.size());
+    float bestDist = thresholdPx;
+    uint64_t bestKey = 0;
+    bool found = false;
+    for (int i = 0; i < n; ++i) {
+      const int a = f.v[static_cast<size_t>(i)];
+      const int b = f.v[static_cast<size_t>((i + 1) % n)];
+      if (a < 0 || b < 0 || a >= obj->mesh.VertexCount() || b >= obj->mesh.VertexCount()) continue;
+      const Vec4 pa = Mat4MulVec4(world, {obj->mesh.positions[a].x, obj->mesh.positions[a].y,
+                                          obj->mesh.positions[a].z, 1.0f});
+      const Vec4 pb = Mat4MulVec4(world, {obj->mesh.positions[b].x, obj->mesh.positions[b].y,
+                                          obj->mesh.positions[b].z, 1.0f});
+      float ax = 0.0f, ay = 0.0f, ad = 0.0f, bx = 0.0f, by = 0.0f, bd = 0.0f;
+      const bool va = ProjectPoint({pa.x, pa.y, pa.z}, &ax, &ay, &ad);
+      const bool vb = ProjectPoint({pb.x, pb.y, pb.z}, &bx, &by, &bd);
+      float dist = thresholdPx + 1.0f;
+      if (va && vb) dist = DistancePointSegment2D(x, y, ax, ay, bx, by, nullptr);
+      else if (va) dist = std::sqrt((ax - x) * (ax - x) + (ay - y) * (ay - y));
+      else if (vb) dist = std::sqrt((bx - x) * (bx - x) + (by - y) * (by - y));
+      if (dist <= bestDist) {
+        bestDist = dist;
+        bestKey = EdgeKey(a, b);
+        found = true;
+      }
+    }
+    if (!found) return false;
+    *outKey = bestKey;
+    return true;
+  }
   const Topology topo = BuildTopology(obj->mesh);
   float bestDist = thresholdPx;
   float bestDepth = std::numeric_limits<float>::infinity();
   uint64_t bestKey = 0;
   bool found = false;
+  auto projectLocal = [&](int idx, float* sx, float* sy, float* depth) {
+    const Vec4 p4 = Mat4MulVec4(world, {obj->mesh.positions[idx].x, obj->mesh.positions[idx].y,
+                                        obj->mesh.positions[idx].z, 1.0f});
+    return ProjectPoint({p4.x, p4.y, p4.z}, sx, sy, depth);
+  };
   for (const Edge& edge : topo.edges) {
     float ax = 0.0f;
     float ay = 0.0f;
@@ -1944,8 +2069,8 @@ bool Document::PickEdge(float x, float y, float thresholdPx, uint64_t* outKey) c
     float bx = 0.0f;
     float by = 0.0f;
     float bd = 0.0f;
-    const bool va = ProjectPoint(WorldPoint(*obj, obj->mesh.positions[edge.a]), &ax, &ay, &ad);
-    const bool vb = ProjectPoint(WorldPoint(*obj, obj->mesh.positions[edge.b]), &bx, &by, &bd);
+    const bool va = projectLocal(edge.a, &ax, &ay, &ad);
+    const bool vb = projectLocal(edge.b, &bx, &by, &bd);
     if (!va && !vb) continue;
     float dist = 0.0f;
     float depth = 0.0f;
@@ -1975,24 +2100,41 @@ bool Document::PickEdge(float x, float y, float thresholdPx, uint64_t* outKey) c
 
 bool Document::PickFace(float x, float y, int* outFace) const {
   const Object* obj = ActiveObject();
-  if (!obj) return false;
+  if (!obj || obj->mesh.faces.empty()) return false;
   Vec3 origin;
   Vec3 dir;
   if (!MakeRay(x, y, &origin, &dir)) return false;
-  float bestT = std::numeric_limits<float>::infinity();
-  int best = -1;
-  for (int f = 0; f < obj->mesh.FaceCount(); ++f) {
-    const auto tris = TriangulateFace(obj->mesh, f);
-    for (const auto& tri : tris) {
-      const Vec3 a = WorldPoint(*obj, obj->mesh.positions[tri[0]]);
-      const Vec3 b = WorldPoint(*obj, obj->mesh.positions[tri[1]]);
-      const Vec3 c = WorldPoint(*obj, obj->mesh.positions[tri[2]]);
-      float t = 0.0f;
-      if (RayTriangle(origin, dir, a, b, c, &t) && t < bestT) {
-        bestT = t;
-        best = f;
-      }
+  const Mesh& mesh = obj->mesh;
+  const int oi = state.active;
+  PickCache* cache = nullptr;
+  for (PickCache& entry : pickCaches) {
+    if (entry.object == oi) {
+      cache = &entry;
+      break;
     }
+  }
+  if (!cache) {
+    pickCaches.push_back(PickCache{});
+    cache = &pickCaches.back();
+    cache->object = oi;
+    cache->revision = 0;
+  }
+  if (cache->revision != revision || cache->verts != mesh.positions.size() ||
+      cache->faces != mesh.faces.size() || !cache->accel.valid) {
+    BuildPickAccel(mesh, cache->accel);
+    cache->revision = revision;
+    cache->verts = mesh.positions.size();
+    cache->faces = mesh.faces.size();
+  }
+  const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+  Mat4 inv;
+  if (!Mat4InvertAffine(world, &inv)) return false;
+  const Vec4 lo4 = Mat4MulVec4(inv, {origin.x, origin.y, origin.z, 1.0f});
+  const Vec4 ld4 = Mat4MulVec4(inv, {dir.x, dir.y, dir.z, 0.0f});
+  float bestT = 0.0f;
+  int best = -1;
+  if (!RaycastSculptBvh(mesh, cache->accel, {lo4.x, lo4.y, lo4.z}, {ld4.x, ld4.y, ld4.z}, &bestT, &best)) {
+    return false;
   }
   if (best < 0) return false;
   *outFace = best;
@@ -2008,19 +2150,40 @@ int Document::PickObjectIndex(float x, float y) const {
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& obj = state.objects[oi];
     if (!ObjectIsVisible(oi)) continue;
-    const Mesh eval = EvaluateObject(obj, &state.objects);
-    for (int f = 0; f < eval.FaceCount(); ++f) {
-      const auto tris = TriangulateFace(eval, f);
-      for (const auto& tri : tris) {
-        const Vec3 a = WorldPoint(obj, eval.positions[tri[0]]);
-        const Vec3 b = WorldPoint(obj, eval.positions[tri[1]]);
-        const Vec3 c = WorldPoint(obj, eval.positions[tri[2]]);
-        float t = 0.0f;
-        if (RayTriangle(origin, dir, a, b, c, &t) && t < bestT) {
-          bestT = t;
-          best = oi;
-        }
+    const Mesh* eval = EvaluatedMesh(oi);
+    if (!eval || eval->faces.empty()) continue;
+    const Mat4 world = ObjectWorldMatrix(obj, state.objects);
+    Mat4 inv;
+    if (!Mat4InvertAffine(world, &inv)) continue;
+    const Vec4 lo4 = Mat4MulVec4(inv, {origin.x, origin.y, origin.z, 1.0f});
+    const Vec4 ld4 = Mat4MulVec4(inv, {dir.x, dir.y, dir.z, 0.0f});
+    const Vec3 lo{lo4.x, lo4.y, lo4.z};
+    const Vec3 ld{ld4.x, ld4.y, ld4.z};
+    PickCache* cache = nullptr;
+    for (PickCache& entry : pickCaches) {
+      if (entry.object == oi) {
+        cache = &entry;
+        break;
       }
+    }
+    if (!cache) {
+      pickCaches.push_back(PickCache{});
+      cache = &pickCaches.back();
+      cache->object = oi;
+      cache->revision = 0;
+    }
+    if (cache->revision != revision || cache->verts != eval->positions.size() ||
+        cache->faces != eval->faces.size() || !cache->accel.valid) {
+      BuildPickAccel(*eval, cache->accel);
+      cache->revision = revision;
+      cache->verts = eval->positions.size();
+      cache->faces = eval->faces.size();
+    }
+    float t = 0.0f;
+    int face = -1;
+    if (RaycastSculptBvh(*eval, cache->accel, lo, ld, &t, &face) && t < bestT) {
+      bestT = t;
+      best = oi;
     }
   }
   return best;
@@ -2680,6 +2843,11 @@ bool Document::SetObjectDimensions(float x, float y, float z) {
 void Document::ClearSculptStroke() {
   sculptStrokeActive = false;
   sculptStrokeChanged = false;
+  sculptTopologyChanged = false;
+  sculptStrokeTouched.clear();
+  sculptStrokeBasePositions.clear();
+  sculptStrokeBaseMask.clear();
+  sculptStrokeHasMask = false;
   sculptGrab = false;
   sculptBase = DocumentState{};
   sculptGrabBase.clear();
@@ -2700,6 +2868,29 @@ void Document::SetSculptMode(bool on) {
   sculptCursorVisible = false;
 }
 
+void Document::ResetMultiresCache() {
+  multiresLevels.clear();
+  multiresLevel = 0;
+  multiresObject = -1;
+}
+
+namespace {
+
+void BuildSymmetrySigns(int mask, std::vector<Vec3>& signs) {
+  signs.clear();
+  signs.push_back({1.0f, 1.0f, 1.0f});
+  for (int subset = 1; subset < 8; ++subset) {
+    if (subset & ~mask) continue;
+    Vec3 s{1.0f, 1.0f, 1.0f};
+    if (subset & 1) s.x = -1.0f;
+    if (subset & 2) s.y = -1.0f;
+    if (subset & 4) s.z = -1.0f;
+    signs.push_back(s);
+  }
+}
+
+}  // namespace
+
 void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
   surfacePatchMeta.clear();
   surfacePatchData.clear();
@@ -2710,7 +2901,7 @@ void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
   const Mesh& mesh = obj->mesh;
   const int vertexCount = mesh.VertexCount();
   if (!sculptAccel.valid || static_cast<int>(sculptAccel.faceStart.size()) != vertexCount + 1) return;
-  if (static_cast<int>(sculptSlotOfVertex.size()) != vertexCount) return;
+  if (static_cast<int>(sculptSlotStart.size()) != vertexCount + 1 || sculptSlotIndices.empty()) return;
   if (++sculptMarkStamp == 0) {
     std::fill(sculptMovedMark.begin(), sculptMovedMark.end(), 0u);
     std::fill(sculptAffectedMark.begin(), sculptAffectedMark.end(), 0u);
@@ -2742,26 +2933,52 @@ void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
       }
     }
   }
+  const bool hasMask = mesh.mask.size() == mesh.positions.size();
+  if (hasMask && sculptPrevMask.size() != mesh.mask.size()) {
+    sculptPrevMask = mesh.mask;
+  }
   sculptSlotsScratch.clear();
   for (int v : sculptAffectedScratch) {
-    const int slot = sculptSlotOfVertex[static_cast<size_t>(v)];
-    if (slot < 0) continue;
-    const size_t base = static_cast<size_t>(slot) * static_cast<size_t>(kSurfaceFloats);
-    if (base + static_cast<size_t>(kSurfaceFloats) > surfaceVertices.size()) continue;
-    if (sculptMovedMark[static_cast<size_t>(v)] == stamp) {
-      const Vec4 wp = Mat4MulVec4(sculptSurfaceWorld, {mesh.positions[static_cast<size_t>(v)].x,
-                                                       mesh.positions[static_cast<size_t>(v)].y,
-                                                       mesh.positions[static_cast<size_t>(v)].z, 1.0f});
-      surfaceVertices[base + 0] = wp.x;
-      surfaceVertices[base + 1] = wp.y;
-      surfaceVertices[base + 2] = wp.z;
-    }
+    const bool posChanged = sculptMovedMark[static_cast<size_t>(v)] == stamp;
+    const float newMask = hasMask ? Clamp(mesh.mask[static_cast<size_t>(v)], 0.0f, 1.0f) : 0.0f;
+    const float oldMask = v < static_cast<int>(sculptPrevMask.size())
+                              ? Clamp(sculptPrevMask[static_cast<size_t>(v)], 0.0f, 1.0f)
+                              : 0.0f;
+    const bool maskChanged = hasMask && std::fabs(newMask - oldMask) > 1.0e-5f;
     const Vec3 localNormal = LocalVertexNormal(mesh, sculptAccel, v);
-    const Vec3 worldNormal = TransformNormalAffine(sculptSurfaceWorld, localNormal);
-    surfaceVertices[base + 3] = worldNormal.x;
-    surfaceVertices[base + 4] = worldNormal.y;
-    surfaceVertices[base + 5] = worldNormal.z;
-    sculptSlotsScratch.push_back(slot);
+    const int begin = sculptSlotStart[static_cast<size_t>(v)];
+    const int end = sculptSlotStart[static_cast<size_t>(v) + 1];
+    for (int si = begin; si < end; ++si) {
+      const int slot = sculptSlotIndices[static_cast<size_t>(si)];
+      if (slot < 0) continue;
+      const size_t base = static_cast<size_t>(slot) * static_cast<size_t>(kSurfaceFloats);
+      if (base + static_cast<size_t>(kSurfaceFloats) > surfaceVertices.size()) continue;
+      if (posChanged) {
+        surfaceVertices[base + 0] = mesh.positions[static_cast<size_t>(v)].x;
+        surfaceVertices[base + 1] = mesh.positions[static_cast<size_t>(v)].y;
+        surfaceVertices[base + 2] = mesh.positions[static_cast<size_t>(v)].z;
+      }
+      surfaceVertices[base + 3] = localNormal.x;
+      surfaceVertices[base + 4] = localNormal.y;
+      surfaceVertices[base + 5] = localNormal.z;
+      if (maskChanged) {
+        const Vec3 maskColor{0.07f, 0.09f, 0.15f};
+        const float oldF = oldMask * 0.72f;
+        const float newF = newMask * 0.72f;
+        for (int c = 0; c < 3; ++c) {
+          const float stored = surfaceVertices[base + 6 + static_cast<size_t>(c)];
+          float baseColor = maskColor[static_cast<size_t>(c)];
+          if (oldF < 0.999f) {
+            baseColor = Clamp((stored - maskColor[static_cast<size_t>(c)] * oldF) / (1.0f - oldF), 0.0f, 1.0f);
+          }
+          surfaceVertices[base + 6 + static_cast<size_t>(c)] = baseColor * (1.0f - newF) + maskColor[static_cast<size_t>(c)] * newF;
+        }
+      }
+      sculptSlotsScratch.push_back(slot);
+    }
+    if (maskChanged && v >= 0 && v < static_cast<int>(sculptPrevMask.size())) {
+      sculptPrevMask[static_cast<size_t>(v)] = newMask;
+    }
   }
   if (sculptSlotsScratch.empty()) return;
   std::sort(sculptSlotsScratch.begin(), sculptSlotsScratch.end());
@@ -2799,13 +3016,13 @@ bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoi
     BuildSculptAccel(object.mesh, sculptAccel);
     sculptAccelReady = true;
   }
-  const Quat inv{-object.rotation.x, -object.rotation.y, -object.rotation.z, object.rotation.w};
-  auto safeScale = [](float v) { return std::fabs(v) > 1.0e-5f ? v : (v < 0.0f ? -1.0e-5f : 1.0e-5f); };
-  const Vec3 scale{safeScale(object.scale.x), safeScale(object.scale.y), safeScale(object.scale.z)};
-  const Vec3 ro = QuatRotate(inv, origin - object.position);
-  const Vec3 rd = QuatRotate(inv, dir);
-  const Vec3 lo{ro.x / scale.x, ro.y / scale.y, ro.z / scale.z};
-  const Vec3 ld{rd.x / scale.x, rd.y / scale.y, rd.z / scale.z};
+  const Mat4 world = ObjectWorldMatrix(object, state.objects);
+  Mat4 inv;
+  if (!Mat4InvertAffine(world, &inv)) return false;
+  const Vec4 lo4 = Mat4MulVec4(inv, {origin.x, origin.y, origin.z, 1.0f});
+  const Vec4 ld4 = Mat4MulVec4(inv, {dir.x, dir.y, dir.z, 0.0f});
+  const Vec3 lo{lo4.x, lo4.y, lo4.z};
+  const Vec3 ld{ld4.x, ld4.y, ld4.z};
   float bestT = 0.0f;
   int bestFace = -1;
   if (!RaycastSculptBvh(object.mesh, sculptAccel, lo, ld, &bestT, &bestFace)) return false;
@@ -2823,7 +3040,7 @@ bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoi
 }
 
 bool Document::ApplySculptDab(bool first, float x, float y, int brush, float radiusPx, float strength,
-                              bool subtract, bool symmetryX) {
+                              bool subtract, int symmetryMask) {
   Object* obj = ActiveObject();
   if (!obj || !ObjectIsVisible(state.active)) return false;
   Vec3 lp;
@@ -2843,7 +3060,6 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
   sculptCursorRadius = radiusWorld;
 
   if (first) {
-    sculptBase = state;
     sculptStrokeChanged = false;
   }
 
@@ -2859,7 +3075,7 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
       sculptGrabBase = obj->mesh.positions;
       sculptGrabTouched.clear();
     }
-    UpdateSculptGrab(x, y, symmetryX);
+    UpdateSculptGrab(x, y, symmetryMask);
     return true;
   }
 
@@ -2867,26 +3083,45 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
   surfacePatchData.clear();
   sculptPatchValid = false;
   sculptMovedScratch.clear();
-  bool moved = ApplySculptBrushLocal(obj->mesh, sculptAccel, brush, lp, ln, radiusLocal, strength, subtract,
-                                     &sculptMovedScratch);
-  if (symmetryX) {
-    const Vec3 mirroredCenter{-lp.x, lp.y, lp.z};
-    const Vec3 mirroredNormal{-ln.x, ln.y, ln.z};
-    if (ApplySculptBrushLocal(obj->mesh, sculptAccel, brush, mirroredCenter, mirroredNormal, radiusLocal, strength,
-                              subtract, &sculptMovedScratch)) {
+
+  // Dynamic topology refines the mesh only inside the brush area before the
+  // stroke is applied. The mesh keeps growing as needed without any fixed cap.
+  if (sculptDynamicTopology && brush != static_cast<int>(SculptBrush::Mask) && !obj->mesh.Empty()) {
+    const float maxEdge = radiusLocal * (0.55f - 0.47f * Clamp(sculptDynamicDetail, 0.0f, 1.0f));
+    const int added = DynamicSubdivideMesh(obj->mesh, lp, radiusLocal, maxEdge, 1);
+    if (added > 0) {
+      sculptTopologyChanged = true;
+      sculptSurfaceActive = false;
+      sculptPatchValid = false;
+      BuildSculptAccel(obj->mesh, sculptAccel);
+      sculptAccelReady = true;
+    }
+  }
+
+  const float effStrength = Clamp(strength * sculptPressure, 0.0f, 1.0f);
+  const Vec3 tiltedCenter = lp + Vec3{sculptTiltX * radiusLocal * 0.25f, sculptTiltY * radiusLocal * 0.25f, 0.0f};
+  std::vector<Vec3> signs;
+  BuildSymmetrySigns(symmetryMask, signs);
+  bool moved = false;
+  for (const Vec3& s : signs) {
+    const Vec3 center{tiltedCenter.x * s.x, tiltedCenter.y * s.y, tiltedCenter.z * s.z};
+    const Vec3 normal{ln.x * s.x, ln.y * s.y, ln.z * s.z};
+    if (ApplySculptBrushLocal(obj->mesh, sculptAccel, brush, center, normal, radiusLocal, effStrength, subtract,
+                              &sculptMovedScratch)) {
       moved = true;
     }
   }
+  for (int v : sculptMovedScratch) sculptStrokeTouched.push_back(v);
   if (moved) {
     RefitSculptAccel(obj->mesh, sculptAccel, sculptMovedScratch);
-    RefreshSculptSurface(sculptMovedScratch);
+    if (sculptSurfaceActive) RefreshSculptSurface(sculptMovedScratch);
     sculptStrokeChanged = true;
     ++revision;
   }
   return true;
 }
 
-void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
+void Document::UpdateSculptGrab(float x, float y, int symmetryMask) {
   Object* obj = ActiveObject();
   if (!obj || !sculptGrab) return;
   if (sculptGrabBase.size() != obj->mesh.positions.size()) return;
@@ -2907,7 +3142,7 @@ void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
   if (std::fabs(dx) < 1.0e-5f && std::fabs(dy) < 1.0e-5f) {
     if (!sculptMovedScratch.empty()) {
       RefitSculptAccel(obj->mesh, sculptAccel, sculptMovedScratch);
-      RefreshSculptSurface(sculptMovedScratch);
+      if (sculptSurfaceActive) RefreshSculptSurface(sculptMovedScratch);
     }
     sculptCursorWorld = sculptGrabWorldAnchor;
     sculptCursorVisible = true;
@@ -2915,22 +3150,27 @@ void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
   }
   const Vec3 worldDelta =
       camera.Right() * (dx * sculptGrabWorldPerPixel) + camera.Up() * (-dy * sculptGrabWorldPerPixel);
-  const Quat inv{-obj->rotation.x, -obj->rotation.y, -obj->rotation.z, obj->rotation.w};
-  auto safeScale = [](float v) { return std::fabs(v) > 1.0e-5f ? v : (v < 0.0f ? -1.0e-5f : 1.0e-5f); };
-  const Vec3 scale{safeScale(obj->scale.x), safeScale(obj->scale.y), safeScale(obj->scale.z)};
-  const Vec3 rd = QuatRotate(inv, worldDelta);
-  const Vec3 localDelta{rd.x / scale.x, rd.y / scale.y, rd.z / scale.z};
-  const Vec3 mirroredDelta{-localDelta.x, localDelta.y, localDelta.z};
-  const Vec3 mirrorAnchor{-sculptGrabAnchor.x, sculptGrabAnchor.y, sculptGrabAnchor.z};
-  ApplySculptGrabLocal(obj->mesh, sculptAccel, sculptGrabBase, sculptGrabAnchor, mirrorAnchor, sculptGrabRadius,
-                       localDelta, mirroredDelta, symmetryX, &sculptMovedScratch);
+  const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+  Mat4 invWorld;
+  if (!Mat4InvertAffine(world, &invWorld)) return;
+  const Vec4 localDelta4 = Mat4MulVec4(invWorld, {worldDelta.x, worldDelta.y, worldDelta.z, 0.0f});
+  const Vec3 localDelta{localDelta4.x, localDelta4.y, localDelta4.z};
+  std::vector<Vec3> signs;
+  BuildSymmetrySigns(symmetryMask, signs);
+  for (const Vec3& s : signs) {
+    const Vec3 anchor{sculptGrabAnchor.x * s.x, sculptGrabAnchor.y * s.y, sculptGrabAnchor.z * s.z};
+    const Vec3 delta{localDelta.x * s.x, localDelta.y * s.y, localDelta.z * s.z};
+    ApplySculptGrabLocal(obj->mesh, sculptAccel, sculptGrabBase, anchor, anchor, sculptGrabRadius, delta,
+                         Vec3{0.0f, 0.0f, 0.0f}, false, &sculptMovedScratch);
+  }
   std::sort(sculptMovedScratch.begin(), sculptMovedScratch.end());
   sculptMovedScratch.erase(std::unique(sculptMovedScratch.begin(), sculptMovedScratch.end()),
                            sculptMovedScratch.end());
   sculptGrabTouched = sculptMovedScratch;
+  for (int v : sculptMovedScratch) sculptStrokeTouched.push_back(v);
   if (!sculptMovedScratch.empty()) {
     RefitSculptAccel(obj->mesh, sculptAccel, sculptMovedScratch);
-    RefreshSculptSurface(sculptMovedScratch);
+    if (sculptSurfaceActive) RefreshSculptSurface(sculptMovedScratch);
     sculptStrokeChanged = true;
     ++revision;
   }
@@ -2938,17 +3178,94 @@ void Document::UpdateSculptGrab(float x, float y, bool symmetryX) {
   sculptCursorVisible = true;
 }
 
+void Document::PushSculptDelta(int objectIndex, const std::string& label) {
+  if (objectIndex < 0 || objectIndex >= static_cast<int>(state.objects.size())) return;
+  Object& obj = state.objects[static_cast<size_t>(objectIndex)];
+  Mesh& mesh = obj.mesh;
+  const bool baseSizeOk = sculptStrokeBasePositions.size() == mesh.positions.size();
+  if (!baseSizeOk && !sculptStrokeHasMask) return;
+  std::sort(sculptStrokeTouched.begin(), sculptStrokeTouched.end());
+  sculptStrokeTouched.erase(std::unique(sculptStrokeTouched.begin(), sculptStrokeTouched.end()),
+                            sculptStrokeTouched.end());
+  UndoEntry entry;
+  entry.vertexDelta = true;
+  entry.objectIndex = objectIndex;
+  entry.label = label;
+  const bool maskOk = sculptStrokeHasMask && mesh.mask.size() == mesh.positions.size();
+  if (maskOk && sculptPrevMask.size() != mesh.mask.size()) sculptPrevMask.assign(mesh.mask.size(), 0.0f);
+  for (int v : sculptStrokeTouched) {
+    if (v < 0 || v >= mesh.VertexCount()) continue;
+    bool changed = false;
+    if (baseSizeOk && LengthSq(mesh.positions[static_cast<size_t>(v)] -
+                               sculptStrokeBasePositions[static_cast<size_t>(v)]) > 1.0e-14f) {
+      changed = true;
+    }
+    float beforeMask = 0.0f;
+    float afterMask = 0.0f;
+    if (maskOk) {
+      beforeMask = v < static_cast<int>(sculptStrokeBaseMask.size())
+                       ? sculptStrokeBaseMask[static_cast<size_t>(v)]
+                       : 0.0f;
+      afterMask = mesh.mask[static_cast<size_t>(v)];
+      if (std::fabs(beforeMask - afterMask) > 1.0e-5f) changed = true;
+    }
+    if (!changed) continue;
+    entry.verts.push_back(v);
+    if (baseSizeOk) {
+      entry.beforePositions.push_back(sculptStrokeBasePositions[static_cast<size_t>(v)]);
+      entry.afterPositions.push_back(mesh.positions[static_cast<size_t>(v)]);
+    } else {
+      entry.beforePositions.push_back(mesh.positions[static_cast<size_t>(v)]);
+      entry.afterPositions.push_back(mesh.positions[static_cast<size_t>(v)]);
+    }
+    if (maskOk) {
+      entry.beforeMask.push_back(beforeMask);
+      entry.afterMask.push_back(afterMask);
+      entry.hasMask = true;
+    }
+  }
+  if (entry.verts.empty()) return;
+  undoStack.push_back(std::move(entry));
+  redoStack.clear();
+  TrimUndoStacks();
+  InvalidateEvaluation();
+  InvalidateStatsCache();
+  ++revision;
+}
+
 bool Document::BeginSculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
-                                 bool symmetryX) {
+                                 int symmetryMask, float pressure, float tiltX, float tiltY) {
   if (!sculptMode) return false;
   if (sculptStrokeActive) EndSculptStroke(true);
   Object* obj = ActiveObject();
   if (!obj) return false;
   sculptStrokeChanged = false;
+  sculptTopologyChanged = false;
+  sculptStrokeTouched.clear();
+  sculptPressure = Clamp(pressure, 0.05f, 1.0f);
+  sculptTiltX = Clamp(tiltX, -1.0f, 1.0f);
+  sculptTiltY = Clamp(tiltY, -1.0f, 1.0f);
+  sculptSymmetryMask = symmetryMask;
+  // Dynamic topology can replace the mesh; keep a full snapshot only when it is enabled.
+  if (sculptDynamicTopology) sculptBase = state;
+  else sculptBase = DocumentState{};
+  sculptStrokeBasePositions = obj->mesh.positions;
+  sculptStrokeHasMask = brush == static_cast<int>(SculptBrush::Mask);
+  if (obj->mesh.mask.size() == obj->mesh.positions.size()) {
+    sculptPrevMask = obj->mesh.mask;
+  } else {
+    sculptPrevMask.assign(obj->mesh.positions.size(), 0.0f);
+  }
+  if (sculptStrokeHasMask) {
+    sculptStrokeBaseMask = obj->mesh.mask;
+    sculptStrokeBaseMask.resize(obj->mesh.positions.size(), 0.0f);
+  } else {
+    sculptStrokeBaseMask.clear();
+  }
   BuildSculptAccel(obj->mesh, sculptAccel);
   sculptAccelReady = true;
-  if (!ApplySculptDab(true, x, y, brush, radiusPx, strength, subtract, symmetryX)) {
-    sculptStrokeActive = false;
+  if (!ApplySculptDab(true, x, y, brush, radiusPx, strength, subtract, symmetryMask)) {
+    ClearSculptStroke();
     return false;
   }
   sculptStrokeActive = true;
@@ -2956,29 +3273,177 @@ bool Document::BeginSculptStroke(float x, float y, int brush, float radiusPx, fl
 }
 
 bool Document::SculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
-                            bool symmetryX) {
+                            int symmetryMask, float pressure, float tiltX, float tiltY) {
   if (!sculptMode || !sculptStrokeActive) return false;
+  sculptPressure = Clamp(pressure, 0.05f, 1.0f);
+  sculptTiltX = Clamp(tiltX, -1.0f, 1.0f);
+  sculptTiltY = Clamp(tiltY, -1.0f, 1.0f);
+  sculptSymmetryMask = symmetryMask;
   if (sculptGrab) {
-    UpdateSculptGrab(x, y, symmetryX);
+    UpdateSculptGrab(x, y, symmetryMask);
     return true;
   }
-  return ApplySculptDab(false, x, y, brush, radiusPx, strength, subtract, symmetryX);
+  return ApplySculptDab(false, x, y, brush, radiusPx, strength, subtract, symmetryMask);
 }
 
 bool Document::EndSculptStroke(bool commit) {
   const bool changed = sculptStrokeChanged;
+  Object* obj = ActiveObject();
   if (sculptStrokeActive) {
-    if (commit && changed) {
-      PushUndo(sculptBase, "Esculpir");
-    } else if (!commit && changed) {
-      state = sculptBase;
-      ++revision;
+    if (commit && changed && obj) {
+      if (sculptTopologyChanged || sculptStrokeBasePositions.size() != obj->mesh.positions.size()) {
+        if (!sculptBase.objects.empty()) {
+          PushUndo(sculptBase, "Esculpir");
+        } else {
+          PushSculptDelta(state.active, "Esculpir");
+        }
+      } else {
+        PushSculptDelta(state.active, "Esculpir");
+      }
+    } else if (!commit && changed && obj) {
+      if (sculptTopologyChanged && !sculptBase.objects.empty()) {
+        state = sculptBase;
+        ResetMultiresCache();
+        InvalidateEvaluation();
+        InvalidateStatsCache();
+        ++revision;
+      } else if (sculptStrokeBasePositions.size() == obj->mesh.positions.size()) {
+        obj->mesh.positions = sculptStrokeBasePositions;
+        if (sculptStrokeHasMask) {
+          if (sculptStrokeBaseMask.size() == obj->mesh.positions.size()) obj->mesh.mask = sculptStrokeBaseMask;
+          else obj->mesh.mask.clear();
+        }
+        if (sculptAccelReady) {
+          RefitSculptAccel(obj->mesh, sculptAccel, sculptStrokeTouched);
+        }
+        InvalidateEvaluation();
+        InvalidateStatsCache();
+        ++revision;
+      }
     }
   }
   ClearSculptStroke();
   sculptCursorVisible = false;
   if (changed) ++revision;
   return changed;
+}
+
+bool Document::SculptInvertMask() {
+  if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.Empty()) return false;
+  Mesh& mesh = obj->mesh;
+  if (mesh.mask.size() != mesh.positions.size()) mesh.mask.assign(mesh.positions.size(), 0.0f);
+  UndoEntry entry;
+  entry.vertexDelta = true;
+  entry.objectIndex = state.active;
+  entry.label = "Inverter m\u00e1scara";
+  entry.hasMask = true;
+  for (int v = 0; v < mesh.VertexCount(); ++v) {
+    const float before = Clamp(mesh.mask[static_cast<size_t>(v)], 0.0f, 1.0f);
+    const float after = 1.0f - before;
+    if (std::fabs(after - before) <= 1.0e-5f) continue;
+    mesh.mask[static_cast<size_t>(v)] = after;
+    entry.verts.push_back(v);
+    entry.beforeMask.push_back(before);
+    entry.afterMask.push_back(after);
+  }
+  if (entry.verts.empty()) return false;
+  undoStack.push_back(std::move(entry));
+  redoStack.clear();
+  TrimUndoStacks();
+  InvalidateEvaluation();
+  InvalidateStatsCache();
+  ++revision;
+  return true;
+}
+
+bool Document::SculptClearMask() {
+  if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.Empty()) return false;
+  Mesh& mesh = obj->mesh;
+  if (mesh.mask.size() != mesh.positions.size()) return false;
+  UndoEntry entry;
+  entry.vertexDelta = true;
+  entry.objectIndex = state.active;
+  entry.label = "Limpar m\u00e1scara";
+  entry.hasMask = true;
+  for (int v = 0; v < mesh.VertexCount(); ++v) {
+    const float before = Clamp(mesh.mask[static_cast<size_t>(v)], 0.0f, 1.0f);
+    if (before <= 1.0e-5f) continue;
+    mesh.mask[static_cast<size_t>(v)] = 0.0f;
+    entry.verts.push_back(v);
+    entry.beforeMask.push_back(before);
+    entry.afterMask.push_back(0.0f);
+  }
+  if (entry.verts.empty()) return false;
+  undoStack.push_back(std::move(entry));
+  redoStack.clear();
+  TrimUndoStacks();
+  InvalidateEvaluation();
+  InvalidateStatsCache();
+  ++revision;
+  return true;
+}
+
+void Document::SetSculptDynamicTopology(bool enabled, float detail) {
+  sculptDynamicTopology = enabled;
+  sculptDynamicDetail = Clamp(detail, 0.0f, 1.0f);
+}
+
+bool Document::MultiresSubdivide() {
+  if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.Empty()) return false;
+  if (multiresObject != state.active || multiresLevels.empty()) {
+    multiresLevels.clear();
+    multiresLevels.push_back(obj->mesh);
+    multiresLevel = 0;
+    multiresObject = state.active;
+  } else {
+    if (multiresLevel < 0 || multiresLevel >= static_cast<int>(multiresLevels.size())) {
+      multiresLevel = static_cast<int>(multiresLevels.size()) - 1;
+    }
+    multiresLevels[static_cast<size_t>(multiresLevel)] = obj->mesh;
+  }
+  const Mesh& last = multiresLevels.back();
+  const size_t faces = static_cast<size_t>(last.FaceCount());
+  const size_t verts = static_cast<size_t>(last.VertexCount());
+  const size_t estimatedExtra = (faces * 4 + verts * 2) * (sizeof(Vec3) + 64) + faces * 64;
+  if (!CheckMemoryBudget(estimatedExtra, "subdividir multirresolução")) return false;
+  const DocumentState before = state;
+  Mesh next = CatmullClark(last, 1);
+  if (next.Empty() || next.FaceCount() <= last.FaceCount()) return false;
+  multiresLevels.push_back(std::move(next));
+  multiresLevel = static_cast<int>(multiresLevels.size()) - 1;
+  obj->mesh = multiresLevels.back();
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  sculptCursorVisible = false;
+  return CommitOp(before, "Subdividir multirresolução", true);
+}
+
+bool Document::MultiresStep(int delta) {
+  if (sculptStrokeActive) EndSculptStroke(true);
+  Object* obj = ActiveObject();
+  if (!obj || multiresObject != state.active || multiresLevels.empty()) return false;
+  const int target = ClampInt(multiresLevel + delta, 0, static_cast<int>(multiresLevels.size()) - 1);
+  if (target == multiresLevel) return false;
+  if (multiresLevel >= 0 && multiresLevel < static_cast<int>(multiresLevels.size())) {
+    multiresLevels[static_cast<size_t>(multiresLevel)] = obj->mesh;
+  }
+  multiresLevel = target;
+  obj->mesh = multiresLevels[static_cast<size_t>(multiresLevel)];
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  sculptCursorVisible = false;
+  sculptAccelReady = false;
+  sculptAccel.valid = false;
+  InvalidateEvaluation();
+  InvalidateStatsCache();
+  ++revision;
+  return true;
 }
 
 bool Document::SculptRemesh(float voxelSize) {
@@ -3360,6 +3825,8 @@ void Document::BuildSurface() {
   sculptPatchValid = false;
   sculptSurfaceActive = false;
   sculptSlotOfVertex.clear();
+  sculptSlotStart.clear();
+  sculptSlotIndices.clear();
   const float cosLimit = std::cos(40.0f * kPi / 180.0f);
   const Vec3 accent{1.0f, 0.45f, 0.12f};
   size_t totalTris = 0;
@@ -3382,18 +3849,14 @@ void Document::BuildSurface() {
     const int faceCount = eval.FaceCount();
     const int vertCount = eval.VertexCount();
     if (faceCount == 0 || vertCount == 0) continue;
-    const Mat4 worldM = ObjectWorldMatrix(object, state.objects);
-    auto worldPoint = [&](const Vec3& p) -> Vec3 {
-      const Vec4 w = Mat4MulVec4(worldM, {p.x, p.y, p.z, 1.0f});
-      return {w.x, w.y, w.z};
-    };
     const int slots = object.MaterialCount();
     const bool hasUV = eval.cornerUV.size() == eval.CornerCount();
     const bool hasColor = eval.cornerColor.size() == eval.CornerCount();
-    // Fast sculpt buffer: one shared smooth vertex per mesh vertex so dabs can
-    // patch individual slots instead of rebuilding the whole surface.
-    const bool fastSculpt = sculptMode && oi == state.active && !object.HasEnabledModifiers() && slots == 1 &&
-                            !hasUV && !hasColor && eval.positions.data() == object.mesh.positions.data();
+    // Fast sculpt buffer: shared smooth slots are recorded per mesh vertex so
+    // dabs patch positions and normals without rebuilding the whole surface.
+    const bool fastSculpt = sculptMode && oi == state.active && !object.HasEnabledModifiers() &&
+                            eval.positions.data() == object.mesh.positions.data();
+    std::vector<std::pair<int, int>> sculptEmitted;
     const float objectCosLimit = fastSculpt ? -1.0f
                                             : (object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit));
     const bool smoothAllowed = fastSculpt || object.shading != 0;
@@ -3432,14 +3895,14 @@ void Document::BuildSurface() {
     auto emitVertex = [&](const Vec3& localPos, const Vec3& localNormal, const Vec4& color, float rough, float metal,
                           const Vec3& emissive, const Vec2& uv) -> int {
       const int index = static_cast<int>(surfaceVertices.size() / static_cast<size_t>(kSurfaceFloats));
-      const Vec3 wp = worldPoint(localPos);
-      const Vec3 wn = TransformNormalAffine(worldM, localNormal);
-      surfaceVertices.push_back(wp.x);
-      surfaceVertices.push_back(wp.y);
-      surfaceVertices.push_back(wp.z);
-      surfaceVertices.push_back(wn.x);
-      surfaceVertices.push_back(wn.y);
-      surfaceVertices.push_back(wn.z);
+      // Surface vertices stay in object space. The renderer applies the world
+      // matrix per object, so transforms do not need a geometry rebuild.
+      surfaceVertices.push_back(localPos.x);
+      surfaceVertices.push_back(localPos.y);
+      surfaceVertices.push_back(localPos.z);
+      surfaceVertices.push_back(localNormal.x);
+      surfaceVertices.push_back(localNormal.y);
+      surfaceVertices.push_back(localNormal.z);
       surfaceVertices.push_back(color.x);
       surfaceVertices.push_back(color.y);
       surfaceVertices.push_back(color.z);
@@ -3478,7 +3941,12 @@ void Document::BuildSurface() {
                                     : material.color;
           float alpha = material.opacity;
           if (hasColor) alpha *= Clamp(eval.cornerColor[cornerBase + i].w, 0.0f, 1.0f);
-          const Vec3 color = faceSelected ? Lerp(baseColor, accent, 0.55f) : baseColor;
+          Vec3 color = faceSelected ? Lerp(baseColor, accent, 0.55f) : baseColor;
+          if (!eval.mask.empty() && eval.mask.size() == eval.positions.size() && v >= 0 &&
+              v < static_cast<int>(eval.mask.size())) {
+            const float mask = Clamp(eval.mask[static_cast<size_t>(v)], 0.0f, 1.0f);
+            color = Lerp(color, Vec3{0.07f, 0.09f, 0.15f}, mask * 0.72f);
+          }
           const Vec4 rgba{color.x, color.y, color.z, alpha};
           const Vec2 uv = hasUV ? eval.cornerUV[cornerBase + i] : Vec2{0.0f, 0.0f};
           int surfaceIndex = -1;
@@ -3503,6 +3971,7 @@ void Document::BuildSurface() {
                   const int slotIndex = emitVertex(eval.positions[static_cast<size_t>(v)], vn, rgba,
                                                    material.roughness, material.metalness, emissive, uv);
                   smoothMap.emplace(key, slotIndex);
+                  if (fastSculpt) sculptEmitted.push_back({v, slotIndex});
                   surfaceIndex = slotIndex;
                 } else {
                   surfaceIndex = it->second;
@@ -3514,6 +3983,7 @@ void Document::BuildSurface() {
                 if (slotIndex < 0) {
                   slotIndex = emitVertex(eval.positions[static_cast<size_t>(v)], vn, rgba, material.roughness,
                                          material.metalness, emissive, uv);
+                  if (fastSculpt) sculptEmitted.push_back({v, slotIndex});
                 }
                 surfaceIndex = slotIndex;
               }
@@ -3569,25 +4039,45 @@ void Document::BuildSurface() {
         group.indexOffset = static_cast<uint32_t>(groupStart);
         group.indexCount = static_cast<uint32_t>(surfaceIndices.size() - groupStart);
         group.image = image;
+        group.object = oi;
         surfaceGroups.push_back(group);
       }
     }
-    if (fastSculpt && !valueShare) {
-      bool allMapped = smoothPlain.size() == static_cast<size_t>(vertCount);
-      sculptSlotOfVertex.assign(static_cast<size_t>(vertCount), -1);
-      for (int v = 0; v < vertCount && allMapped; ++v) {
-        const int slotIndex = smoothPlain[static_cast<size_t>(v)];
-        if (slotIndex < 0) {
+    if (fastSculpt) {
+      std::vector<int> counts(static_cast<size_t>(vertCount), 0);
+      for (const auto& entry : sculptEmitted) {
+        if (entry.first >= 0 && entry.first < vertCount) counts[static_cast<size_t>(entry.first)]++;
+      }
+      bool allMapped = static_cast<int>(sculptEmitted.size()) > 0;
+      for (int v = 0; v < vertCount; ++v) {
+        if (counts[static_cast<size_t>(v)] == 0) {
           allMapped = false;
           break;
         }
-        sculptSlotOfVertex[static_cast<size_t>(v)] = slotIndex;
       }
       if (allMapped) {
+        sculptSlotStart.assign(static_cast<size_t>(vertCount) + 1, 0);
+        for (int v = 0; v < vertCount; ++v) {
+          sculptSlotStart[static_cast<size_t>(v) + 1] = sculptSlotStart[static_cast<size_t>(v)] + counts[static_cast<size_t>(v)];
+        }
+        sculptSlotIndices.resize(sculptEmitted.size());
+        std::vector<int> cursor(sculptSlotStart.begin(), sculptSlotStart.end() - 1);
+        for (const auto& entry : sculptEmitted) {
+          const size_t v = static_cast<size_t>(entry.first);
+          sculptSlotIndices[static_cast<size_t>(cursor[v]++)] = entry.second;
+        }
+        sculptSlotOfVertex.assign(static_cast<size_t>(vertCount), -1);
+        for (int v = 0; v < vertCount; ++v) {
+          sculptSlotOfVertex[static_cast<size_t>(v)] = sculptSlotIndices[static_cast<size_t>(sculptSlotStart[static_cast<size_t>(v)])];
+        }
         sculptSurfaceActive = true;
-        sculptSurfaceWorld = worldM;
+        sculptSurfaceWorld = Mat4Identity();
+        if (eval.mask.size() == eval.positions.size()) sculptPrevMask = eval.mask;
+        else sculptPrevMask.assign(eval.positions.size(), 0.0f);
       } else {
         sculptSlotOfVertex.clear();
+        sculptSlotStart.clear();
+        sculptSlotIndices.clear();
       }
     }
   }
@@ -3619,11 +4109,35 @@ void Document::BuildLines() {
   };
   const int meshFaces = obj->mesh.FaceCount();
   const int meshVerts = obj->mesh.VertexCount();
+  // Viewport wire LOD: above this face count the viewport skips the full wire
+  // topology and draws only the selection silhouette/outline. The mesh itself
+  // has no cap and stays fully editable.
+  constexpr int kDenseWireFaces = 200000;
   if (state.mode == SelectionMode::Object) {
     const Mesh* evalPtr = EvaluatedMesh(state.active);
     if (!evalPtr) return;
     const Mesh& eval = *evalPtr;
     if (eval.faces.empty()) return;
+    if (eval.faces.size() > static_cast<size_t>(kDenseWireFaces)) {
+      // Bounding box outline of the active object, cheap even for millions of faces.
+      const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+      const Aabb box = MeshBounds(eval);
+      if (!box.valid) return;
+      Vec3 corners[8];
+      for (int c = 0; c < 8; ++c) {
+        const Vec3 lp{(c & 1) ? box.max.x : box.min.x, (c & 2) ? box.max.y : box.min.y,
+                      (c & 4) ? box.max.z : box.min.z};
+        const Vec4 wp = Mat4MulVec4(world, {lp.x, lp.y, lp.z, 1.0f});
+        corners[c] = {wp.x, wp.y, wp.z};
+      }
+      static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
+                                       {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+      for (const auto& e : edges) {
+        pushWorld(corners[e[0]], accent);
+        pushWorld(corners[e[1]], accent);
+      }
+      return;
+    }
     const Topology topo = BuildTopology(eval);
     const bool full = budgetAllows(topo.edges.size() * 14);
     const Vec3 eye = camera.Eye();
@@ -3652,9 +4166,12 @@ void Document::BuildLines() {
   }
   // Full wire when the memory budget allows; otherwise only selected elements
   // are drawn, keeping interaction responsive without an arbitrary face cutoff.
-  const Topology topo = BuildTopology(obj->mesh);
+  // Dense meshes skip the full wire topology in the viewport as well.
+  const bool denseWire = meshFaces > kDenseWireFaces;
+  Topology topo;
+  if (!denseWire) topo = BuildTopology(obj->mesh);
   const size_t wireFloats = topo.edges.size() * 14;
-  if (!budgetAllows(wireFloats)) {
+  if (denseWire || !budgetAllows(wireFloats)) {
     const float soft[4] = {1.0f, 0.45f, 0.12f, 0.85f};
     if (state.mode == SelectionMode::Edge) {
       for (uint64_t key : state.sel.edges) {
@@ -3728,7 +4245,7 @@ void Document::BuildPoints() {
     }
   };
   const int count = obj->mesh.VertexCount();
-  bool full = true;
+  bool full = count <= 200000;
   if (memoryBudget > 0) {
     const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
                            surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
@@ -3868,6 +4385,11 @@ std::string Document::SceneJson() const {
   out << "\"active\":" << state.active << ",";
   out << "\"mode\":" << static_cast<int>(state.mode) << ",";
   out << "\"sculpt\":" << (sculptMode ? "true" : "false") << ",";
+  out << "\"sculptFast\":" << (sculptSurfaceActive ? "true" : "false") << ",";
+  out << "\"sculptSymmetry\":" << sculptSymmetryMask << ",";
+  out << "\"sculptDyntopo\":" << (sculptDynamicTopology ? "true" : "false") << ",";
+  out << "\"multiresLevel\":" << MultiresLevel() << ",";
+  out << "\"multiresLevels\":" << MultiresLevelCount() << ",";
   out << "\"canUndo\":" << (CanUndo() ? "true" : "false") << ",";
   out << "\"canRedo\":" << (CanRedo() ? "true" : "false") << ",";
   out << "\"undoLabel\":\"" << JsonEscape(UndoLabel()) << "\",";
@@ -3896,16 +4418,26 @@ std::string Document::SceneJson() const {
   out << "\"dims\":[";
   {
     const Object* dimObj = ActiveObject();
-    Vec3 dims{0.0f, 0.0f, 0.0f};
-    if (dimObj) {
-      const Aabb box = MeshBounds(dimObj->mesh);
-      if (box.valid) {
-        dims = {(box.max.x - box.min.x) * std::fabs(dimObj->scale.x),
-                (box.max.y - box.min.y) * std::fabs(dimObj->scale.y),
-                (box.max.z - box.min.z) * std::fabs(dimObj->scale.z)};
+    const size_t vertsNow = dimObj ? dimObj->mesh.positions.size() : 0;
+    const size_t facesNow = dimObj ? dimObj->mesh.faces.size() : 0;
+    if (!dimsCached || dimsRevision != revision || dimsActive != state.active || dimsVerts != vertsNow ||
+        dimsFaces != facesNow) {
+      dimsCache = Vec3{0.0f, 0.0f, 0.0f};
+      if (dimObj) {
+        const Aabb box = MeshBounds(dimObj->mesh);
+        if (box.valid) {
+          dimsCache = {(box.max.x - box.min.x) * std::fabs(dimObj->scale.x),
+                       (box.max.y - box.min.y) * std::fabs(dimObj->scale.y),
+                       (box.max.z - box.min.z) * std::fabs(dimObj->scale.z)};
+        }
       }
+      dimsCached = true;
+      dimsRevision = revision;
+      dimsActive = state.active;
+      dimsVerts = vertsNow;
+      dimsFaces = facesNow;
     }
-    out << FormatFloat(dims.x) << "," << FormatFloat(dims.y) << "," << FormatFloat(dims.z);
+    out << FormatFloat(dimsCache.x) << "," << FormatFloat(dimsCache.y) << "," << FormatFloat(dimsCache.z);
   }
   out << "],";
   out << "\"objects\":[";
@@ -4019,12 +4551,13 @@ std::string Document::SceneJson() const {
   if (obj) {
     verts = obj->mesh.VertexCount();
     faces = obj->mesh.FaceCount();
+    // The document revision changes on every mutation, so the stats cache only
+    // needs a cheap key built from revision and object/mesh sizes.
     uint64_t sig = revision * 1099511628211ull + static_cast<uint64_t>(state.objects.size()) * 131ull +
                    static_cast<uint64_t>(state.active + 2) * 977ull;
     for (const Object& o : state.objects) {
       sig = sig * 1315423911ull + static_cast<uint64_t>(o.mesh.positions.size()) * 73856093ull +
             static_cast<uint64_t>(o.mesh.faces.size()) * 19349663ull;
-      for (const Face& f : o.mesh.faces) sig += static_cast<uint64_t>(f.v.size());
     }
     if (!statsCached || statsSig != sig) {
       statsSig = sig;

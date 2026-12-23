@@ -153,20 +153,66 @@ bool ReadMaterial(std::istream& in, Material& material) {
 
 }  // namespace
 
-// Centers imported geometry on X/Z, rests it on the grid and scales it to fit a 2 unit box.
-void NormalizeImportedObjects(const std::vector<Object*>& objects, float targetSize = 2.0f) {
+// Decomposes an affine matrix into position, rotation and scale so root
+// transforms can carry the import normalization without baking vertices.
+void DecomposeMatrixToObject(const Mat4& m, Object& object) {
+  Vec3 c0{m.m[0], m.m[1], m.m[2]};
+  Vec3 c1{m.m[4], m.m[5], m.m[6]};
+  Vec3 c2{m.m[8], m.m[9], m.m[10]};
+  Vec3 scale{Length(c0), Length(c1), Length(c2)};
+  if (scale.x < 1.0e-8f) scale.x = 1.0f;
+  if (scale.y < 1.0e-8f) scale.y = 1.0f;
+  if (scale.z < 1.0e-8f) scale.z = 1.0f;
+  if (Dot(Cross(c0, c1), c2) < 0.0f) scale.x = -scale.x;
+  Vec3 r0{c0.x / scale.x, c0.y / scale.x, c0.z / scale.x};
+  Vec3 r1{c1.x / scale.y, c1.y / scale.y, c1.z / scale.y};
+  Vec3 r2{c2.x / scale.z, c2.y / scale.z, c2.z / scale.z};
+  const float r00 = r0.x, r10 = r0.y, r20 = r0.z;
+  const float r01 = r1.x, r11 = r1.y, r21 = r1.z;
+  const float r02 = r2.x, r12 = r2.y, r22 = r2.z;
+  Quat q{0.0f, 0.0f, 0.0f, 1.0f};
+  const float trace = r00 + r11 + r22;
+  if (trace > 0.0f) {
+    const float s2 = std::sqrt(trace + 1.0f) * 2.0f;
+    q = {(r21 - r12) / s2, (r02 - r20) / s2, (r10 - r01) / s2, 0.25f * s2};
+  } else if (r00 > r11 && r00 > r22) {
+    const float s2 = std::sqrt(std::max(0.0f, 1.0f + r00 - r11 - r22)) * 2.0f;
+    q = {0.25f * s2, (r01 + r10) / s2, (r02 + r20) / s2, (r21 - r12) / s2};
+  } else if (r11 > r22) {
+    const float s2 = std::sqrt(std::max(0.0f, 1.0f + r11 - r00 - r22)) * 2.0f;
+    q = {(r01 + r10) / s2, 0.25f * s2, (r12 + r21) / s2, (r02 - r20) / s2};
+  } else {
+    const float s2 = std::sqrt(std::max(0.0f, 1.0f + r22 - r00 - r11)) * 2.0f;
+    q = {(r02 + r20) / s2, (r12 + r21) / s2, 0.25f * s2, (r10 - r01) / s2};
+  }
+  object.position = {m.m[12], m.m[13], m.m[14]};
+  object.rotation = QuatNormalize(q);
+  object.scale = scale;
+}
+
+// Centers imported geometry on X/Z, rests it on the grid and scales it to fit a
+// 2 unit box by adjusting the root transforms, preserving every local transform
+// and child hierarchy inside the imported tree.
+void NormalizeImportedObjects(const std::vector<Object*>& objects, const std::vector<Object>& allObjects,
+                              float targetSize = 2.0f) {
+  if (objects.empty()) return;
   bool any = false;
   Vec3 mn{0.0f, 0.0f, 0.0f};
   Vec3 mx{0.0f, 0.0f, 0.0f};
   for (const Object* o : objects) {
+    if (!o) continue;
+    const Mat4 world = ObjectWorldMatrix(*o, allObjects);
+    if (o->mesh.positions.empty()) continue;
     for (const Vec3& p : o->mesh.positions) {
+      const Vec4 wp = Mat4MulVec4(world, {p.x, p.y, p.z, 1.0f});
+      const Vec3 v{wp.x, wp.y, wp.z};
       if (!any) {
-        mn = p;
-        mx = p;
+        mn = v;
+        mx = v;
         any = true;
       } else {
-        mn = MinVec(mn, p);
-        mx = MaxVec(mx, p);
+        mn = MinVec(mn, v);
+        mx = MaxVec(mx, v);
       }
     }
   }
@@ -176,10 +222,29 @@ void NormalizeImportedObjects(const std::vector<Object*>& objects, float targetS
   if (maxDim < 1.0e-6f) return;
   const float scale = targetSize / maxDim;
   const Vec3 offset{(mn.x + mx.x) * 0.5f, mn.y, (mn.z + mx.z) * 0.5f};
-  for (Object* o : objects) {
-    for (Vec3& p : o->mesh.positions) {
-      p = Vec3{(p.x - offset.x) * scale, (p.y - offset.y) * scale, (p.z - offset.z) * scale};
+  Mat4 normalize;
+  normalize.m[0] = scale;
+  normalize.m[5] = scale;
+  normalize.m[10] = scale;
+  normalize.m[12] = -offset.x * scale;
+  normalize.m[13] = -offset.y * scale;
+  normalize.m[14] = -offset.z * scale;
+  // Only roots receive the normalization transform; children keep their local
+  // transforms and follow their parents.
+  std::vector<bool> isChild(allObjects.size(), false);
+  for (const Object* o : objects) {
+    if (!o) continue;
+    const size_t idx = static_cast<size_t>(o - allObjects.data());
+    if (idx < isChild.size() && o->parent >= 0 && o->parent < static_cast<int>(allObjects.size())) {
+      isChild[idx] = true;
     }
+  }
+  for (Object* o : objects) {
+    if (!o) continue;
+    const size_t idx = static_cast<size_t>(o - allObjects.data());
+    if (idx < isChild.size() && isChild[idx]) continue;
+    const Mat4 local = ObjectLocalMatrix(*o);
+    DecomposeMatrixToObject(Mat4Multiply(normalize, local), *o);
   }
 }
 
@@ -705,18 +770,27 @@ bool ExportSTLFile(const Document& doc, const std::string& path) {
 
 bool ExportGLBFile(const Document& doc, const std::string& path) {
   std::vector<const Object*> visible;
-  for (const Object& object : doc.state.objects) {
-    if (object.visible && !object.mesh.faces.empty()) visible.push_back(&object);
+  std::vector<int> visibleOriginal;
+  std::vector<int> nodeByOriginal(doc.state.objects.size(), -1);
+  for (int oi = 0; oi < static_cast<int>(doc.state.objects.size()); ++oi) {
+    const Object& object = doc.state.objects[static_cast<size_t>(oi)];
+    if (!object.visible) continue;
+    nodeByOriginal[static_cast<size_t>(oi)] = static_cast<int>(visible.size());
+    visible.push_back(&object);
+    visibleOriginal.push_back(oi);
   }
   if (visible.empty()) return false;
 
   std::vector<GlbObjectData> data(visible.size());
+  std::vector<bool> hasMesh(visible.size(), false);
   std::vector<uint8_t> bin;
   const float cosLimit = std::cos(40.0f * kPi / 180.0f);
 
   for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
+    if (object.mesh.Empty() && !object.HasEnabledModifiers()) continue;
     const Mesh eval = EvaluateObject(object, &doc.state.objects);
+    if (eval.faces.empty()) continue;
     const Topology topo = BuildTopology(eval);
     std::vector<Vec3> faceNormals(eval.FaceCount());
     for (int f = 0; f < eval.FaceCount(); ++f) faceNormals[f] = FaceNormal(eval, f);
@@ -770,6 +844,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     }
     d.indexCount = static_cast<int>(d.indices.size());
     if (d.vertexCount == 0 || d.indexCount == 0) continue;
+    hasMesh[oi] = true;
     Align4(bin);
     d.positionOffset = bin.size();
     AppendBytes(bin, d.positions.data(), d.positions.size() * sizeof(float));
@@ -783,26 +858,31 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   }
 
   int validCount = 0;
-  for (const GlbObjectData& d : data) {
-    if (d.vertexCount > 0 && d.indexCount > 0) validCount++;
+  for (size_t oi = 0; oi < visible.size(); ++oi) {
+    if (hasMesh[oi]) validCount++;
   }
   if (validCount == 0) return false;
+
+  std::vector<std::vector<int>> children(visible.size());
+  std::vector<int> roots;
+  for (size_t oi = 0; oi < visible.size(); ++oi) {
+    const int parent = visible[oi]->parent;
+    int parentNode = -1;
+    if (parent >= 0 && parent < static_cast<int>(nodeByOriginal.size())) {
+      parentNode = nodeByOriginal[static_cast<size_t>(parent)];
+    }
+    if (parentNode >= 0) children[static_cast<size_t>(parentNode)].push_back(static_cast<int>(oi));
+    else roots.push_back(static_cast<int>(oi));
+  }
 
   std::ostringstream json;
   json << "{";
   json << "\"asset\":{\"version\":\"2.0\",\"generator\":\"Caligo Modeler\"},";
   json << "\"scene\":0,";
   json << "\"scenes\":[{\"nodes\":[";
-  {
-    bool first = true;
-    int nodeIndex = 0;
-    for (const GlbObjectData& d : data) {
-      if (d.vertexCount == 0) continue;
-      if (!first) json << ",";
-      first = false;
-      json << nodeIndex;
-      nodeIndex++;
-    }
+  for (size_t i = 0; i < roots.size(); ++i) {
+    if (i > 0) json << ",";
+    json << roots[i];
   }
   json << "]}],";
 
@@ -821,67 +901,73 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   bool firstMaterial = true;
   int meshIndex = 0;
   int materialIndex = 0;
-  for (size_t oi = 0; oi < data.size(); ++oi) {
-    const GlbObjectData& d = data[oi];
-    if (d.vertexCount == 0) continue;
+  for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
-    const int posAcc = nextAccessor++;
-    const int normAcc = nextAccessor++;
-    const int idxAcc = nextAccessor++;
-    const int posView = nextView++;
-    const int normView = nextView++;
-    const int idxView = nextView++;
+    if (hasMesh[oi]) {
+      const GlbObjectData& d = data[oi];
+      const int posAcc = nextAccessor++;
+      const int normAcc = nextAccessor++;
+      const int idxAcc = nextAccessor++;
+      const int posView = nextView++;
+      const int normView = nextView++;
+      const int idxView = nextView++;
 
-    auto addView = [&](int byteOffset, int byteLength, int target) {
-      if (!firstView) views << ",";
-      firstView = false;
-      views << "{\"buffer\":0,\"byteOffset\":" << byteOffset << ",\"byteLength\":" << byteLength
-            << ",\"target\":" << target << "}";
-    };
-    addView(static_cast<int>(d.positionOffset), static_cast<int>(d.positions.size() * sizeof(float)), 34962);
-    addView(static_cast<int>(d.normalOffset), static_cast<int>(d.normals.size() * sizeof(float)), 34962);
-    addView(static_cast<int>(d.indexOffset), static_cast<int>(d.indices.size() * sizeof(uint32_t)), 34963);
+      auto addView = [&](int byteOffset, int byteLength, int target) {
+        if (!firstView) views << ",";
+        firstView = false;
+        views << "{\"buffer\":0,\"byteOffset\":" << byteOffset << ",\"byteLength\":" << byteLength
+              << ",\"target\":" << target << "}";
+      };
+      addView(static_cast<int>(d.positionOffset), static_cast<int>(d.positions.size() * sizeof(float)), 34962);
+      addView(static_cast<int>(d.normalOffset), static_cast<int>(d.normals.size() * sizeof(float)), 34962);
+      addView(static_cast<int>(d.indexOffset), static_cast<int>(d.indices.size() * sizeof(uint32_t)), 34963);
 
-    auto addAccessor = [&](const std::string& body) {
-      if (!firstAccessor) acc << ",";
-      firstAccessor = false;
-      acc << body;
-    };
-    {
-      std::ostringstream b;
-      b << "{\"bufferView\":" << posView << ",\"componentType\":5126,\"count\":" << d.vertexCount
-        << ",\"type\":\"VEC3\",\"min\":[" << FmtG(d.min.x) << "," << FmtG(d.min.y) << "," << FmtG(d.min.z)
-        << "],\"max\":[" << FmtG(d.max.x) << "," << FmtG(d.max.y) << "," << FmtG(d.max.z) << "]}";
-      addAccessor(b.str());
+      auto addAccessor = [&](const std::string& body) {
+        if (!firstAccessor) acc << ",";
+        firstAccessor = false;
+        acc << body;
+      };
+      {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << posView << ",\"componentType\":5126,\"count\":" << d.vertexCount
+          << ",\"type\":\"VEC3\",\"min\":[" << FmtG(d.min.x) << "," << FmtG(d.min.y) << "," << FmtG(d.min.z)
+          << "],\"max\":[" << FmtG(d.max.x) << "," << FmtG(d.max.y) << "," << FmtG(d.max.z) << "]}";
+        addAccessor(b.str());
+      }
+      {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << normView << ",\"componentType\":5126,\"count\":" << d.vertexCount
+          << ",\"type\":\"VEC3\"}";
+        addAccessor(b.str());
+      }
+      {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << idxView << ",\"componentType\":5125,\"count\":" << d.indexCount
+          << ",\"type\":\"SCALAR\"}";
+        addAccessor(b.str());
+      }
+
+      if (!firstMesh) meshes << ",";
+      firstMesh = false;
+      meshes << "{\"name\":\"" << ObjName(object.name) << "\",\"primitives\":[{\"attributes\":{\"POSITION\":" << posAcc
+             << ",\"NORMAL\":" << normAcc << "},\"indices\":" << idxAcc << ",\"material\":" << materialIndex << "}]}";
+
+      if (!firstMaterial) materials << ",";
+      firstMaterial = false;
+      materials << "{\"name\":\"" << ObjName(object.name) << "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":["
+               << FmtG(object.material.color.x) << "," << FmtG(object.material.color.y) << ","
+               << FmtG(object.material.color.z) << ",1],\"metallicFactor\":" << FmtG(object.material.metalness)
+               << ",\"roughnessFactor\":" << FmtG(object.material.roughness) << "}}";
     }
-    {
-      std::ostringstream b;
-      b << "{\"bufferView\":" << normView << ",\"componentType\":5126,\"count\":" << d.vertexCount
-        << ",\"type\":\"VEC3\"}";
-      addAccessor(b.str());
-    }
-    {
-      std::ostringstream b;
-      b << "{\"bufferView\":" << idxView << ",\"componentType\":5125,\"count\":" << d.indexCount
-        << ",\"type\":\"SCALAR\"}";
-      addAccessor(b.str());
-    }
-
-    if (!firstMesh) meshes << ",";
-    firstMesh = false;
-    meshes << "{\"name\":\"" << ObjName(object.name) << "\",\"primitives\":[{\"attributes\":{\"POSITION\":" << posAcc
-           << ",\"NORMAL\":" << normAcc << "},\"indices\":" << idxAcc << ",\"material\":" << materialIndex << "}]}";
-
-    if (!firstMaterial) materials << ",";
-    firstMaterial = false;
-    materials << "{\"name\":\"" << ObjName(object.name) << "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":["
-             << FmtG(object.material.color.x) << "," << FmtG(object.material.color.y) << ","
-             << FmtG(object.material.color.z) << ",1],\"metallicFactor\":" << FmtG(object.material.metalness)
-             << ",\"roughnessFactor\":" << FmtG(object.material.roughness) << "}}";
 
     if (!firstNode) nodes << ",";
     firstNode = false;
-    nodes << "{\"name\":\"" << ObjName(object.name) << "\",\"mesh\":" << meshIndex;
+    nodes << "{\"name\":\"" << ObjName(object.name) << "\"";
+    if (hasMesh[oi]) {
+      nodes << ",\"mesh\":" << meshIndex;
+      meshIndex++;
+      materialIndex++;
+    }
     if (LengthSq(object.position) > 0.0f) {
       nodes << ",\"translation\":[" << FmtG(object.position.x) << "," << FmtG(object.position.y) << ","
             << FmtG(object.position.z) << "]";
@@ -895,16 +981,24 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
       nodes << ",\"scale\":[" << FmtG(object.scale.x) << "," << FmtG(object.scale.y) << "," << FmtG(object.scale.z)
             << "]";
     }
+    if (!children[oi].empty()) {
+      nodes << ",\"children\":[";
+      for (size_t ci = 0; ci < children[oi].size(); ++ci) {
+        if (ci > 0) nodes << ",";
+        nodes << children[oi][ci];
+      }
+      nodes << "]";
+    }
     nodes << "}";
-    meshIndex++;
-    materialIndex++;
   }
   (void)nextAccessor;
   (void)nextView;
 
   json << "\"nodes\":[" << nodes.str() << "],";
-  json << "\"meshes\":[" << meshes.str() << "],";
-  json << "\"materials\":[" << materials.str() << "],";
+  if (firstMesh) json << "\"meshes\":[],";
+  else json << "\"meshes\":[" << meshes.str() << "],";
+  if (firstMaterial) json << "\"materials\":[],";
+  else json << "\"materials\":[" << materials.str() << "],";
   json << "\"accessors\":[" << acc.str() << "],";
   json << "\"bufferViews\":[" << views.str() << "],";
   json << "\"buffers\":[{\"byteLength\":" << bin.size() << "}]";
@@ -999,7 +1093,7 @@ bool ImportOBJFile(Document& doc, const std::string& path) {
   if (added == 0) return false;
   std::vector<Object*> addedObjects;
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) addedObjects.push_back(&doc.state.objects[i]);
-  NormalizeImportedObjects(addedObjects);
+  NormalizeImportedObjects(addedObjects, doc.state.objects);
   doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
   doc.state.sel.Resize(doc.state.objects.back().mesh);
   return true;
@@ -1061,7 +1155,7 @@ bool ImportSTLFile(Document& doc, const std::string& path) {
   object.name = UniqueObjectName(doc.state.objects, BaseName(path));
   object.mesh = std::move(mesh);
   doc.state.objects.push_back(std::move(object));
-  NormalizeImportedObjects({&doc.state.objects.back()});
+  NormalizeImportedObjects({&doc.state.objects.back()}, doc.state.objects);
   doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
   doc.state.sel.Resize(doc.state.objects.back().mesh);
   return true;
@@ -1930,50 +2024,118 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
   return !out.faces.empty();
 }
 
-void TraverseGltfNode(const GltfContext& ctx, int nodeIndex, const Mat4& parent, int depth,
-                      std::vector<Material>& materials, std::vector<std::pair<Mesh, std::string>>& pending,
-                      std::vector<std::pair<Mesh, int>>& pendingMat, ImportBudget& budget, bool* tooHeavy) {
+struct ImportNode {
+  int parent = -1;
+  std::string name;
+  Mat4 local = Mat4Identity();
+  int meshIndex = -1;
+};
+
+void CollectGltfNode(const GltfContext& ctx, int nodeIndex, int parent, int depth,
+                     std::vector<ImportNode>& out, bool* tooHeavy) {
   if (depth > 64 || *tooHeavy) return;
   const JValue* nodes = ctx.root.Get("nodes");
   if (!nodes || nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) return;
-  const JValue& node = nodes->array[nodeIndex];
-  const Mat4 world = Mat4Multiply(parent, NodeLocalMatrix(node));
-  std::string baseName;
-  if (const JValue* nm = node.Get("name")) baseName = nm->Str();
-  if (const JValue* meshNode = node.Get("mesh")) {
-    const int meshIndex = meshNode->Int(-1);
-    const JValue* meshes = ctx.root.Get("meshes");
-    if (meshes && meshIndex >= 0 && meshIndex < static_cast<int>(meshes->array.size())) {
-      const JValue& meshJ = meshes->array[meshIndex];
-      std::string meshName = baseName;
-      if (meshName.empty()) {
-        if (const JValue* mn = meshJ.Get("name")) meshName = mn->Str();
-      }
-      if (meshName.empty()) meshName = "Importado";
-      const JValue* prims = meshJ.Get("primitives");
-      if (prims && prims->kind == JValue::Kind::Array) {
-        for (size_t pi = 0; pi < prims->array.size() && !*tooHeavy; ++pi) {
-          const JValue& prim = prims->array[pi];
-          Mesh mesh;
-          if (!BuildMeshFromPrimitive(ctx, prim, world, mesh, budget, tooHeavy)) continue;
-          int matIndex = prim.Get("material") ? prim.Get("material")->Int(-1) : -1;
-          if (matIndex < 0 || matIndex >= static_cast<int>(materials.size())) matIndex = -1;
-          std::string name = meshName;
-          if (prims->array.size() > 1) name += " " + std::to_string(pi + 1);
-          pending.emplace_back(std::move(mesh), name);
-          pendingMat.push_back({Mesh{}, matIndex});
-        }
-      }
-    }
-  }
-  if (const JValue* children = node.Get("children"); !*tooHeavy) {
-    if (children && children->kind == JValue::Kind::Array) {
+  const JValue& node = nodes->array[static_cast<size_t>(nodeIndex)];
+  ImportNode entry;
+  entry.parent = parent;
+  entry.local = NodeLocalMatrix(node);
+  if (const JValue* nm = node.Get("name")) entry.name = nm->Str();
+  if (const JValue* meshNode = node.Get("mesh")) entry.meshIndex = meshNode->Int(-1);
+  const int self = static_cast<int>(out.size());
+  if (entry.name.empty()) entry.name = "N\u00f3 " + std::to_string(self + 1);
+  out.push_back(std::move(entry));
+  if (const JValue* children = node.Get("children")) {
+    if (children->kind == JValue::Kind::Array) {
       for (const JValue& child : children->array) {
-        TraverseGltfNode(ctx, child.Int(-1), world, depth + 1, materials, pending, pendingMat, budget, tooHeavy);
+        CollectGltfNode(ctx, child.Int(-1), self, depth + 1, out, tooHeavy);
         if (*tooHeavy) return;
       }
     }
   }
+}
+
+bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std::string& baseName,
+                         const std::vector<Material>& materials, Object& object, ImportBudget& budget,
+                         bool* tooHeavy) {
+  const JValue* prims = meshJ.Get("primitives");
+  if (!prims || prims->kind != JValue::Kind::Array) return false;
+  Mesh merged;
+  std::unordered_map<int, int> slotByMaterial;
+  int nextSlot = 0;
+  bool anyUV = false;
+  bool anyColor = false;
+  size_t cornerCount = 0;
+  auto ensureCornerLayers = [&](size_t oldCorners, bool partHasUV, bool partHasColor, const Mesh& part) {
+    if (partHasUV && !anyUV) {
+      anyUV = true;
+      if (merged.cornerUV.size() < oldCorners) merged.cornerUV.resize(oldCorners, Vec2{0.0f, 0.0f});
+    }
+    if (partHasColor && !anyColor) {
+      anyColor = true;
+      if (merged.cornerColor.size() < oldCorners) merged.cornerColor.resize(oldCorners, Vec4{1.0f, 1.0f, 1.0f, 1.0f});
+    }
+    if (anyUV) {
+      if (partHasUV && part.cornerUV.size() == part.CornerCount()) {
+        merged.cornerUV.insert(merged.cornerUV.end(), part.cornerUV.begin(), part.cornerUV.end());
+      } else {
+        merged.cornerUV.resize(oldCorners + part.CornerCount(), Vec2{0.0f, 0.0f});
+      }
+    }
+    if (anyColor) {
+      if (partHasColor && part.cornerColor.size() == part.CornerCount()) {
+        merged.cornerColor.insert(merged.cornerColor.end(), part.cornerColor.begin(), part.cornerColor.end());
+      } else {
+        merged.cornerColor.resize(oldCorners + part.CornerCount(), Vec4{1.0f, 1.0f, 1.0f, 1.0f});
+      }
+    }
+  };
+  for (size_t pi = 0; pi < prims->array.size() && !*tooHeavy; ++pi) {
+    const JValue& prim = prims->array[static_cast<size_t>(pi)];
+    Mesh part;
+    if (!BuildMeshFromPrimitive(ctx, prim, Mat4Identity(), part, budget, tooHeavy)) continue;
+    const int matIndex = prim.Get("material") ? prim.Get("material")->Int(-1) : -1;
+    const int materialKey = (matIndex >= 0 && matIndex < static_cast<int>(materials.size())) ? matIndex : -1;
+    auto found = slotByMaterial.find(materialKey);
+    int slot = 0;
+    if (found == slotByMaterial.end()) {
+      slot = nextSlot++;
+      slotByMaterial.emplace(materialKey, slot);
+      if (slot == 0) {
+        if (materialKey >= 0) object.material = materials[static_cast<size_t>(materialKey)];
+      } else {
+        Material mat;
+        if (materialKey >= 0) mat = materials[static_cast<size_t>(materialKey)];
+        object.extraMaterials.push_back(mat);
+      }
+    } else {
+      slot = found->second;
+    }
+    const size_t oldCorners = cornerCount;
+    const bool partHasUV = part.cornerUV.size() == part.CornerCount();
+    const bool partHasColor = part.cornerColor.size() == part.CornerCount();
+    ensureCornerLayers(oldCorners, partHasUV, partHasColor, part);
+    const int baseVertex = static_cast<int>(merged.positions.size());
+    merged.positions.insert(merged.positions.end(), part.positions.begin(), part.positions.end());
+    for (Face face : part.faces) {
+      for (int& v : face.v) v += baseVertex;
+      merged.faces.push_back(std::move(face));
+      merged.faceMaterial.push_back(static_cast<uint16_t>(slot));
+    }
+    cornerCount += part.CornerCount();
+  }
+  if (merged.faces.empty()) return false;
+  bool anyNonZeroSlot = false;
+  for (uint16_t slot : merged.faceMaterial) {
+    if (slot != 0) {
+      anyNonZeroSlot = true;
+      break;
+    }
+  }
+  if (!anyNonZeroSlot) merged.faceMaterial.clear();
+  SyncMeshAttributes(merged);
+  object.mesh = std::move(merged);
+  return true;
 }
 
 bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
@@ -2000,57 +2162,52 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   ImportBudget budget;
   budget.maxBytes = doc.MemoryBudget();
   bool tooHeavy = false;
-  std::vector<std::pair<Mesh, std::string>> pending;
-  std::vector<std::pair<Mesh, int>> pendingMat;
-  Mat4 identity = Mat4Identity();
+  std::vector<ImportNode> importNodes;
   const JValue* scenes = ctx.root.Get("scenes");
   const JValue* nodes = ctx.root.Get("nodes");
   if (scenes && scenes->kind == JValue::Kind::Array && !scenes->array.empty()) {
     int sceneIndex = ctx.root.Get("scene") ? ctx.root.Get("scene")->Int(0) : 0;
     if (sceneIndex < 0 || sceneIndex >= static_cast<int>(scenes->array.size())) sceneIndex = 0;
-    const JValue* sceneNodes = scenes->array[sceneIndex].Get("nodes");
+    const JValue* sceneNodes = scenes->array[static_cast<size_t>(sceneIndex)].Get("nodes");
     if (sceneNodes && sceneNodes->kind == JValue::Kind::Array) {
       for (const JValue& n : sceneNodes->array) {
-        TraverseGltfNode(ctx, n.Int(-1), identity, 0, materials, pending, pendingMat, budget, &tooHeavy);
+        CollectGltfNode(ctx, n.Int(-1), -1, 0, importNodes, &tooHeavy);
         if (tooHeavy) break;
       }
     }
   } else if (nodes && nodes->kind == JValue::Kind::Array) {
-    for (int i = 0; i < static_cast<int>(nodes->array.size()) && !tooHeavy; ++i) {
-      if (nodes->array[i].Get("children") == nullptr) {
-        TraverseGltfNode(ctx, i, identity, 0, materials, pending, pendingMat, budget, &tooHeavy);
+    std::vector<bool> hasParent(nodes->array.size(), false);
+    for (const JValue& node : nodes->array) {
+      if (const JValue* children = node.Get("children")) {
+        if (children->kind == JValue::Kind::Array) {
+          for (const JValue& child : children->array) {
+            const int ci = child.Int(-1);
+            if (ci >= 0 && ci < static_cast<int>(hasParent.size())) hasParent[static_cast<size_t>(ci)] = true;
+          }
+        }
       }
+    }
+    for (int i = 0; i < static_cast<int>(nodes->array.size()) && !tooHeavy; ++i) {
+      if (!hasParent[static_cast<size_t>(i)]) CollectGltfNode(ctx, i, -1, 0, importNodes, &tooHeavy);
     }
   }
   if (tooHeavy) {
     doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
-                                         : std::string("Memória insuficiente para importar este modelo");
+                                         : std::string("Mem\u00f3ria insuficiente para importar este modelo");
     return false;
   }
   // Fallback: meshes without node references.
-  if (pending.empty()) {
+  if (importNodes.empty()) {
     for (size_t mi = 0; mi < meshesJson->array.size() && !tooHeavy; ++mi) {
+      ImportNode entry;
       const JValue& meshJ = meshesJson->array[mi];
-      const JValue* prims = meshJ.Get("primitives");
-      if (!prims || prims->kind != JValue::Kind::Array) continue;
-      std::string meshName = meshJ.Get("name") ? meshJ.Get("name")->Str() : std::string("Importado");
-      for (size_t pi = 0; pi < prims->array.size() && !tooHeavy; ++pi) {
-        Mesh mesh;
-        if (!BuildMeshFromPrimitive(ctx, prims->array[pi], identity, mesh, budget, &tooHeavy)) continue;
-        int matIndex = prims->array[pi].Get("material") ? prims->array[pi].Get("material")->Int(-1) : -1;
-        if (matIndex < 0 || matIndex >= static_cast<int>(materials.size())) matIndex = -1;
-        pending.emplace_back(std::move(mesh), meshName);
-        pendingMat.push_back({Mesh{}, matIndex});
-      }
+      entry.name = meshJ.Get("name") ? meshJ.Get("name")->Str() : std::string("Importado");
+      entry.meshIndex = static_cast<int>(mi);
+      importNodes.push_back(std::move(entry));
     }
   }
-  if (tooHeavy) {
-    doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
-                                         : std::string("Memória insuficiente para importar este modelo");
-    return false;
-  }
-  if (pending.empty()) {
-    doc.lastError = "Nenhuma malha compatível foi encontrada no arquivo";
+  if (importNodes.empty()) {
+    doc.lastError = "Nenhuma malha compat\u00edvel foi encontrada no arquivo";
     return false;
   }
 
@@ -2159,19 +2316,49 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   }
 
   const size_t firstNew = doc.state.objects.size();
-  for (size_t i = 0; i < pending.size(); ++i) {
+  for (size_t i = 0; i < importNodes.size(); ++i) {
+    const ImportNode& node = importNodes[i];
     Object object;
-    object.name = UniqueObjectName(doc.state.objects, pending[i].second.empty() ? std::string("Importado") : pending[i].second);
-    object.mesh = std::move(pending[i].first);
-    const int matIndex = pendingMat[i].second;
-    if (matIndex >= 0 && matIndex < static_cast<int>(materials.size())) object.material = materials[matIndex];
+    object.name = UniqueObjectName(doc.state.objects, node.name.empty() ? std::string("Importado") : node.name);
+    object.parent = node.parent >= 0 ? static_cast<int>(firstNew) + node.parent : -1;
+    DecomposeMatrixToObject(node.local, object);
+    if (node.meshIndex >= 0) {
+      const JValue* meshes = ctx.root.Get("meshes");
+      if (meshes && meshes->kind == JValue::Kind::Array &&
+          node.meshIndex < static_cast<int>(meshes->array.size())) {
+        const JValue& meshJ = meshes->array[static_cast<size_t>(node.meshIndex)];
+        std::string meshName = node.name;
+        if (const JValue* mn = meshJ.Get("name")) {
+          if (meshName.empty() || meshName.rfind("N\u00f3 ", 0) == 0) meshName = mn->Str();
+        }
+        BuildGltfNodeObject(ctx, meshJ, meshName, materials, object, budget, &tooHeavy);
+        if (tooHeavy) break;
+      }
+    }
     doc.state.objects.push_back(std::move(object));
+  }
+  if (tooHeavy) {
+    doc.state.objects.resize(firstNew);
+    doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
+                                         : std::string("Mem\u00f3ria insuficiente para importar este modelo");
+    return false;
+  }
+  if (doc.state.objects.size() == firstNew) {
+    doc.lastError = "Nenhuma malha compat\u00edvel foi encontrada no arquivo";
+    return false;
   }
   std::vector<Object*> added;
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
-  NormalizeImportedObjects(added);
-  doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
-  doc.state.sel.Resize(doc.state.objects.back().mesh);
+  NormalizeImportedObjects(added, doc.state.objects);
+  int activeIndex = static_cast<int>(doc.state.objects.size()) - 1;
+  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) {
+    if (!doc.state.objects[i].mesh.faces.empty()) {
+      activeIndex = static_cast<int>(i);
+      break;
+    }
+  }
+  doc.state.active = activeIndex;
+  doc.state.sel.Resize(doc.state.objects[static_cast<size_t>(activeIndex)].mesh);
   return true;
 }
 

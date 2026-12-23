@@ -58,7 +58,12 @@ enum class SculptBrush : int {
   Flatten = 4,
   Pinch = 5,
   Twist = 6,
-  Clay = 7
+  Clay = 7,
+  Crease = 8,
+  Fold = 9,
+  Stretch = 10,
+  Pattern = 11,
+  Mask = 12
 };
 
 // Area-weighted vertex normals, normalized. Isolated vertices get a zero vector.
@@ -70,6 +75,9 @@ bool ApplySculptBrush(Mesh& mesh, int brush, const Vec3& center, const Vec3& nor
                       float strength, bool subtract, const Vec3& delta = Vec3{0.0f, 0.0f, 0.0f});
 
 void BuildSculptAccel(const Mesh& mesh, SculptAccel& accel);
+// Builds only the triangle BVH used for picking, without the vertex grid or
+// face adjacency needed by brushes. Used to pick objects in dense scenes.
+void BuildPickAccel(const Mesh& mesh, SculptAccel& accel);
 void RefitSculptAccel(const Mesh& mesh, SculptAccel& accel, const std::vector<int>& movedVerts);
 bool RaycastSculptBvh(const Mesh& mesh, const SculptAccel& accel, const Vec3& origin, const Vec3& dir,
                       float* outT, int* outFace);
@@ -89,5 +97,11 @@ void ApplySculptGrabLocal(Mesh& mesh, const SculptAccel& accel, const std::vecto
 // Rebuilds a closed surface around the mesh using a signed distance grid and
 // surface nets. Returns an empty mesh when no surface can be extracted.
 Mesh VoxelRemeshMesh(const Mesh& mesh, float voxelSize);
+
+// Dynamic topology: splits triangles near center while their longest edge is
+// larger than maxEdge. Returns the number of vertices added. Corner layers are
+// dropped when topology changes because the original corner mapping no longer
+// applies.
+int DynamicSubdivideMesh(Mesh& mesh, const Vec3& center, float radius, float maxEdge, int passes = 2);
 
 }  // namespace caligo

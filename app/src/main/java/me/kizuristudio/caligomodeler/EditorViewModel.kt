@@ -12,6 +12,7 @@ import android.os.Environment
 import android.os.Handler
 import android.view.Choreographer
 import android.os.Looper
+import android.view.MotionEvent
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -53,6 +54,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var sculptSubtract by mutableStateOf(false)
         private set
     var sculptSymmetryX by mutableStateOf(true)
+        private set
+    var sculptSymmetryY by mutableStateOf(false)
+        private set
+    var sculptSymmetryZ by mutableStateOf(false)
+        private set
+    var sculptDyntopo by mutableStateOf(false)
+        private set
+    var sculptDyntopoDetail by mutableFloatStateOf(0.5f)
+        private set
+    var multiresLevel by mutableIntStateOf(0)
+        private set
+    var multiresLevels by mutableIntStateOf(0)
         private set
     var sculptRemeshResolution by mutableIntStateOf(64)
         private set
@@ -105,6 +118,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var revision by mutableIntStateOf(0)
         private set
     var importState by mutableStateOf<String?>(null)
+    var exportState by mutableStateOf<String?>(null)
         private set
     var heavyScene by mutableStateOf(false)
         private set
@@ -116,6 +130,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
 
     private var geometryVersion = 0
+    private var overlayVersion = 0
+    private var objectMatrices = FloatArray(0)
+    private var stylusPressure = 1f
+    private var stylusTiltX = 0f
+    private var stylusTiltY = 0f
     private var surfaceVerts: ByteBuffer = EMPTY_BUFFER
     private var surfaceIndices: ByteBuffer = EMPTY_BUFFER
     private var surfaceGroups: ByteBuffer = EMPTY_BUFFER
@@ -129,6 +148,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var overlayLines: ByteBuffer = EMPTY_BUFFER
     private var startupMessage: String? = null
     private var importRunning = false
+    private var exportRunning = false
     private var pendingViewportW = 0
     private var pendingViewportH = 0
     private var attachedRenderer: CaligoRenderer? = null
@@ -201,7 +221,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         autosaveHandler.removeCallbacks(autosaveTask)
         if (handle != 0L) {
             // While a background import is running the native document belongs to that thread.
-            if (!importRunning) {
+            if (!importRunning && !exportRunning) {
                 if (dirty && !heavyScene) {
                     try {
                         NativeBridge.saveProject(handle, autosaveFile().absolutePath)
@@ -259,6 +279,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         geometryVersion++
     }
 
+    private fun rebuildOverlays() {
+        val buffers = try {
+            NativeBridge.buildOverlayBuffers(handle)
+        } catch (e: Throwable) {
+            null
+        }
+        if (buffers != null && buffers.size >= 3) {
+            lines = buffers[0] ?: EMPTY_BUFFER
+            points = buffers[1] ?: EMPTY_BUFFER
+            overlayLines = buffers[2] ?: EMPTY_BUFFER
+        } else {
+            lines = EMPTY_BUFFER
+            points = EMPTY_BUFFER
+            overlayLines = EMPTY_BUFFER
+        }
+        overlayVersion++
+    }
+
     private fun rebuildView() {
         viewM = NativeBridge.getViewMatrix(handle)
         projM = NativeBridge.getProjectionMatrix(handle)
@@ -269,13 +307,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         publish()
     }
 
+    private fun refreshObjectMatrices() {
+        objectMatrices = try {
+            NativeBridge.getObjectMatrices(handle) ?: FloatArray(0)
+        } catch (e: Throwable) {
+            FloatArray(0)
+        }
+    }
+
     private fun publish() {
+        refreshObjectMatrices()
         framePacket = RenderPacket(
             geometryVersion = geometryVersion,
             sculptVersion = sculptVersion,
             surfaceVerts = surfaceVerts,
             surfaceIndices = surfaceIndices,
             surfaceGroups = surfaceGroups,
+            objectMatrices = objectMatrices,
+            overlayVersion = overlayVersion,
             sculptMeta = sculptMeta,
             sculptData = sculptData,
             lines = lines,
@@ -298,25 +347,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
-    private fun refreshSceneOnly() {
+    private fun refreshSceneOnly(): SceneUi {
         val parsed = parseSceneJson(NativeBridge.getSceneJson(handle))
         scene = parsed
         if (parsed.sculpt != sculptMode) {
             sculptMode = parsed.sculpt
             if (!parsed.sculpt) sculptStroke = false
         }
+        multiresLevel = parsed.multiresLevel
+        multiresLevels = parsed.multiresLevels
         revision = scene.revision
         val nowDirty = revision != savedRevision
         dirty = nowDirty
         heavyScene = memoryBudget > 0 && scene.stats.mem > memoryBudget * 7 / 10
         autosaveHandler.removeCallbacks(autosaveTask)
         if (nowDirty && !heavyScene) autosaveHandler.postDelayed(autosaveTask, 1500)
+        return parsed
     }
 
     private fun autosaveFile(): File = File(getApplication<Application>().filesDir, "autosave.caligo")
 
     private fun writeAutosave() {
-        if (!dirty || handle == 0L || heavyScene || importRunning) return
+        if (!dirty || handle == 0L || heavyScene || importRunning || exportRunning) return
         try {
             NativeBridge.saveProject(handle, autosaveFile().absolutePath)
         } catch (e: Throwable) {
@@ -660,19 +712,116 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         sculptSymmetryX = value
     }
 
+    fun changeSculptSymmetryY(value: Boolean) {
+        sculptSymmetryY = value
+    }
+
+    fun changeSculptSymmetryZ(value: Boolean) {
+        sculptSymmetryZ = value
+    }
+
+    private fun symmetryMask(): Int {
+        var mask = 0
+        if (sculptSymmetryX) mask = mask or 1
+        if (sculptSymmetryY) mask = mask or 2
+        if (sculptSymmetryZ) mask = mask or 4
+        return mask
+    }
+
+    fun changeSculptDyntopo(enabled: Boolean) {
+        sculptDyntopo = enabled
+        NativeBridge.sculptSetDynamicTopology(handle, enabled, sculptDyntopoDetail)
+    }
+
+    fun changeSculptDyntopoDetail(value: Float) {
+        sculptDyntopoDetail = value.coerceIn(0f, 1f)
+        if (sculptDyntopo) {
+            NativeBridge.sculptSetDynamicTopology(handle, true, sculptDyntopoDetail)
+        }
+    }
+
+    fun sculptInvertMask() {
+        if (NativeBridge.sculptInvertMask(handle)) {
+            refresh()
+            showMessage("Máscara invertida")
+        } else {
+            showMessage("Nada para inverter na máscara")
+        }
+    }
+
+    fun sculptClearMask() {
+        if (NativeBridge.sculptClearMask(handle)) {
+            refresh()
+            showMessage("Máscara limpa")
+        } else {
+            showMessage("A máscara já está vazia")
+        }
+    }
+
+    fun sculptMultiresSubdivide() {
+        val ok = try {
+            NativeBridge.sculptMultiresSubdivide(handle)
+        } catch (e: Throwable) {
+            false
+        }
+        if (ok) {
+            refresh()
+            showMessage("Multirresolução: nível ${scene.multiresLevel}")
+        } else {
+            val error = try { NativeBridge.getLastError(handle) } catch (e: Throwable) { "" }
+            showMessage(error.ifEmpty { "Não foi possível subdividir" })
+        }
+    }
+
+    fun sculptMultiresStep(delta: Int) {
+        if (NativeBridge.sculptMultiresStep(handle, delta)) {
+            refresh()
+            showMessage("Multirresolução: nível ${scene.multiresLevel}")
+        }
+    }
+
+    fun updateStylus(event: MotionEvent) {
+        val pressure = event.pressure
+        stylusPressure = if (pressure > 0.01f) pressure.coerceIn(0.05f, 1f) else 1f
+        val tiltRad = event.getAxisValue(MotionEvent.AXIS_TILT)
+        val orientation = event.getAxisValue(MotionEvent.AXIS_ORIENTATION)
+        val normalized = (tiltRad / (Math.PI.toFloat() * 0.5f)).coerceIn(0f, 1f)
+        stylusTiltX = (cos(orientation.toDouble()) * normalized).toFloat()
+        stylusTiltY = (sin(orientation.toDouble()) * normalized).toFloat()
+    }
+
     fun changeSculptRemeshResolution(value: Int) {
         sculptRemeshResolution = value.coerceIn(16, 144)
+    }
+
+    private fun applySculptFrame() {
+        val update = try {
+            NativeBridge.buildSculptUpdate(handle)
+        } catch (e: Throwable) {
+            null
+        }
+        if (update != null && update.size >= 3) {
+            // Fast path: upload only the dirty vertex ranges instead of rebuilding the surface.
+            sculptMeta = update[0] ?: EMPTY_BUFFER
+            sculptData = update[1] ?: EMPTY_BUFFER
+            overlayLines = update[2] ?: EMPTY_BUFFER
+            sculptVersion++
+            publish()
+        } else {
+            rebuildGeometry()
+            rebuildView()
+        }
     }
 
     fun beginSculpt(x: Float, y: Float): Boolean {
         if (!sculptMode || scene.active < 0) return false
         val ok = NativeBridge.sculptBegin(
-            handle, x, y, sculptBrush, sculptRadiusDp * density, sculptStrength, sculptSubtract, sculptSymmetryX
+            handle, x, y, sculptBrush, sculptRadiusDp * density, sculptStrength, sculptSubtract,
+            symmetryMask(), stylusPressure, stylusTiltX, stylusTiltY
         )
         sculptStroke = ok
         pendingSculptDirty = false
-        rebuildGeometry()
-        rebuildView()
+        if (ok) applySculptFrame() else rebuildView()
         return ok
     }
 
@@ -696,26 +845,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         pendingSculptDirty = false
         val ok = NativeBridge.sculptStroke(
             handle, pendingSculptX, pendingSculptY, sculptBrush, sculptRadiusDp * density,
-            sculptStrength, sculptSubtract, sculptSymmetryX
+            sculptStrength, sculptSubtract, symmetryMask(), stylusPressure, stylusTiltX, stylusTiltY
         )
         if (!ok) return
-        val update = try {
-            NativeBridge.buildSculptUpdate(handle)
-        } catch (e: Throwable) {
-            null
-        }
-        if (update != null && update.size >= 3) {
-            // Fast path: upload only the dirty vertex ranges instead of rebuilding the surface.
-            sculptMeta = update[0] ?: EMPTY_BUFFER
-            sculptData = update[1] ?: EMPTY_BUFFER
-            overlayLines = update[2] ?: EMPTY_BUFFER
-            sculptVersion++
-            publish()
-        } else {
-            // Meshes with UVs, corner colors or several materials still need the full path.
-            rebuildGeometry()
-            rebuildView()
-        }
+        applySculptFrame()
     }
 
     fun endSculpt(commit: Boolean) {
@@ -730,7 +863,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         sculptStroke = false
         pendingSculptDirty = false
         NativeBridge.sculptEnd(handle, commit)
-        refresh()
+        if (commit) {
+            val parsed = refreshSceneOnly()
+            if (parsed.sculptFast) {
+                // The sparse sculpt path already updated the surface; only overlays need a refresh.
+                rebuildOverlays()
+                rebuildView()
+            } else {
+                rebuildGeometry()
+                rebuildView()
+            }
+        } else {
+            refresh()
+        }
     }
 
     fun remeshSculpt() {
@@ -1219,8 +1364,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (!isTransforming) return
         NativeBridge.dragTransform(handle, dx, dy)
         liveTransform = formatLiveTransform(dragKind, dragAxis, NativeBridge.getTransformValue(handle))
-        rebuildGeometry()
-        rebuildView()
+        if (scene.mode == MODE_OBJECT && !sculptMode) {
+            // Object transforms live in the per-object model matrix, so the surface
+            // buffer stays untouched while dragging. Rebuild only the cheap overlays.
+            val activeFaces = scene.objects.getOrNull(scene.active)?.faces ?: 0
+            if (activeFaces <= 20000 || activeFaces > 200000) {
+                rebuildOverlays()
+            } else {
+                // Medium meshes skip rebuilding the wire during the drag; the surface
+                // follows the per-object matrix and the wire returns on release.
+                lines = EMPTY_BUFFER
+                points = EMPTY_BUFFER
+                overlayLines = EMPTY_BUFFER
+                overlayVersion++
+            }
+            rebuildView()
+        } else {
+            rebuildGeometry()
+            rebuildView()
+        }
     }
 
     fun endTransform(commit: Boolean) {
@@ -1229,7 +1391,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         isTransforming = false
         activeDragAxis = -1
         liveTransform = null
-        refresh()
+        if (scene.mode == MODE_OBJECT && !sculptMode) {
+            refreshSceneOnly()
+            rebuildOverlays()
+            rebuildView()
+        } else {
+            refresh()
+        }
     }
 
     private fun formatLiveTransform(kind: Int, axisValue: Int, value: Float): String {
@@ -1690,7 +1858,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectObject(index: Int) {
         NativeBridge.selectObject(handle, index)
-        refresh()
+        if (scene.mode == MODE_OBJECT && !sculptMode) {
+            refreshSceneOnly()
+            rebuildOverlays()
+            rebuildView()
+        } else {
+            refresh()
+        }
     }
 
     fun deleteObject(index: Int) {
@@ -1861,29 +2035,53 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun exportModel(format: Int) {
+        if (importRunning || exportRunning) {
+            showMessage("Aguarde a operação atual terminar")
+            return
+        }
         val ext = when (format) {
             EXPORT_OBJ -> "obj"
             EXPORT_STL -> "stl"
             else -> "glb"
         }
-        val cache = getApplication<Application>().cacheDir
-        val tmp = File(cache, "caligo_export_${System.currentTimeMillis()}.$ext")
-        val ok = NativeBridge.exportModel(handle, tmp.absolutePath, format)
-        if (!ok || !tmp.exists() || tmp.length() == 0L) {
-            tmp.delete()
-            showMessage("Nada visível para exportar")
-            return
-        }
+        val app = getApplication<Application>()
+        val tmp = File(app.cacheDir, "caligo_export_${System.currentTimeMillis()}.$ext")
         val baseName = sanitizeName(scene.name).ifEmpty { "modelo" }
         val display = "$baseName.$ext"
-        val message = try {
-            publishDownload(tmp, display, "application/octet-stream")
-        } catch (e: Exception) {
-            "Falha ao exportar: ${e.message ?: "erro desconhecido"}"
-        } finally {
-            tmp.delete()
-        }
-        showMessage(message)
+        val docHandle = handle
+        exportRunning = true
+        exportState = "Exportando $display"
+        autosaveHandler.removeCallbacks(autosaveTask)
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread {
+            var message = "Nada visível para exportar"
+            var succeeded = false
+            try {
+                val ok = NativeBridge.exportModel(docHandle, tmp.absolutePath, format)
+                if (ok && tmp.exists() && tmp.length() > 0L) {
+                    succeeded = true
+                    message = publishDownload(tmp, display, "application/octet-stream")
+                }
+            } catch (e: OutOfMemoryError) {
+                message = "Memória insuficiente para exportar este modelo"
+            } catch (e: Exception) {
+                message = "Falha ao exportar: ${e.message ?: "erro desconhecido"}"
+            } finally {
+                tmp.delete()
+            }
+            val finalMessage = message
+            mainHandler.post {
+                exportRunning = false
+                exportState = null
+                if (succeeded) {
+                    val nowDirty = dirty
+                    if (nowDirty && !heavyScene && handle == docHandle) {
+                        autosaveHandler.postDelayed(autosaveTask, 1500)
+                    }
+                }
+                showMessage(finalMessage)
+            }
+        }.start()
     }
 
     private fun publishDownload(tmp: File, display: String, mime: String): String {
@@ -1917,8 +2115,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun importFromUri(uri: Uri) {
-        if (importRunning) {
-            showMessage("Aguarde a importação atual terminar")
+        if (importRunning || exportRunning) {
+            showMessage("Aguarde a operação atual terminar")
             return
         }
         val app = getApplication<Application>()

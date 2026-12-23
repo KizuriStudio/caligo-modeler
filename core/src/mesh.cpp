@@ -333,6 +333,9 @@ void SyncMeshAttributes(Mesh& mesh) {
       group.weights.resize(mesh.positions.size(), 0.0f);
     }
   }
+  if (!mesh.mask.empty() && mesh.mask.size() != mesh.positions.size()) {
+    mesh.mask.resize(mesh.positions.size(), 0.0f);
+  }
 }
 
 namespace {
@@ -364,6 +367,19 @@ void RemapEdgeAttributes(Mesh& mesh, const std::vector<int>& remap) {
     }
   }
   mesh.edgeAttributes.swap(merged);
+}
+
+void RemapMask(Mesh& mesh, const std::vector<int>& remap, size_t newVertexCount) {
+  if (mesh.mask.empty()) return;
+  std::vector<float> next(newVertexCount, 0.0f);
+  const size_t limit = std::min(remap.size(), mesh.mask.size());
+  for (size_t old = 0; old < limit; ++old) {
+    const int target = remap[old];
+    if (target >= 0 && target < static_cast<int>(newVertexCount)) {
+      next[static_cast<size_t>(target)] = std::max(next[static_cast<size_t>(target)], mesh.mask[old]);
+    }
+  }
+  mesh.mask.swap(next);
 }
 
 void RemapVertexGroups(Mesh& mesh, const std::vector<int>& remap, size_t newVertexCount) {
@@ -462,6 +478,7 @@ void CompactMesh(Mesh& mesh) {
   mesh.positions.swap(newPositions);
   RemapEdgeAttributes(mesh, remap);
   RemapVertexGroups(mesh, remap, mesh.positions.size());
+  RemapMask(mesh, remap, mesh.positions.size());
   SyncMeshAttributes(mesh);
 }
 
@@ -490,6 +507,7 @@ void WeldVertices(Mesh& mesh, float tolerance) {
   }
   RemapEdgeAttributes(mesh, remap);
   RemapVertexGroups(mesh, remap, newPositions.size());
+  RemapMask(mesh, remap, newPositions.size());
   mesh.positions.swap(newPositions);
   CompactMesh(mesh);
 }

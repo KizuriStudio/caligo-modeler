@@ -43,6 +43,8 @@ struct Mesh {
   std::vector<uint16_t> faceMaterial;
   std::vector<EdgeAttribute> edgeAttributes;
   std::vector<VertexGroup> vertexGroups;
+  // Sculpt mask weight per vertex (0 free, 1 protected). Empty means no mask.
+  std::vector<float> mask;
 
   bool Empty() const { return positions.empty() || faces.empty(); }
   int VertexCount() const { return static_cast<int>(positions.size()); }

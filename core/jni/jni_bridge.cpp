@@ -446,19 +446,51 @@ JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSculpt
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptBegin(
     JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jint brush, jfloat radiusPx, jfloat strength,
-    jboolean subtract, jboolean symmetryX) {
+    jboolean subtract, jint symmetryMask, jfloat pressure, jfloat tiltX, jfloat tiltY) {
   return Get(handle)->BeginSculptStroke(x, y, brush, radiusPx, strength, subtract == JNI_TRUE,
-                                        symmetryX == JNI_TRUE)
+                                        static_cast<int>(symmetryMask), pressure, tiltX, tiltY)
              ? JNI_TRUE
              : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptStroke(
     JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jint brush, jfloat radiusPx, jfloat strength,
-    jboolean subtract, jboolean symmetryX) {
-  return Get(handle)->SculptStroke(x, y, brush, radiusPx, strength, subtract == JNI_TRUE, symmetryX == JNI_TRUE)
+    jboolean subtract, jint symmetryMask, jfloat pressure, jfloat tiltX, jfloat tiltY) {
+  return Get(handle)->SculptStroke(x, y, brush, radiusPx, strength, subtract == JNI_TRUE,
+                                   static_cast<int>(symmetryMask), pressure, tiltX, tiltY)
              ? JNI_TRUE
              : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptInvertMask(JNIEnv*, jobject,
+                                                                                           jlong handle) {
+  return Get(handle)->SculptInvertMask() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptClearMask(JNIEnv*, jobject,
+                                                                                          jlong handle) {
+  return Get(handle)->SculptClearMask() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptSetDynamicTopology(
+    JNIEnv*, jobject, jlong handle, jboolean enabled, jfloat detail) {
+  Get(handle)->SetSculptDynamicTopology(enabled == JNI_TRUE, detail);
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptMultiresSubdivide(
+    JNIEnv*, jobject, jlong handle) {
+  Document* doc = Get(handle);
+  try {
+    return doc->MultiresSubdivide() ? JNI_TRUE : JNI_FALSE;
+  } catch (const std::bad_alloc&) {
+    doc->lastError = "Mem\u00f3ria insuficiente para subdividir multirresolu\u00e7\u00e3o";
+    return JNI_FALSE;
+  }
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptMultiresStep(
+    JNIEnv*, jobject, jlong handle, jint delta) {
+  return Get(handle)->MultiresStep(static_cast<int>(delta)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_sculptEnd(JNIEnv*, jobject,
@@ -664,6 +696,23 @@ JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_useSceneC
   Get(handle)->UseSceneCamera();
 }
 
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getObjectMatrices(
+    JNIEnv* env, jobject, jlong handle) {
+  const Document* doc = Get(handle);
+  const size_t count = doc->state.objects.size();
+  jfloatArray result = env->NewFloatArray(static_cast<jsize>(count * 16));
+  if (!result) return nullptr;
+  std::vector<float> values(count * 16, 0.0f);
+  for (size_t i = 0; i < count; ++i) {
+    const caligo::Mat4 world = caligo::ObjectWorldMatrix(doc->state.objects[i], doc->state.objects);
+    for (int k = 0; k < 16; ++k) values[i * 16 + static_cast<size_t>(k)] = world.m[k];
+  }
+  if (count > 0) {
+    env->SetFloatArrayRegion(result, 0, static_cast<jsize>(values.size()), values.data());
+  }
+  return result;
+}
+
 JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getSceneJson(JNIEnv* env, jobject,
                                                                                        jlong handle) {
   const std::string json = Get(handle)->SceneJson();
@@ -696,6 +745,27 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
     return nullptr;
   } catch (...) {
     doc->lastError = "Falha ao preparar os dados da cena";
+    return nullptr;
+  }
+  return result;
+}
+
+JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_buildOverlayBuffers(
+    JNIEnv* env, jobject, jlong handle) {
+  Document* doc = Get(handle);
+  jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
+  if (!bufferClass) return nullptr;
+  jobjectArray result = env->NewObjectArray(3, bufferClass, nullptr);
+  if (!result) return nullptr;
+  try {
+    doc->BuildLines();
+    env->SetObjectArrayElement(result, 0, TakeDirectBuffer(env, doc->lineVertices));
+    doc->BuildPoints();
+    env->SetObjectArrayElement(result, 1, TakeDirectBuffer(env, doc->pointVertices));
+    doc->BuildOverlay();
+    env->SetObjectArrayElement(result, 2, TakeDirectBuffer(env, doc->overlayVertices));
+  } catch (const std::bad_alloc&) {
+    doc->lastError = "Mem\u00f3ria insuficiente para atualizar os overlays";
     return nullptr;
   }
   return result;

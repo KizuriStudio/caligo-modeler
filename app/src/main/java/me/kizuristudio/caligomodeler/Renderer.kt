@@ -25,6 +25,8 @@ data class ExportRequest(
     val proj: FloatArray? = null
 )
 
+private val IDENTITY_NORMAL = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+
 class CaligoRenderer(
     private val density: Float,
     private val stateProvider: () -> RenderPacket,
@@ -39,6 +41,8 @@ class CaligoRenderer(
     private var uBgTop = 0
     private var uBgBottom = 0
     private var uSurfaceViewProj = 0
+    private var uSurfaceModel = 0
+    private var uSurfaceNormalModel = 0
     private var uSurfaceCamPos = 0
     private var uSurfaceBaseTex = 0
     private var uSurfaceHasTex = 0
@@ -66,6 +70,7 @@ class CaligoRenderer(
     private var groupOffsets = IntArray(0)
     private var groupCounts = IntArray(0)
     private var groupImages = IntArray(0)
+    private var groupObjects = IntArray(0)
     private val textureIds = HashMap<Int, Int>()
     private var lineVbo = 0
     private var lineVertexCount = 0
@@ -78,6 +83,7 @@ class CaligoRenderer(
     private var overlayVertexCount = 0
 
     private var uploadedGeometry = -1
+    private var uploadedOverlayVersion = -1
     private var uploadedSculptVersion = -1
     private var uploadedImageVersion = -1L
     private var viewportWidth = 1
@@ -117,6 +123,8 @@ layout(location = 4) in float aRough;
 layout(location = 5) in float aMetal;
 layout(location = 6) in vec3 aEmissive;
 uniform mat4 uViewProj;
+uniform mat4 uModel;
+uniform mat3 uNormalModel;
 out vec3 vPos;
 out vec3 vNormal;
 out vec4 vColor;
@@ -125,14 +133,15 @@ out float vRough;
 out float vMetal;
 out vec3 vEmissive;
 void main() {
-  vPos = aPos;
-  vNormal = aNormal;
+  vec4 world = uModel * vec4(aPos, 1.0);
+  vPos = world.xyz;
+  vNormal = uNormalModel * aNormal;
   vColor = aColor;
   vUv = aUv;
   vRough = aRough;
   vMetal = aMetal;
   vEmissive = aEmissive;
-  gl_Position = uViewProj * vec4(aPos, 1.0);
+  gl_Position = uViewProj * world;
 }
 """
 
@@ -271,6 +280,8 @@ void main() {
         uBgTop = GLES30.glGetUniformLocation(bgProgram, "uTop")
         uBgBottom = GLES30.glGetUniformLocation(bgProgram, "uBottom")
         uSurfaceViewProj = GLES30.glGetUniformLocation(surfaceProgram, "uViewProj")
+        uSurfaceModel = GLES30.glGetUniformLocation(surfaceProgram, "uModel")
+        uSurfaceNormalModel = GLES30.glGetUniformLocation(surfaceProgram, "uNormalModel")
         uSurfaceCamPos = GLES30.glGetUniformLocation(surfaceProgram, "uCamPos")
         uSurfaceBaseTex = GLES30.glGetUniformLocation(surfaceProgram, "uBaseTex")
         uSurfaceHasTex = GLES30.glGetUniformLocation(surfaceProgram, "uHasTex")
@@ -306,6 +317,7 @@ void main() {
         groupOffsets = IntArray(0)
         groupCounts = IntArray(0)
         groupImages = IntArray(0)
+        groupObjects = IntArray(0)
         textureIds.clear()
 
         val grid = buildGrid()
@@ -339,10 +351,17 @@ void main() {
         if (packet.geometryVersion != uploadedGeometry) {
             uploadGeometry(packet)
             uploadedGeometry = packet.geometryVersion
+            uploadedOverlayVersion = packet.overlayVersion
             uploadedSculptVersion = packet.sculptVersion
-        } else if (packet.sculptVersion != uploadedSculptVersion) {
-            applySculptUpdate(packet)
-            uploadedSculptVersion = packet.sculptVersion
+        } else {
+            if (packet.overlayVersion != uploadedOverlayVersion) {
+                uploadOverlays(packet)
+                uploadedOverlayVersion = packet.overlayVersion
+            }
+            if (packet.sculptVersion != uploadedSculptVersion) {
+                applySculptUpdate(packet)
+                uploadedSculptVersion = packet.sculptVersion
+            }
         }
         if (packet.imageVersion != uploadedImageVersion) {
             uploadTextures(packet)
@@ -439,6 +458,36 @@ void main() {
         if (pendingExport != null) renderExport(packet, pendingExport)
     }
 
+    private fun objectMatrix(packet: RenderPacket, objectIndex: Int): FloatArray? {
+        if (objectIndex < 0) return null
+        val offset = objectIndex * 16
+        if (offset < 0 || offset + 16 > packet.objectMatrices.size) return null
+        return packet.objectMatrices.copyOfRange(offset, offset + 16)
+    }
+
+    private fun normalMatrix(m: FloatArray): FloatArray {
+        val a00 = m[0]; val a01 = m[4]; val a02 = m[8]
+        val a10 = m[1]; val a11 = m[5]; val a12 = m[9]
+        val a20 = m[2]; val a21 = m[6]; val a22 = m[10]
+        val c00 = a11 * a22 - a12 * a21
+        val c01 = a12 * a20 - a10 * a22
+        val c02 = a10 * a21 - a11 * a20
+        val c10 = a02 * a21 - a01 * a22
+        val c11 = a00 * a22 - a02 * a20
+        val c12 = a01 * a20 - a00 * a21
+        val c20 = a01 * a12 - a02 * a11
+        val c21 = a02 * a10 - a00 * a12
+        val c22 = a00 * a11 - a01 * a10
+        val det = a00 * c00 + a01 * c01 + a02 * c02
+        if (kotlin.math.abs(det) < 1.0e-12f) return IDENTITY_NORMAL
+        val inv = 1f / det
+        return floatArrayOf(
+            c00 * inv, c10 * inv, c20 * inv,
+            c01 * inv, c11 * inv, c21 * inv,
+            c02 * inv, c12 * inv, c22 * inv
+        )
+    }
+
     private fun drawSurfaces(packet: RenderPacket, viewProj: FloatArray, eye: FloatArray) {
         if (surfaceIndexCount <= 0) return
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
@@ -452,12 +501,17 @@ void main() {
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
         enableSurfaceAttribs()
+        val identity = RenderPacket.identityMatrix()
         if (groupOffsets.isNotEmpty()) {
             for (i in groupOffsets.indices) {
                 val image = groupImages[i]
                 val tex = if (image >= 0) textureIds[image] ?: 0 else 0
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
                 GLES30.glUniform1i(uSurfaceHasTex, if (tex != 0) 1 else 0)
+                val objectIndex = if (i < groupObjects.size) groupObjects[i] else -1
+                val matrix = objectMatrix(packet, objectIndex) ?: identity
+                GLES30.glUniformMatrix4fv(uSurfaceModel, 1, false, matrix, 0)
+                GLES30.glUniformMatrix3fv(uSurfaceNormalModel, 1, false, normalMatrix(matrix), 0)
                 GLES30.glDrawElements(
                     GLES30.GL_TRIANGLES,
                     groupCounts[i],
@@ -466,6 +520,8 @@ void main() {
                 )
             }
         } else {
+            GLES30.glUniformMatrix4fv(uSurfaceModel, 1, false, identity, 0)
+            GLES30.glUniformMatrix3fv(uSurfaceNormalModel, 1, false, IDENTITY_NORMAL, 0)
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
             GLES30.glUniform1i(uSurfaceHasTex, 0)
             GLES30.glDrawElements(GLES30.GL_TRIANGLES, surfaceIndexCount, GLES30.GL_UNSIGNED_INT, 0)
@@ -778,6 +834,34 @@ void main() {
 
     // ---- Geometry upload ---------------------------------------------------
 
+    private fun uploadOverlays(packet: RenderPacket) {
+        lineVertexCount = 0
+        pointVertexCount = 0
+        overlayVertexCount = 0
+        if (packet.lines.remaining() > 0) {
+            val lb = packet.lines.duplicate()
+            lb.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lineVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, lb.remaining(), lb, GLES30.GL_DYNAMIC_DRAW)
+            lineVertexCount = packet.lines.remaining() / (7 * 4)
+        }
+        if (packet.points.remaining() > 0) {
+            val pb = packet.points.duplicate()
+            pb.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, pointVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, pb.remaining(), pb, GLES30.GL_DYNAMIC_DRAW)
+            pointVertexCount = packet.points.remaining() / (8 * 4)
+        }
+        if (packet.overlay.remaining() > 0) {
+            val ob = packet.overlay.duplicate()
+            ob.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, overlayVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, ob.remaining(), ob, GLES30.GL_DYNAMIC_DRAW)
+            overlayVertexCount = packet.overlay.remaining() / (7 * 4)
+        }
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+    }
+
     private fun uploadGeometry(packet: RenderPacket) {
         surfaceIndexCount = 0
         lineVertexCount = 0
@@ -786,6 +870,7 @@ void main() {
         groupOffsets = IntArray(0)
         groupCounts = IntArray(0)
         groupImages = IntArray(0)
+        groupObjects = IntArray(0)
 
         val surfaceVerts = packet.surfaceVerts
         val surfaceIndices = packet.surfaceIndices
@@ -800,19 +885,21 @@ void main() {
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, ib.remaining(), ib, GLES30.GL_DYNAMIC_DRAW)
             surfaceIndexCount = surfaceIndices.remaining() / 4
             val groups = packet.surfaceGroups
-            if (groups.remaining() >= 12) {
+            if (groups.remaining() >= 16) {
                 val gb = groups.duplicate()
                 gb.order(ByteOrder.nativeOrder())
                 gb.position(0)
                 val ints = gb.asIntBuffer()
-                val count = ints.remaining() / 3
+                val count = ints.remaining() / 4
                 groupOffsets = IntArray(count)
                 groupCounts = IntArray(count)
                 groupImages = IntArray(count)
+                groupObjects = IntArray(count)
                 for (i in 0 until count) {
-                    groupOffsets[i] = ints.get(i * 3)
-                    groupCounts[i] = ints.get(i * 3 + 1)
-                    groupImages[i] = ints.get(i * 3 + 2)
+                    groupOffsets[i] = ints.get(i * 4)
+                    groupCounts[i] = ints.get(i * 4 + 1)
+                    groupImages[i] = ints.get(i * 4 + 2)
+                    groupObjects[i] = ints.get(i * 4 + 3)
                 }
             }
         }

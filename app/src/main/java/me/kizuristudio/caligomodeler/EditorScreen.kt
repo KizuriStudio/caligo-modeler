@@ -56,6 +56,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.pointerInteropFilter
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -373,9 +375,9 @@ fun EditorScreen(vm: EditorViewModel) {
             StatusBar(vm = vm)
         }
 
-        val importing = vm.importState
-        if (importing != null) {
-            ImportOverlay(text = importing)
+        val busy = vm.importState ?: vm.exportState
+        if (busy != null) {
+            ImportOverlay(text = busy)
         }
 
         if (showSplash) {
@@ -1278,6 +1280,7 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
 
 // ---- Viewport --------------------------------------------------------------
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
     val packet = vm.framePacket
@@ -1339,6 +1342,10 @@ private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
                 }
                 .pointerInput(vm) {
                     editorGestures(vm, onMarquee)
+                }
+                .pointerInteropFilter { event ->
+                    vm.updateStylus(event)
+                    false
                 }
         )
         LaunchedEffect(packet) {
@@ -1451,7 +1458,9 @@ private fun ToolOptions(
             )
             HeaderToggle("Adicionar", !vm.sculptSubtract, onClick = { vm.changeSculptSubtract(false) })
             HeaderToggle("Subtrair", vm.sculptSubtract, onClick = { vm.changeSculptSubtract(true) })
-            HeaderToggle("Simetria X", vm.sculptSymmetryX, onClick = { vm.changeSculptSymmetryX(!vm.sculptSymmetryX) })
+            HeaderToggle("X", vm.sculptSymmetryX, onClick = { vm.changeSculptSymmetryX(!vm.sculptSymmetryX) })
+            HeaderToggle("Y", vm.sculptSymmetryY, onClick = { vm.changeSculptSymmetryY(!vm.sculptSymmetryY) })
+            HeaderToggle("Z", vm.sculptSymmetryZ, onClick = { vm.changeSculptSymmetryZ(!vm.sculptSymmetryZ) })
             HeaderToggle("Remalhar", false, onClick = { vm.remeshSculpt() })
             HeaderToggle("Subdividir", false, onClick = { vm.subdivideSculpt() })
         } else {
@@ -1997,7 +2006,7 @@ private fun ImportOverlay(text: String) {
                 .padding(horizontal = 18.dp, vertical = 16.dp)
         ) {
             Text(
-                text = "IMPORTANDO MODELO",
+                text = if (text.startsWith("Exportando")) "EXPORTANDO MODELO" else "IMPORTANDO MODELO",
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontFamily = PlexMono,
                     fontWeight = FontWeight.SemiBold

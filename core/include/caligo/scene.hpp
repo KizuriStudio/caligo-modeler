@@ -139,6 +139,16 @@ struct DocumentState {
 struct UndoEntry {
   DocumentState state;
   std::string label;
+  // Sculpt strokes store only the vertices they changed instead of a full
+  // scene snapshot, keeping undo memory proportional to the stroke.
+  bool vertexDelta = false;
+  int objectIndex = -1;
+  std::vector<int> verts;
+  std::vector<Vec3> beforePositions;
+  std::vector<Vec3> afterPositions;
+  std::vector<float> beforeMask;
+  std::vector<float> afterMask;
+  bool hasMask = false;
 };
 
 struct TransformSession {
@@ -346,12 +356,21 @@ class Document {
   bool SculptMode() const { return sculptMode; }
   void SetSculptMode(bool on);
   bool BeginSculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
-                         bool symmetryX);
+                         int symmetryMask = 1, float pressure = 1.0f, float tiltX = 0.0f, float tiltY = 0.0f);
   bool SculptStroke(float x, float y, int brush, float radiusPx, float strength, bool subtract,
-                    bool symmetryX);
+                    int symmetryMask = 1, float pressure = 1.0f, float tiltX = 0.0f, float tiltY = 0.0f);
   bool EndSculptStroke(bool commit);
   bool SculptRemesh(float voxelSize);
   bool SculptSubdivide();
+  bool SculptInvertMask();
+  bool SculptClearMask();
+  void SetSculptDynamicTopology(bool enabled, float detail = 0.5f);
+  bool SculptDynamicTopology() const { return sculptDynamicTopology; }
+  float SculptDynamicDetail() const { return sculptDynamicDetail; }
+  bool MultiresSubdivide();
+  bool MultiresStep(int delta);
+  int MultiresLevel() const { return multiresObject == state.active ? multiresLevel : 0; }
+  int MultiresLevelCount() const { return multiresObject == state.active ? static_cast<int>(multiresLevels.size()) : 0; }
   bool SculptPick(const Object& object, float x, float y, Vec3* localPoint, Vec3* worldPoint,
                   Vec3* localNormal, float* worldPerPixel) const;
 
@@ -394,6 +413,7 @@ class Document {
     uint32_t indexOffset = 0;
     uint32_t indexCount = 0;
     int image = -1;
+    int object = -1;
   };
   std::vector<uint32_t> surfaceIndices;
   std::vector<float> surfaceVertices;
@@ -404,6 +424,12 @@ class Document {
   // Sculpt fast path: surface vertices bound one to one with mesh vertices and
   // dirty/sparse updates reported as byte ranges into surfaceVertices.
   std::vector<int> sculptSlotOfVertex;
+  // CSR list of surface vertex slots for every mesh vertex when the active
+  // object uses the fast sculpt path. Supports UVs, colors and material slots.
+  std::vector<int> sculptSlotStart;
+  std::vector<int> sculptSlotIndices;
+  // Previous mask weight per mesh vertex used to update mask tint in place.
+  std::vector<float> sculptPrevMask;
   bool sculptSurfaceActive = false;
   // Triples per dirty run: byte offset in the surface VBO, byte length and byte
   // offset into surfacePatchData.
@@ -432,16 +458,40 @@ class Document {
   void TrimUndoStacks();
   void InvalidateStatsCache() const;
   bool ApplySculptDab(bool first, float x, float y, int brush, float radiusPx, float strength, bool subtract,
-                      bool symmetryX);
-  void UpdateSculptGrab(float x, float y, bool symmetryX);
+                      int symmetryMask);
+  void UpdateSculptGrab(float x, float y, int symmetryMask);
+  void PushSculptDelta(int objectIndex, const std::string& label);
+  void ResetMultiresCache();
   void ClearSculptStroke();
   void RefreshSculptSurface(const std::vector<int>& movedVerts);
   bool sculptStrokeActive = false;
   bool sculptStrokeChanged = false;
+  bool sculptTopologyChanged = false;
+  std::vector<int> sculptStrokeTouched;
   mutable uint64_t evalEpoch = 1;
   mutable std::vector<EvalCacheEntry> evalCache;
   mutable size_t memoryBudget = 0;
   DocumentState sculptBase;
+  std::vector<Vec3> sculptStrokeBasePositions;
+  std::vector<float> sculptStrokeBaseMask;
+  bool sculptStrokeHasMask = false;
+  bool sculptDynamicTopology = false;
+  float sculptDynamicDetail = 0.5f;
+  float sculptPressure = 1.0f;
+  float sculptTiltX = 0.0f;
+  float sculptTiltY = 0.0f;
+  int sculptSymmetryMask = 1;
+  std::vector<Mesh> multiresLevels;
+  int multiresLevel = 0;
+  int multiresObject = -1;
+  struct PickCache {
+    uint64_t revision = 0;
+    int object = -1;
+    size_t verts = 0;
+    size_t faces = 0;
+    SculptAccel accel;
+  };
+  mutable std::vector<PickCache> pickCaches;
   bool sculptGrab = false;
   Vec3 sculptGrabAnchor{0.0f, 0.0f, 0.0f};
   Vec3 sculptGrabWorldAnchor{0.0f, 0.0f, 0.0f};
@@ -464,6 +514,12 @@ class Document {
   mutable uint64_t statsSig = 0;
   mutable int statsEdges = 0;
   mutable int statsTris = 0;
+  mutable bool dimsCached = false;
+  mutable uint64_t dimsRevision = 0;
+  mutable int dimsActive = -2;
+  mutable size_t dimsVerts = 0;
+  mutable size_t dimsFaces = 0;
+  mutable Vec3 dimsCache{0.0f, 0.0f, 0.0f};
 };
 
 }  // namespace caligo

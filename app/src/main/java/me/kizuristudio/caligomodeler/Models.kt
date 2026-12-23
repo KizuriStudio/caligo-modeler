@@ -21,6 +21,11 @@ const val SCULPT_FLATTEN = 4
 const val SCULPT_PINCH = 5
 const val SCULPT_TWIST = 6
 const val SCULPT_CLAY = 7
+const val SCULPT_CREASE = 8
+const val SCULPT_FOLD = 9
+const val SCULPT_STRETCH = 10
+const val SCULPT_PATTERN = 11
+const val SCULPT_MASK = 12
 
 const val MODIFIER_MIRROR = 0
 const val MODIFIER_ARRAY = 1
@@ -56,7 +61,10 @@ const val IMPORT_GLTF = 3
 
 val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
 val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
-val SCULPT_BRUSH_NAMES = listOf("Desenhar", "Inflar", "Suavizar", "Puxar", "Achatar", "Pinçar", "Torcer", "Camada")
+val SCULPT_BRUSH_NAMES = listOf(
+    "Desenhar", "Inflar", "Suavizar", "Puxar", "Achatar", "Pinçar", "Torcer", "Camada",
+    "Vinco", "Dobrar", "Esticar", "Padrão", "Máscara"
+)
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar")
@@ -142,6 +150,11 @@ data class SceneUi(
     val active: Int = -1,
     val mode: Int = MODE_OBJECT,
     val sculpt: Boolean = false,
+    val sculptFast: Boolean = false,
+    val sculptSymmetry: Int = 1,
+    val sculptDyntopo: Boolean = false,
+    val multiresLevel: Int = 0,
+    val multiresLevels: Int = 0,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val undoLabel: String = "",
@@ -166,6 +179,8 @@ data class RenderPacket(
     val surfaceVerts: ByteBuffer = EMPTY_BUFFER,
     val surfaceIndices: ByteBuffer = EMPTY_BUFFER,
     val surfaceGroups: ByteBuffer = EMPTY_BUFFER,
+    val objectMatrices: FloatArray = FloatArray(0),
+    val overlayVersion: Int = 0,
     val sculptMeta: ByteBuffer = EMPTY_BUFFER,
     val sculptData: ByteBuffer = EMPTY_BUFFER,
     val lines: ByteBuffer = EMPTY_BUFFER,
@@ -416,6 +431,11 @@ fun parseSceneJson(json: String): SceneUi {
             active = root.optInt("active", -1),
             mode = root.optInt("mode", MODE_OBJECT),
             sculpt = root.optBoolean("sculpt", false),
+            sculptFast = root.optBoolean("sculptFast", false),
+            sculptSymmetry = root.optInt("sculptSymmetry", 1),
+            sculptDyntopo = root.optBoolean("sculptDyntopo", false),
+            multiresLevel = root.optInt("multiresLevel", 0),
+            multiresLevels = root.optInt("multiresLevels", 0),
             canUndo = root.optBoolean("canUndo", false),
             canRedo = root.optBoolean("canRedo", false),
             undoLabel = root.optString("undoLabel", ""),

@@ -17,17 +17,19 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.3.0-dev, código 18)
+## Estado atual (base 1.4.0-dev, código 19)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 633 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 700 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
 - Projetos salvos em arquivo próprio v4 com migração automática de arquivos v1 a v3, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
-- Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada, simetria em X, anel do pincel, desfazer por pincelada, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
+- Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar, topologia dinâmica, multirresolução, anel do pincel, desfazer por pincelada guardando só os vértices alterados, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
 - Fundação de dados da Fase 1: camadas por canto de face (UV, cor, material e normais), vários materiais por objeto com atribuição por face e textura de cor base, grupos de vértices, marcas de aresta (costura, viva, crease e peso de bisel), hierarquia pai e filho, coleções com visibilidade, malha avaliada em cache, renderizador PBR com cor por canto, emissivo, opacidade e texturas, orçamento de memória baseado no aparelho e seleção e edição com índices de 32 bits.
+- Hierarquia no Outliner em árvore, com expandir, recolher e recuo por nível, duplicar e apagar subárvores, importação e exportação GLB/GLTF com nós vazios e transformações locais, e transformação de objeto por matriz própria no renderizador.
+- Viewport para malhas densas: acima de 200 mil faces o wireframe vira caixa delimitadora no modo Objeto e só a seleção nos modos de edição, sem limite de geometria; exportação de modelos em segundo plano; seleção por BVH em cache.
 - Transformações com mover, girar, escalar, alças de eixo, valor exato, snap opcional e edição proporcional.
 - Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com segmentos, girar perfil, criar ponte, cortar com linha, subdividir, loop cut, loop na seleção, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, fundir por distância, inverter e recalcular normais.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
@@ -71,7 +73,7 @@ Sem esta base, escultura, UV, texturas e animação ficam limitadas. É a fase m
 - Formato de projeto versionado com migração automática de arquivos antigos.
 - Testes de regressão para formato de arquivo, JNI e renderização.
 
-Status: base implementada na versão 1.3.0-dev (código 18), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4, migração v1 a v3 e escultura com patches esparsos. A divisão explícita de trabalho em threads no núcleo fica para a Fase 2, junto com o restante do desempenho de escultura.
+Status: base implementada na versão 1.3.0-dev (código 18) e ampliada na 1.4.0-dev (código 19), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4, migração v1 a v3 e escultura com patches esparsos.
 
 ### Fase 2: Escultura digital
 
@@ -88,6 +90,8 @@ Foco em formas orgânicas, criaturas, roupas, terrenos e detalhes que não saem 
 - Pincéis de detalhe: vincos, dobras, estica e padrões.
 - Desfazer por pincelada com memória controlada.
 - Exportação da malha esculpida para as demais ferramentas sem travar em malhas densas.
+
+Status: implementada na versão 1.4.0-dev (código 19), com pincéis de detalhe, simetria X, Y e Z, pressão e inclinação de caneta, máscara, topologia dinâmica, multirresolução, desfazer por delta de vértices, exportação fora da thread da interface e viewport com LOD de wireframe em malhas densas. A divisão explícita de trabalho em threads no núcleo e a remoção de detalhe na topologia dinâmica ficam para uma leva de desempenho posterior. Testes de regressão no host cobrem simetria Z, pressão, máscara, topologia dinâmica, multirresolução, desfazer e refazer por delta, hierarquia GLB e GLTF com múltiplas primitivas e LOD denso.
 
 Critério de aceite: esculpir uma cabeça ou criatura simples com dezenas de milhões de operações de pincel acumuladas sem travar, trocar de nível de multiresolução e continuar modelando e exportando.
 

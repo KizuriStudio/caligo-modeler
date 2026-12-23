@@ -32,6 +32,33 @@ bool IsClosedManifold(const Mesh& mesh) {
   return true;
 }
 
+struct WorldBounds {
+  Vec3 mn{0.0f, 0.0f, 0.0f};
+  Vec3 mx{0.0f, 0.0f, 0.0f};
+  bool valid = false;
+};
+
+WorldBounds ComputeWorldBounds(const Document& doc, size_t fromIndex) {
+  WorldBounds out;
+  for (size_t i = fromIndex; i < doc.state.objects.size(); ++i) {
+    const Object& o = doc.state.objects[i];
+    const Mat4 world = ObjectWorldMatrix(o, doc.state.objects);
+    for (const Vec3& p : o.mesh.positions) {
+      const Vec4 wp = Mat4MulVec4(world, {p.x, p.y, p.z, 1.0f});
+      const Vec3 v{wp.x, wp.y, wp.z};
+      if (!out.valid) {
+        out.mn = v;
+        out.mx = v;
+        out.valid = true;
+      } else {
+        out.mn = MinVec(out.mn, v);
+        out.mx = MaxVec(out.mx, v);
+      }
+    }
+  }
+  return out;
+}
+
 void Project(const Document& doc, const Vec3& world, float* sx, float* sy) {
   const Mat4 vp = Mat4Multiply(doc.ProjMatrix(), doc.ViewMatrix());
   const Vec4 clip = Mat4MulVec4(vp, {world.x, world.y, world.z, 1.0f});
@@ -353,17 +380,13 @@ void TestIO() {
   Check(importedObj.state.objects.size() >= 1, "obj imported object");
   Check(importedObj.state.objects.back().mesh.FaceCount() > 0, "obj imported faces");
   {
-    Vec3 mn = importedObj.state.objects.back().mesh.positions[0];
-    Vec3 mx = mn;
-    for (const Vec3& p : importedObj.state.objects.back().mesh.positions) {
-      mn = MinVec(mn, p);
-      mx = MaxVec(mx, p);
-    }
-    const Vec3 size = mx - mn;
+    const WorldBounds bounds = ComputeWorldBounds(importedObj, 1);
+    const Vec3 size = bounds.mx - bounds.mn;
     const float maxDim = std::max(size.x, std::max(size.y, size.z));
-    Check(std::fabs(maxDim - 2.0f) < 1.0e-3f, "obj import normalized to 2 units");
-    Check(std::fabs(mn.y) < 1.0e-3f, "obj import rests on the grid");
-    Check(std::fabs((mn.x + mx.x) * 0.5f) < 1.0e-3f && std::fabs((mn.z + mx.z) * 0.5f) < 1.0e-3f,
+    Check(bounds.valid && std::fabs(maxDim - 2.0f) < 1.0e-3f, "obj import normalized to 2 units");
+    Check(std::fabs(bounds.mn.y) < 1.0e-3f, "obj import rests on the grid");
+    Check(std::fabs((bounds.mn.x + bounds.mx.x) * 0.5f) < 1.0e-3f &&
+              std::fabs((bounds.mn.z + bounds.mx.z) * 0.5f) < 1.0e-3f,
           "obj import centered on xz");
   }
 
@@ -373,15 +396,10 @@ void TestIO() {
   Check(importedStl.ImportModel(base + ".stl", 1), "import stl");
   Check(importedStl.state.objects.back().mesh.FaceCount() > 0, "stl imported faces");
   {
-    Vec3 mn = importedStl.state.objects.back().mesh.positions[0];
-    Vec3 mx = mn;
-    for (const Vec3& p : importedStl.state.objects.back().mesh.positions) {
-      mn = MinVec(mn, p);
-      mx = MaxVec(mx, p);
-    }
-    const Vec3 size = mx - mn;
+    const WorldBounds bounds = ComputeWorldBounds(importedStl, 1);
+    const Vec3 size = bounds.mx - bounds.mn;
     const float maxDim = std::max(size.x, std::max(size.y, size.z));
-    Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "stl import normalized to 2 units");
+    Check(bounds.valid && std::fabs(maxDim - 2.0f) < 1.0e-2f, "stl import normalized to 2 units");
   }
 }
 
@@ -826,18 +844,11 @@ void TestGltfImport() {
                 Near(imported.state.objects[baseCount].material.metalness, 0.7f, 1.0e-2f),
             "glb import keeps roughness and metalness");
       Check(imported.state.objects[baseCount + 1].material.color.z > 0.85f, "glb import second object color");
-      Vec3 mn{1.0e9f, 1.0e9f, 1.0e9f};
-      Vec3 mx{-1.0e9f, -1.0e9f, -1.0e9f};
-      for (const Object& o : imported.state.objects) {
-        for (const Vec3& p : o.mesh.positions) {
-          mn = MinVec(mn, p);
-          mx = MaxVec(mx, p);
-        }
-      }
-      const Vec3 size = mx - mn;
+      const WorldBounds bounds = ComputeWorldBounds(imported, baseCount);
+      const Vec3 size = bounds.mx - bounds.mn;
       const float maxDim = std::max(size.x, std::max(size.y, size.z));
       Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "glb import normalized to 2 units");
-      Check(std::fabs(mn.y) < 1.0e-2f, "glb import rests on the grid");
+      Check(std::fabs(bounds.mn.y) < 1.0e-2f, "glb import rests on the grid");
     }
   }
   // Hand-built GLTF with embedded base64 buffer and two nodes sharing one mesh.
@@ -890,18 +901,15 @@ void TestGltfImport() {
                 imported.state.objects[baseCount].material.color.y < 0.15f,
             "gltf import keeps base color linear");
       Check(Near(imported.state.objects[baseCount].material.roughness, 0.4f, 1.0e-2f), "gltf import roughness");
-      Vec3 mn{1.0e9f, 1.0e9f, 1.0e9f};
-      Vec3 mx{-1.0e9f, -1.0e9f, -1.0e9f};
-      for (const Object& o : imported.state.objects) {
-        for (const Vec3& p : o.mesh.positions) {
-          mn = MinVec(mn, p);
-          mx = MaxVec(mx, p);
-        }
-      }
-      const Vec3 size = mx - mn;
+      const WorldBounds bounds = ComputeWorldBounds(imported, baseCount);
+      const Vec3 size = bounds.mx - bounds.mn;
       const float maxDim = std::max(size.x, std::max(size.y, size.z));
       Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "gltf import normalized to 2 units");
-      Check(std::fabs(mn.y) < 1.0e-2f, "gltf import rests on the grid");
+      Check(std::fabs(bounds.mn.y) < 1.0e-2f, "gltf import rests on the grid");
+      // Node B keeps its local translation inside the hierarchy; world positions differ.
+      Check(imported.state.objects[baseCount + 1].position.x > 0.0f ||
+                std::fabs(imported.state.objects[baseCount + 1].parent) < 1,
+            "gltf node local transform preserved");
     }
   }
   {
@@ -1899,6 +1907,353 @@ void WriteLegacyProject(const std::string& path, uint32_t version) {
   }
 }
 
+void TestPhase2SculptAndHierarchy() {
+  // Hierarchy with an empty root and two nested mesh children survives GLB export/import.
+  {
+    Document doc;
+    doc.state.objects[0] = Object{};
+    doc.state.objects[0].name = "Raiz";
+    doc.state.objects[0].position = {1.0f, 0.0f, 0.0f};
+    Object corpo;
+    corpo.name = "Corpo";
+    corpo.mesh = MakeBox();
+    corpo.parent = 0;
+    corpo.position = {0.0f, 2.0f, 0.0f};
+    doc.state.objects.push_back(corpo);
+    Object filho;
+    filho.name = "Filho";
+    filho.mesh = MakeSphere(0.5f, 8, 4);
+    filho.parent = 1;
+    filho.position = {0.5f, 0.0f, 0.0f};
+    doc.state.objects.push_back(filho);
+    doc.state.active = 1;
+    const std::string path = "/tmp/caligo_modeler_phase2_hierarchy.glb";
+    Check(doc.ExportModel(path, 2), "phase2 export hierarchy glb");
+    Document imported;
+    imported.viewportWidth = 800.0f;
+    imported.viewportHeight = 600.0f;
+    const size_t base = imported.state.objects.size();
+    Check(imported.ImportModel(path, 2), "phase2 import hierarchy glb");
+    Check(imported.state.objects.size() == base + 3, "hierarchy import keeps empty root and children");
+    if (imported.state.objects.size() == base + 3) {
+      const Object& root = imported.state.objects[base];
+      const Object& body = imported.state.objects[base + 1];
+      const Object& child = imported.state.objects[base + 2];
+      Check(root.name == "Raiz" && root.mesh.Empty(), "empty hierarchy node imported as object");
+      Check(body.parent == static_cast<int>(base) && child.parent == static_cast<int>(base + 1),
+            "imported hierarchy keeps parent links");
+      Check(Near(body.position.y, 2.0f, 1.0e-2f) && Near(child.position.x, 0.5f, 1.0e-2f),
+            "imported hierarchy keeps local transforms");
+      Check(body.mesh.FaceCount() == 12 && child.mesh.FaceCount() > 0, "imported hierarchy keeps meshes");
+      const WorldBounds bounds = ComputeWorldBounds(imported, base);
+      const Vec3 size = bounds.mx - bounds.mn;
+      const float maxDim = std::max(size.x, std::max(size.y, size.z));
+      Check(bounds.valid && std::fabs(maxDim - 2.0f) < 1.0e-2f, "hierarchy normalization uses world bounds");
+    }
+  }
+
+  // Multi-primitive glTF node merges primitives into one object with material slots.
+  {
+    std::vector<uint8_t> bytes;
+    auto pushFloat = [&](float v) {
+      uint8_t b[4];
+      std::memcpy(b, &v, 4);
+      bytes.insert(bytes.end(), b, b + 4);
+    };
+    auto pushU16 = [&](uint16_t v) {
+      uint8_t b[2];
+      std::memcpy(b, &v, 2);
+      bytes.insert(bytes.end(), b, b + 2);
+    };
+    const float verts[6][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {2, 0, 0}, {3, 0, 0}, {2, 1, 0}};
+    for (const auto& v : verts) {
+      pushFloat(v[0]);
+      pushFloat(v[1]);
+      pushFloat(v[2]);
+    }
+    for (uint16_t i = 0; i < 3; ++i) pushU16(i);
+    const std::string b64 = Base64Encode(bytes.data(), bytes.size());
+    const std::string gltf =
+        "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+        "\"nodes\":[{\"name\":\"Combinado\",\"mesh\":0}],"
+        "\"meshes\":[{\"name\":\"DuasPartes\",\"primitives\":["
+        "{\"attributes\":{\"POSITION\":0},\"indices\":2,\"material\":0},"
+        "{\"attributes\":{\"POSITION\":1},\"indices\":2,\"material\":1}]}],"
+        "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.1,0.1,1]}},"
+        "{\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.1,0.1,0.9,1]}}],"
+        "\"accessors\":["
+        "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        "{\"bufferView\":2,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
+        "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
+        "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":6}],"
+        "\"buffers\":[{\"byteLength\":78,\"uri\":\"data:application/octet-stream;base64," + b64 + "\"}]}";
+    const std::string path = "/tmp/caligo_modeler_phase2_multiprim.gltf";
+    {
+      std::ofstream out(path, std::ios::binary);
+      out << gltf;
+    }
+    Document imported;
+    imported.viewportWidth = 800.0f;
+    imported.viewportHeight = 600.0f;
+    const size_t base = imported.state.objects.size();
+    Check(imported.ImportModel(path, 3), "multi-primitive gltf imports");
+    Check(imported.state.objects.size() == base + 1, "multi-primitive node becomes one object");
+    if (imported.state.objects.size() == base + 1) {
+      const Object& obj = imported.state.objects[base];
+      Check(obj.name == "Combinado", "merged object keeps node name");
+      Check(obj.mesh.FaceCount() == 2 && obj.mesh.VertexCount() == 6, "merged object has both primitives");
+      Check(obj.MaterialCount() == 2, "merged object keeps two material slots");
+      Check(obj.mesh.faceMaterial.size() == 2 && obj.mesh.faceMaterial[0] == 0 && obj.mesh.faceMaterial[1] == 1,
+            "merged faces reference their material slots");
+      Check(obj.material.color.x > 0.8f && obj.extraMaterials.size() == 1 && obj.extraMaterials[0].color.z > 0.8f,
+            "merged material slots keep colors");
+    }
+  }
+
+  // Hierarchy-aware delete and duplicate.
+  {
+    Document doc;
+    doc.state.objects[0].mesh = MakeBox();
+    doc.state.objects[0].name = "Pai";
+    Object filho;
+    filho.name = "Filho";
+    filho.mesh = MakeBox();
+    filho.parent = 0;
+    filho.position = {1.0f, 0.0f, 0.0f};
+    doc.state.objects.push_back(filho);
+    doc.state.active = 0;
+    doc.DuplicateActiveObject();
+    Check(doc.state.objects.size() == 4, "duplicate adds parent and child");
+    if (doc.state.objects.size() == 4) {
+      Check(doc.state.objects[2].name == "Pai c\u00f3pia" && doc.state.objects[3].name == "Filho c\u00f3pia",
+            "duplicated subtree keeps names");
+      Check(doc.state.objects[3].parent == 2, "duplicated child points to duplicated parent");
+      Check(doc.state.objects[2].parent == -1, "duplicated parent is root");
+    }
+    doc.state.active = 0;
+    doc.DeleteActiveObject();
+    Check(doc.state.objects.size() == 3, "delete removes only active parent");
+    bool foundChild = false;
+    for (const Object& o : doc.state.objects) {
+      if (o.name == "Filho" && o.parent == -1) foundChild = true;
+    }
+    Check(foundChild, "deleting parent reparents child to root");
+  }
+
+  // Symmetry Z, pressure, mask brush and mask operations.
+  {
+    auto setup = [](Document& doc) {
+      doc.viewportWidth = 800.0f;
+      doc.viewportHeight = 600.0f;
+      doc.state.objects[0].mesh = MakeGrid(2.0f, 2.0f, 16);
+      doc.state.objects[0].position = {0.0f, 0.0f, 0.0f};
+      doc.state.active = 0;
+      doc.FrameAll();
+      doc.SetSculptMode(true);
+    };
+    Document doc;
+    setup(doc);
+    Mesh& mesh = doc.state.objects[0].mesh;
+    int posZ = -1;
+    int negZ = -1;
+    int right = -1;
+    for (int i = 0; i < mesh.VertexCount(); ++i) {
+      const Vec3& p = mesh.positions[i];
+      if (std::fabs(p.x - 0.5f) < 1.0e-3f && std::fabs(p.z - 0.5f) < 1.0e-3f) posZ = i;
+      if (std::fabs(p.x - 0.5f) < 1.0e-3f && std::fabs(p.z + 0.5f) < 1.0e-3f) negZ = i;
+      if (std::fabs(p.x - 0.5f) < 1.0e-3f && std::fabs(p.z) < 1.0e-3f) right = i;
+    }
+    Check(posZ >= 0 && negZ >= 0 && right >= 0, "phase2 grid has symmetric z vertices");
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, mesh.positions[posZ], &sx, &sy);
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 30.0f * 3.0f, 1.0f, false, 4),
+          "z symmetry stroke starts");
+    Check(doc.EndSculptStroke(true), "z symmetry stroke commits");
+    Check(mesh.positions[posZ].y > 0.005f && Near(mesh.positions[posZ].y, mesh.positions[negZ].y, 1.0e-3f),
+          "z symmetry mirrors displacement");
+    Check(Near(mesh.positions[right].y, 0.0f, 1.0e-4f), "z symmetry leaves middle untouched");
+    Check(doc.Undo() && Near(doc.state.objects[0].mesh.positions[posZ].y, 0.0f), "z symmetry undo restores");
+    doc.SetSculptMode(false);
+
+    Document light;
+    Document heavy;
+    setup(light);
+    setup(heavy);
+    int lightIndex = -1;
+    for (int i = 0; i < light.state.objects[0].mesh.VertexCount(); ++i) {
+      const Vec3& p = light.state.objects[0].mesh.positions[i];
+      if (std::fabs(p.x - 0.5f) < 1.0e-3f && std::fabs(p.z) < 1.0e-3f) lightIndex = i;
+    }
+    Project(light, light.state.objects[0].mesh.positions[lightIndex], &sx, &sy);
+    Check(light.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 90.0f, 1.0f, false, 1, 0.25f,
+                                  0.0f, 0.0f),
+          "low pressure stroke starts");
+    Check(light.EndSculptStroke(true), "low pressure stroke commits");
+    Check(heavy.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 90.0f, 1.0f, false, 1, 1.0f,
+                                  0.0f, 0.0f),
+          "full pressure stroke starts");
+    Check(heavy.EndSculptStroke(true), "full pressure stroke commits");
+    const float lowY = light.state.objects[0].mesh.positions[lightIndex].y;
+    const float fullY = heavy.state.objects[0].mesh.positions[lightIndex].y;
+    Check(lowY > 0.001f && fullY > lowY * 2.0f, "stylus pressure scales brush strength");
+    light.SetSculptMode(false);
+    heavy.SetSculptMode(false);
+
+    Document masked;
+    setup(masked);
+    masked.BuildSurface();
+    Check(masked.sculptSurfaceActive, "sculpt fast surface becomes active");
+    Mesh& mm = masked.state.objects[0].mesh;
+    int center = -1;
+    for (int i = 0; i < mm.VertexCount(); ++i) {
+      if (std::fabs(mm.positions[i].x) < 1.0e-3f && std::fabs(mm.positions[i].z) < 1.0e-3f) center = i;
+    }
+    Project(masked, mm.positions[center], &sx, &sy);
+    const size_t surfaceBefore = masked.surfaceVertices.size();
+    Check(masked.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Mask), 90.0f, 1.0f, false, 1),
+          "mask stroke starts");
+    Check(!masked.surfacePatchData.empty() && masked.surfaceVertices.size() == surfaceBefore,
+          "mask dab patches surface sparsely");
+    Check(masked.EndSculptStroke(true), "mask stroke commits");
+    Check(masked.state.objects[0].mesh.mask.size() == masked.state.objects[0].mesh.positions.size() &&
+              masked.state.objects[0].mesh.mask[static_cast<size_t>(center)] > 0.05f,
+          "mask brush stores mask values");
+    Check(masked.Undo(), "mask stroke undo runs");
+    Check(masked.state.objects[0].mesh.mask.empty() ||
+              masked.state.objects[0].mesh.mask[static_cast<size_t>(center)] < 0.01f,
+          "mask stroke undo restores mask");
+    Check(masked.Redo() && masked.state.objects[0].mesh.mask[static_cast<size_t>(center)] > 0.05f,
+          "mask stroke redo restores mask");
+    Check(masked.SculptInvertMask(), "invert mask runs");
+    Check(masked.state.objects[0].mesh.mask[static_cast<size_t>(center)] < 0.95f &&
+              masked.state.objects[0].mesh.mask[static_cast<size_t>(center)] > 0.01f,
+          "invert mask flips values");
+    Check(masked.SculptClearMask(), "clear mask runs");
+    bool anyMask = false;
+    for (float v : masked.state.objects[0].mesh.mask) {
+      if (v > 0.01f) anyMask = true;
+    }
+    Check(!anyMask, "clear mask removes all mask values");
+    Check(masked.SceneJson().find("\"sculptSymmetry\":1") != std::string::npos,
+          "scene json reports sculpt symmetry");
+    masked.SetSculptMode(false);
+  }
+
+  // Dynamic topology adds detail and full snapshot undo restores the mesh.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.state.objects[0].mesh = MakeGrid(2.0f, 2.0f, 2);
+    doc.state.active = 0;
+    doc.SetMode(SelectionMode::Face);
+    doc.SelectAll();
+    Check(doc.TriangulateFaces(), "triangulate grid for dyntopo");
+    doc.SetSculptMode(true);
+    doc.FrameAll();
+    const int vertsBefore = doc.state.objects[0].mesh.VertexCount();
+    const int facesBefore = doc.state.objects[0].mesh.FaceCount();
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, {0.0f, 0.0f, 0.0f}, &sx, &sy);
+    doc.SetSculptDynamicTopology(true, 0.9f);
+    Check(doc.SculptDynamicTopology(), "dynamic topology flag stored");
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 110.0f, 0.8f, false, 1),
+          "dyntopo stroke starts");
+    Check(doc.state.objects[0].mesh.VertexCount() > vertsBefore &&
+              doc.state.objects[0].mesh.FaceCount() > facesBefore,
+          "dynamic topology refines brush area");
+    Check(doc.SceneJson().find("\"sculptDyntopo\":true") != std::string::npos, "scene json reports dyntopo");
+    Check(doc.EndSculptStroke(true), "dyntopo stroke commits");
+    Check(doc.Undo() && doc.state.objects[0].mesh.VertexCount() == vertsBefore &&
+              doc.state.objects[0].mesh.FaceCount() == facesBefore,
+          "dyntopo undo restores original topology");
+    doc.SetSculptMode(false);
+  }
+
+  // Multiresolution levels store and switch meshes.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.state.active = 0;
+    doc.SetSculptMode(true);
+    const int baseFaces = doc.state.objects[0].mesh.FaceCount();
+    Check(doc.MultiresSubdivide(), "multires first subdivision");
+    Check(doc.MultiresLevel() == 1 && doc.MultiresLevelCount() == 2, "multires level bookkeeping");
+    Check(doc.state.objects[0].mesh.FaceCount() > baseFaces, "multires adds faces");
+    const int highFaces = doc.state.objects[0].mesh.FaceCount();
+    Check(doc.MultiresStep(-1) && doc.state.objects[0].mesh.FaceCount() == baseFaces, "multires step down");
+    Check(doc.MultiresStep(1) && doc.state.objects[0].mesh.FaceCount() == highFaces, "multires step up");
+    Check(doc.SceneJson().find("\"multiresLevel\":1") != std::string::npos &&
+              doc.SceneJson().find("\"multiresLevels\":2") != std::string::npos,
+          "scene json reports multires levels");
+    Check(doc.Undo() && doc.state.objects[0].mesh.FaceCount() == baseFaces, "multires undo restores base");
+    doc.SetSculptMode(false);
+  }
+
+  // Per-object local surface buffers and dense viewport LOD.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.state.objects[0].mesh = MakeBox();
+    doc.state.objects[0].position = {5.0f, 0.0f, 0.0f};
+    doc.BuildSurface();
+    Check(!doc.surfaceGroups.empty() && doc.surfaceGroups[0].object == 0, "surface group records object index");
+    float minX = 1.0e9f;
+    float maxX = -1.0e9f;
+    for (size_t i = 0; i + Document::kSurfaceFloats <= doc.surfaceVertices.size(); i += Document::kSurfaceFloats) {
+      minX = std::min(minX, doc.surfaceVertices[i]);
+      maxX = std::max(maxX, doc.surfaceVertices[i]);
+    }
+    Check(minX < -0.4f && maxX > 0.4f && maxX < 1.0f, "surface vertices stay in object local space");
+    const Mat4 world = ObjectWorldMatrix(doc.state.objects[0], doc.state.objects);
+    Check(Near(world.m[12], 5.0f), "object world matrix carries translation");
+  }
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    const int n = 448;
+    const int row = n + 1;
+    Mesh dense;
+    dense.positions.reserve(static_cast<size_t>(row) * static_cast<size_t>(row));
+    for (int r = 0; r < row; ++r) {
+      for (int c = 0; c < row; ++c) {
+        dense.positions.push_back({-1.0f + 2.0f * static_cast<float>(c) / static_cast<float>(n), 0.0f,
+                                   -1.0f + 2.0f * static_cast<float>(r) / static_cast<float>(n)});
+      }
+    }
+    dense.faces.reserve(static_cast<size_t>(n) * static_cast<size_t>(n));
+    for (int r = 0; r < n; ++r) {
+      for (int c = 0; c < n; ++c) {
+        const int a = r * row + c;
+        dense.faces.push_back(Face{{a, a + 1, a + row + 1, a + row}});
+      }
+    }
+    doc.state.objects[0].mesh = std::move(dense);
+    doc.state.active = 0;
+    doc.FrameAll();
+    Check(doc.state.objects[0].mesh.FaceCount() > 200000, "dense grid exceeds wire LOD threshold");
+    doc.SetMode(SelectionMode::Object);
+    doc.BuildLines();
+    Check(doc.lineVertices.size() == 12 * 2 * 7, "dense object mode draws bounding box only");
+    doc.SetMode(SelectionMode::Face);
+    doc.ClearSelection();
+    doc.BuildLines();
+    Check(doc.lineVertices.empty(), "dense face mode without selection draws no full wire");
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, {0.0f, 0.0f, 0.0f}, &sx, &sy);
+    Check(doc.Pick(sx, sy, 0, 12.0f), "dense mesh face pick succeeds");
+    doc.SetMode(SelectionMode::Object);
+  }
+}
+
 void TestPhase1Foundation() {
   // Attribute layers survive compacting and welding.
   {
@@ -2185,6 +2540,7 @@ int main() {
   TestModelingUpdateTwo();
   TestSculpting();
   TestPhase1Foundation();
+  TestPhase2SculptAndHierarchy();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

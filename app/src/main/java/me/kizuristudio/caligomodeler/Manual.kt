@@ -87,7 +87,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Coluna de ferramentas à esquerda do viewport: Esculpir, Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
                 "Viewport central: é a área 3D onde você vê, seleciona e manipula a cena. No topo ficam o seletor de modo e as opções da ferramenta ativa.",
                 "Canto superior direito do viewport: gizmo de navegação com os eixos X, Y e Z e botões redondos de aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva e ortográfica.",
-                "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena e Arquivo. Arraste a divisória para redimensionar ou recolher o painel.",
+                "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena e Arquivo. O Outliner mostra a hierarquia em árvore, com setas para abrir e fechar os filhos e recuo por nível. Arraste a divisória para redimensionar ou recolher o painel.",
                 "Barra de status inferior: dica da ferramenta ativa, contagem de vértices, arestas, faces e triângulos e a versão instalada."
             ),
             paragraph(
@@ -126,7 +126,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Ative Caixa na coluna de ferramentas para arrastar um retângulo e marcar vários elementos de uma vez.",
                 "O botão Substituir, Somar ou Subtrair define se cada toque ou caixa troca, adiciona ou remove da seleção.",
                 "Menu Editar: Selecionar tudo, Limpar seleção, Inverter seleção, Selecionar encadeado, Expandir seleção, Encolher seleção, Loop de arestas e Anel de arestas.",
-                "Na lista Cena, toque em um objeto para ativá-lo. Toque e segure para abrir o menu de contexto com duplicar, ocultar, aplicar modificadores e apagar."
+                "Na lista Cena, toque em um objeto para ativá-lo. Toque na seta para abrir ou fechar os filhos e toque e segure o objeto para abrir o menu de contexto com duplicar, ocultar, aplicar modificadores e apagar."
             ),
             paragraph(
                 "Selecionar encadeado pega todos os elementos conectados ao que está selecionado. Expandir e encolher crescem ou diminuem a seleção pelos vizinhos. Loop e anel de arestas funcionam no modo Aresta e ajudam a marcar faixas inteiras de uma malha."
@@ -146,7 +146,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport."
             ),
             paragraph(
-                "No painel Objeto, os campos de Posição, Rotação (em graus) e Escala também podem ser digitados diretamente. Use isso quando precisar de um número exato."
+                "No painel Objeto, os campos de Posição, Rotação (em graus) e Escala também podem ser digitados diretamente. Use isso quando precisar de um número exato.",
+                "Com hierarquia, mover, girar ou escalar o objeto pai move todos os filhos juntos. Selecionar um filho no Outliner e transformar age só naquele filho, mantendo a transformação local em relação ao pai."
             ),
             paragraph(
                 "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave. O botão R ajusta o raio de influência. A edição proporcional é ótima para curvar superfícies e arredondar formas."
@@ -237,7 +238,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
     ),
     ManualChapter(
         title = "Escultura digital",
-        summary = "Pincéis, simetria, remalhagem por voxels e subdivisão para formas orgânicas.",
+        summary = "Pincéis, simetria X, Y e Z, máscara, topologia dinâmica, multirresolução, pressão de caneta e remalhagem por voxels.",
         blocks = listOf(
             paragraph(
                 "O modo Esculpir serve para dar forma a criaturas, roupas, terrenos e detalhes orgânicos que não saem bem de primitivas e extrusões. Ligue o modo pelo botão Esculpir na coluna de ferramentas ou pelo seletor de modo acima do viewport."
@@ -250,21 +251,38 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Achatar: comprime a região em direção ao plano do ponto tocado.",
                 "Pinçar: junta os vértices na direção do centro do pincel, criando vincos e cristas.",
                 "Torcer: gira a região ao redor da normal do ponto tocado.",
-                "Camada: constrói ou retira volume em relação ao plano da superfície, formando camadas e platôs."
+                "Camada: constrói ou retira volume em relação ao plano da superfície, formando camadas e platôs.",
+                "Vinco: marca uma linha funda e estreita na direção do pincel, bom para dobras e detalhes duros.",
+                "Dobrar: cria uma dobra com crista e vale dos dois lados do traço.",
+                "Esticar: espalha ou comprime a superfície para fora do centro do pincel.",
+                "Padrão: aplica uma variação ondulada regular na região tocada.",
+                "Máscara: pinta proteção na superfície. Áreas mascaradas recebem menos efeito dos outros pincéis e ficam escuras no viewport."
             ),
             paragraph(
-                "No painel Escultura você escolhe o pincel, o raio em pixels de tela, a força e a direção Adicionar ou Subtrair. Com a Simetria em X ativa, cada pincelada é repetida do outro lado do plano X local do objeto."
+                "No painel Escultura você escolhe o pincel, o raio em pixels de tela, a força e a direção Adicionar ou Subtrair. As simetrias X, Y e Z podem ficar ativas ao mesmo tempo e repetem cada pincelada do outro lado dos planos locais do objeto."
+            ),
+            paragraph(
+                "A seção Máscara tem os botões Inverter e Limpar. Use Inverter para trocar a área protegida pela área livre e Limpar para remover a máscara inteira antes de continuar esculpindo."
+            ),
+            paragraph(
+                "Com uma caneta compatível, o Caligo Modeler usa a pressão para escalar a força do pincel e a inclinação para deslocar levemente o ponto de ação. O dedo e o mouse continuam funcionando com força cheia."
+            ),
+            paragraph(
+                "A Topologia dinâmica adiciona triângulos dentro do raio do pincel durante a escultura, com o controle Detalhe definindo o tamanho máximo das arestas. O crescimento é ilimitado e depende só da memória do aparelho; cada pincelada com topologia dinâmica guarda um retrato completo para desfazer."
+            ),
+            paragraph(
+                "A Multirresolução guarda níveis de subdivisão Catmull-Clark do objeto ativo. Use Subdividir multirresolução para criar o próximo nível, Descer e Subir para alternar entre os níveis guardados e continuar esculpindo em cada um. Operações estruturais e desfazer fora da escultura reiniciam o cache de níveis."
             ),
             titledSteps(
                 "Fluxo recomendado para esculpir",
                 "Comece com uma primitiva ou malha simples e aplique transformações indesejadas antes de esculpir.",
                 "Toque em Remalhar por voxels com uma resolução moderada (entre 40 e 80) para obter uma malha uniforme em quads.",
                 "Ative a Simetria em X e bloqueie a forma geral com Desenhar, Camada e Puxar usando raio grande e força média.",
-                "Aumente a resolução com nova remalhagem ou com Subdividir malha e refine detalhes com raio menor.",
-                "Use Suavizar para limpar marcas fortes, Achatar para planos e Pinçar para vincos e dobras."
+                "Aumente a resolução com nova remalhagem, Subdividir malha ou Multirresolução e refine detalhes com raio menor.",
+                "Use Suavizar para limpar marcas fortes, Achatar para planos, Pinçar e Vinco para vincos e dobras, e Máscara para proteger partes que não devem mudar."
             ),
             paragraph(
-                "A escultura age na malha base do objeto ativo. Modificadores continuam visíveis e são recalculados por cima do resultado; se quiser esculpir o resultado deles, aplique os modificadores antes. Cada pincelada vira um passo no histórico: Desfazer volta a malha inteira para antes do traço."
+                "A escultura age na malha base do objeto ativo. Modificadores continuam visíveis e são recalculados por cima do resultado; se quiser esculpir o resultado deles, aplique os modificadores antes. Cada pincelada vira um passo no histórico e guarda só as posições e valores de máscara dos vértices alterados, o que mantém o desfazer viável em malhas densas."
             ),
             note(
                 "A remalhagem por voxels recria a superfície a partir de uma grade de distância. Resoluções altas geram mais detalhe, mais faces e mais memória; em objetos muito grandes prefira começar com resolução menor e subir aos poucos. A malha precisa estar fechada ou quase fechada para a remalhagem sair correta."
@@ -273,7 +291,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Antes de remalhar por voxels ou subdividir, o Caligo Modeler mostra quantas faces e vértices a malha tem hoje e uma estimativa do resultado. A operação só começa depois que você confirma, porque essas duas ferramentas podem multiplicar bastante a quantidade de geometria."
             ),
             paragraph(
-                "A escultura não impõe limite artificial de vértices ou triângulos. O limite é a memória do aparelho: o aplicativo usa um orçamento baseado na RAM total e avisa com uma mensagem clara quando uma operação não cabe. Em objetos de material único, sem UV nem cor por canto, o viewport atualiza apenas a região tocada pelo pincel em vez de reconstruir a malha inteira a cada movimento."
+                "A escultura não impõe limite artificial de vértices ou triângulos. O limite é a memória do aparelho: o aplicativo usa um orçamento baseado na RAM total e avisa com uma mensagem clara quando uma operação não cabe. Em objetos de material único, sem UV nem cor por canto, o viewport atualiza apenas a região tocada pelo pincel em vez de reconstruir a malha inteira a cada movimento. Em malhas acima de 200 mil faces, o viewport simplifica o wireframe: no modo Objeto aparece só a caixa delimitadora e nos modos de edição só os elementos selecionados, sem limitar a malha nem as ferramentas."
             ),
             paragraph(
                 "Durante a escultura, dois dedos giram, movem e aproximam a câmera sem risco de marcar a malha. Com mouse, o botão direito orbita e o botão do meio desloca; o botão esquerdo esculpe. O anel laranja no viewport mostra o raio e o ponto exato onde o pincel vai agir."
@@ -320,7 +338,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             bullets(
                 "Grupos de vértices: crie grupos na aba Objeto, selecione vértices no modo Vértice e use Atribuir para gravar peso nos vértices selecionados. Use a lixeira para remover um grupo.",
                 "Marcas de aresta: no modo Aresta, selecione arestas e use Costura, Viva ou Limpar. Os controles Crease e Bisel gravam peso de vinco e de bisel nas arestas selecionadas.",
-                "Hierarquia: escolha um pai para o objeto ativo na seção Hierarquia. O filho passa a herdar a transformação do pai. Um objeto não pode ser pai de si mesmo nem criar um ciclo.",
+                "Hierarquia: escolha um pai para o objeto ativo na seção Hierarquia. O filho passa a herdar a transformação do pai e aparece recuado abaixo dele no Outliner. Mover o pai move os filhos; mover o filho age só nele. Um objeto não pode ser pai de si mesmo nem criar um ciclo.",
+                "Duplicar um objeto com filhos copia a subárvore inteira e apaga um pai reparenta os filhos para a raiz. GLB e GLTF importados mantêm nós vazios, hierarquia e transformações locais.",
                 "Coleções: na aba Cena, crie coleções, oculte ou mostre uma coleção inteira pelo ícone de olho e mova o objeto ativo para a coleção escolhida. Ocultar uma coleção oculta todos os objetos dela.",
                 "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo."
             ),

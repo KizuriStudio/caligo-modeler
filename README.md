@@ -27,8 +27,9 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 1.3.0-dev
+## Recursos da versão 1.4.0-dev
 
+- Novidades da 1.4.0-dev: Fase 2 da escultura com pincéis Vinco, Dobrar, Esticar, Padrão e Máscara; simetria em X, Y e Z ao mesmo tempo; pressão e inclinação de caneta; máscara com inverter e limpar; topologia dinâmica com controle de detalhe; multirresolução com níveis esculpíveis; desfazer por pincelada guardando só os vértices alterados; importação GLB e GLTF com árvore de hierarquia, nós vazios e mesclagem de primitivas em um objeto com vários materiais; exportação GLB com hierarquia; Outliner em árvore com expandir, recolher e recuo por nível; duplicar e apagar respeitando filhos; transformação de objeto por matriz própria sem reconstruir a superfície durante o arraste; exportação de modelos fora da thread da interface; e viewport mais leve em malhas densas, sem limite artificial de geometria.
 - Novidades da 1.3.0-dev: base de dados e renderização ampliada com vários materiais por objeto e atribuição por face, textura de cor base e propriedades PBR (rugosidade, metalicidade, emissivo e opacidade), UVs por canto com geração em caixa, cores por canto, grupos de vértices, marcas de aresta costura, viva, crease e peso de bisel, hierarquia pai e filho, coleções com visibilidade, malha avaliada em cache e projeto v4 com migração automática de arquivos v1 a v3. A escultura agora usa seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação com estimativa antes de remalhar ou subdividir malhas densas.
 - Novidades da 1.2.0-dev: modo Esculpir com os pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada; raio, força, direção Adicionar ou Subtrair e Simetria em X; anel do pincel no viewport; remalhagem por voxels com resolução ajustável; subdivisão Catmull-Clark para escultura; cada pincelada vira um passo de desfazer.
 - Novidades da 1.1.0: primitivas Círculo, Grade e Icossfera; Criar face, Inflar ou encolher, Triangular faces, Poke faces (leque), Preencher buracos, Separar seleção e Simetrizar em X; menu Objeto com aplicar transformação, redimensionar por dimensões exatas, origem no centro da geometria, apoiar na grade, juntar objetos visíveis e separar partes soltas; modificadores Deformar simples (torção e afunilamento), Moldar em forma, Deslocar, Fundir e Suavizar; dimensões da malha ativa exibidas no painel Objeto.
@@ -47,8 +48,8 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos de edição: Objeto, Vértice, Aresta e Face, além do modo Esculpir.
-- Escultura digital: pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer e Camada, com raio em pixels de tela, força, adicionar ou subtrair, simetria em X e histórico por pincelada.
-- Topologia para escultura: remalhagem por voxels com resolução de 24 a 128 e subdivisão Catmull-Clark da malha ativa.
+- Escultura digital: pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, com raio em pixels de tela, força, adicionar ou subtrair, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar e histórico por pincelada guardando só os vértices alterados.
+- Topologia para escultura: remalhagem por voxels com resolução de 24 a 128, subdivisão Catmull-Clark, topologia dinâmica com detalhe ajustável e multirresolução com troca de níveis.
 - Anel do pincel projetado no viewport durante a escultura.
 - Seleção por toque, caixa de seleção, selecionar tudo, limpar e inverter.
 - Transformação: mover, girar e escalar com alças 3D, trava de eixo, alça central de escala uniforme, entrada de valor exato e campos editáveis de posição, rotação (graus) e escala no painel Objeto.
@@ -56,7 +57,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com largura e segmentos nas arestas selecionadas (modo Aresta), na borda das faces selecionadas (modo Face) ou na malha inteira sem seleção, girar perfil (spin em X, Y ou Z), criar face a partir de um contorno fechado de vértices ou arestas, criar ponte entre duas faces, cortar com linha (bisect arrastando uma linha no viewport), subdividir, loop cut, mesclar, dissolver, duplicar, deletar, inverter normais, recalcular normais para fora, suavizar vértices, inflar ou encolher ao longo das normais, triangular faces selecionadas, poke faces em leque, preencher buracos abertos, separar a seleção em um objeto novo, simetrizar em X, solidificar malha e fundir por distância.
 - Edição proporcional com raio ajustável: mover, girar e escalar puxam os vértices vizinhos com queda suave.
 - Modificadores: Espelho, Array, Subdivisão, Solidificar, Triangular, Bisel, Booleano, Deformar simples (torção ou afunilamento em X, Y ou Z), Moldar em forma (esfera, cilindro ou cubo), Deslocar (normais ou eixo), Fundir por distância e Suavizar.
-- Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam hierarquia de nós e materiais PBR.
+- Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam a árvore de nós, nós vazios, transformações locais, hierarquia e materiais PBR, e juntam várias primitivas do mesmo nó em um objeto com slots de material. A exportação GLB grava a hierarquia e os nós vazios visíveis.
 - Operações de objeto: aplicar transformação na malha, redimensionar por dimensões exatas em X, Y e Z, mover a origem para o centro da geometria, apoiar na grade, juntar objetos visíveis na malha ativa e separar partes soltas em objetos próprios. O painel Objeto mostra as dimensões atuais da malha ativa.
 - Cena com até 8 luzes dinâmicas: luz de ponto, luz do sol e spotlight, com cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade. Marcadores de luz e câmera aparecem no viewport.
 - Câmera da cena: salve a vista atual como câmera, volte para ela quando quiser e ajuste abertura, distância e ângulos.
@@ -98,8 +99,8 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Painel lateral: arraste a alça à esquerda para redimensionar; solte perto do mínimo ou toque na alça para recolher; toque na aba PAINEL para reabrir.
 - Luzes e câmera: use o menu Cena ou a aba Cena do painel para adicionar luzes, escolher o tipo, editar cor, intensidade, alcance, abertura, posição e direção, e controlar a câmera da cena.
 - Mouse ou caneta: a roda aproxima ou afasta; arrastar com o botão direito orbita; arrastar com o botão do meio desloca.
-- Outliner: toque e segure um objeto para abrir o menu de ações (selecionar, duplicar, ocultar, aplicar modificadores e apagar).
-- Esculpir: toque no botão Esculpir da coluna esquerda ou escolha Esculpir no seletor de modo. Ajuste pincel, raio, força, direção, simetria e topologia no painel Escultura. Arraste um dedo sobre a malha para esculpir; dois dedos giram, movem e aproximam a câmera.
+- Outliner: a lista Cena mostra a hierarquia em árvore. Toque na seta para abrir ou fechar os filhos e toque e segure um objeto para abrir o menu de ações (selecionar, duplicar, ocultar, aplicar modificadores e apagar). Mover o pai move os filhos; mover o filho age só nele.
+- Esculpir: toque no botão Esculpir da coluna esquerda ou escolha Esculpir no seletor de modo. Ajuste pincel, raio, força, direção, simetria X, Y e Z, máscara, topologia dinâmica e multirresolução no painel Escultura. Arraste um dedo ou caneta sobre a malha para esculpir; dois dedos giram, movem e aproximam a câmera.
 - Cortar com linha: toque em Cortar acima do viewport ou use Malha > Cortar com linha e arraste uma linha sobre o objeto ativo. As faces são divididas pelo plano que passa pela câmera e pela linha; a operação pode ser desfeita.
 
 ## Arquitetura

@@ -102,7 +102,10 @@ object NativeBridge {
         radiusPx: Float,
         strength: Float,
         subtract: Boolean,
-        symmetryX: Boolean
+        symmetryMask: Int,
+        pressure: Float,
+        tiltX: Float,
+        tiltY: Float
     ): Boolean
     external fun sculptStroke(
         handle: Long,
@@ -111,9 +114,17 @@ object NativeBridge {
         radiusPx: Float,
         strength: Float,
         subtract: Boolean,
-        symmetryX: Boolean
+        symmetryMask: Int,
+        pressure: Float,
+        tiltX: Float,
+        tiltY: Float
     ): Boolean
     external fun sculptEnd(handle: Long, commit: Boolean): Boolean
+    external fun sculptInvertMask(handle: Long): Boolean
+    external fun sculptClearMask(handle: Long): Boolean
+    external fun sculptSetDynamicTopology(handle: Long, enabled: Boolean, detail: Float)
+    external fun sculptMultiresSubdivide(handle: Long): Boolean
+    external fun sculptMultiresStep(handle: Long, delta: Int): Boolean
     external fun sculptRemesh(handle: Long, voxelSize: Float): Boolean
     external fun sculptSubdivide(handle: Long): Boolean
     external fun joinObjects(handle: Long): Boolean
@@ -144,7 +155,9 @@ object NativeBridge {
     external fun setModifierEnabled(handle: Long, index: Int, enabled: Boolean): Boolean
 
     external fun getSceneJson(handle: Long): String
+    external fun getObjectMatrices(handle: Long): FloatArray?
     external fun buildRenderBuffers(handle: Long): Array<ByteBuffer?>?
+    external fun buildOverlayBuffers(handle: Long): Array<ByteBuffer?>?
     external fun buildSculptUpdate(handle: Long): Array<ByteBuffer?>?
     external fun getImageSignature(handle: Long): Long
     external fun getImageCount(handle: Long): Int

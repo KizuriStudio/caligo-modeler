@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -132,15 +133,60 @@ fun OutlinerPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                 )
             }
-            vm.scene.objects.forEachIndexed { index, obj ->
-                OutlinerRow(vm, index, obj)
+            val objects = vm.scene.objects
+            var collapsed by remember { mutableStateOf(setOf<Int>()) }
+            val childMap = HashMap<Int, ArrayList<Int>>()
+            val roots = ArrayList<Int>()
+            for (i in objects.indices) {
+                val parent = objects[i].parent
+                if (parent in objects.indices && parent != i) {
+                    childMap.getOrPut(parent) { ArrayList() }.add(i)
+                } else {
+                    roots.add(i)
+                }
+            }
+            val rows = ArrayList<OutlinerNode>()
+            val visited = HashSet<Int>()
+            fun walk(index: Int, depth: Int) {
+                if (index !in objects.indices || !visited.add(index)) return
+                val kids = childMap[index].orEmpty()
+                rows.add(OutlinerNode(index, depth, kids.isNotEmpty()))
+                if (index !in collapsed) {
+                    for (kid in kids) walk(kid, depth + 1)
+                }
+            }
+            for (root in roots) walk(root, 0)
+            for (i in objects.indices) if (i !in visited) walk(i, 0)
+            rows.forEach { row ->
+                val obj = objects[row.index]
+                OutlinerRow(
+                    vm = vm,
+                    index = row.index,
+                    obj = obj,
+                    depth = row.depth,
+                    hasChildren = row.hasChildren,
+                    expanded = row.index !in collapsed,
+                    onToggle = {
+                        collapsed = if (row.index in collapsed) collapsed - row.index else collapsed + row.index
+                    }
+                )
             }
         }
     }
 }
 
+private data class OutlinerNode(val index: Int, val depth: Int, val hasChildren: Boolean)
+
 @Composable
-private fun OutlinerRow(vm: EditorViewModel, index: Int, obj: ObjectUi) {
+private fun OutlinerRow(
+    vm: EditorViewModel,
+    index: Int,
+    obj: ObjectUi,
+    depth: Int,
+    hasChildren: Boolean,
+    expanded: Boolean,
+    onToggle: () -> Unit
+) {
     val active = vm.scene.active == index
     val dot = Color(android.graphics.Color.parseColor(obj.colorHex))
     var menu by remember(index) { mutableStateOf(false) }
@@ -156,9 +202,26 @@ private fun OutlinerRow(vm: EditorViewModel, index: Int, obj: ObjectUi) {
                         onLongPress = { menu = true }
                     )
                 }
-                .padding(start = 18.dp, end = 2.dp),
+                .padding(start = (6 + depth * 12).dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            if (hasChildren) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clickable(onClick = onToggle),
+                    contentAlignment = Alignment.Center
+                ) {
+                    KIcon(
+                        kind = KIconKind.Chevron,
+                        tint = Kz.PaperDim,
+                        size = 10,
+                        modifier = Modifier.rotate(if (expanded) 0f else -90f)
+                    )
+                }
+            } else {
+                Spacer(Modifier.width(16.dp))
+            }
             Box(
                 modifier = Modifier
                     .size(9.dp)
@@ -337,20 +400,25 @@ private fun SculptProperties(vm: EditorViewModel) {
     }
     FieldLabel("Pincel")
     Spacer(Modifier.height(4.dp))
-    for (row in 0 until 4) {
+    val brushRows = (SCULPT_BRUSH_NAMES.size + 1) / 2
+    for (row in 0 until brushRows) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (col in 0..1) {
                 val index = row * 2 + col
-                FlatButton(
-                    text = SCULPT_BRUSH_NAMES[index],
-                    onClick = { vm.chooseSculptBrush(index) },
-                    active = vm.sculptBrush == index,
-                    modifier = Modifier.weight(1f),
-                    height = 24
-                )
+                if (index < SCULPT_BRUSH_NAMES.size) {
+                    FlatButton(
+                        text = SCULPT_BRUSH_NAMES[index],
+                        onClick = { vm.chooseSculptBrush(index) },
+                        active = vm.sculptBrush == index,
+                        modifier = Modifier.weight(1f),
+                        height = 24
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
             }
         }
-        if (row < 3) Spacer(Modifier.height(4.dp))
+        if (row < brushRows - 1) Spacer(Modifier.height(4.dp))
     }
     Spacer(Modifier.height(10.dp))
     var radius by remember(vm.sculptRadiusDp) { mutableFloatStateOf(vm.sculptRadiusDp) }
@@ -390,11 +458,102 @@ private fun SculptProperties(vm: EditorViewModel) {
             height = 24
         )
     }
+    Spacer(Modifier.height(8.dp))
+    FieldLabel("Simetria")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "X",
+            onClick = { vm.changeSculptSymmetryX(!vm.sculptSymmetryX) },
+            active = vm.sculptSymmetryX,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Y",
+            onClick = { vm.changeSculptSymmetryY(!vm.sculptSymmetryY) },
+            active = vm.sculptSymmetryY,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Z",
+            onClick = { vm.changeSculptSymmetryZ(!vm.sculptSymmetryZ) },
+            active = vm.sculptSymmetryZ,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Máscara")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Inverter",
+            onClick = { vm.sculptInvertMask() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Limpar",
+            onClick = { vm.sculptClearMask() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "O pincel Máscara protege a área pintada. Áreas mascaradas recebem menos efeito dos outros pincéis.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Topologia dinâmica")
     Spacer(Modifier.height(4.dp))
     FlatButton(
-        text = if (vm.sculptSymmetryX) "Simetria em X ativa" else "Simetria em X desligada",
-        onClick = { vm.changeSculptSymmetryX(!vm.sculptSymmetryX) },
-        active = vm.sculptSymmetryX,
+        text = if (vm.sculptDyntopo) "Topologia dinâmica ativa" else "Topologia dinâmica desligada",
+        onClick = { vm.changeSculptDyntopo(!vm.sculptDyntopo) },
+        active = vm.sculptDyntopo,
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
+    if (vm.sculptDyntopo) {
+        Spacer(Modifier.height(4.dp))
+        var detail by remember(vm.sculptDyntopoDetail) { mutableFloatStateOf(vm.sculptDyntopoDetail) }
+        LabeledSlider(
+            label = "Detalhe",
+            value = detail,
+            valueRange = 0f..1f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { detail = it },
+            onCommit = { vm.changeSculptDyntopoDetail(detail) }
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Multirresolução (nível ${vm.multiresLevel} de ${maxOf(0, vm.multiresLevels - 1)})")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Descer",
+            onClick = { vm.sculptMultiresStep(-1) },
+            enabled = vm.multiresLevel > 0,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Subir",
+            onClick = { vm.sculptMultiresStep(1) },
+            enabled = vm.multiresLevel < vm.multiresLevels - 1,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = "Subdividir multirresolução",
+        onClick = { vm.sculptMultiresSubdivide() },
         modifier = Modifier.fillMaxWidth(),
         height = 24
     )
