@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -42,9 +43,9 @@ import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
-private const val SPLASH_DURATION = 2.35f
-private const val SPLASH_HOLD_TIME = 1.85f
-private const val SPLASH_FADE_START = 1.98f
+private const val SPLASH_HOLD_FRAME = 1.62f
+private const val SPLASH_SLIDE_START = 1.78f
+private const val SPLASH_DURATION = 2.26f
 
 // Corners of a unit cube, bit 0 = x, bit 1 = y, bit 2 = z.
 private val CUBE_CORNERS = arrayOf(
@@ -84,6 +85,19 @@ private fun easeOutCubic(edge0: Float, edge1: Float, x: Float): Float {
     return 1f - inv * inv * inv
 }
 
+private fun easeInCubic(edge0: Float, edge1: Float, x: Float): Float {
+    val t = clamp01((x - edge0) / (edge1 - edge0))
+    return t * t * t
+}
+
+private fun easeOutBack(edge0: Float, edge1: Float, x: Float): Float {
+    val t = clamp01((x - edge0) / (edge1 - edge0))
+    val c1 = 1.70158f
+    val c3 = c1 + 1f
+    val inv = t - 1f
+    return 1f + c3 * inv * inv * inv + c1 * inv * inv
+}
+
 private class SplashCamera(val yaw: Float, val pitch: Float, val cx: Float, val cy: Float, val focal: Float) {
     fun project(x: Float, y: Float, z: Float): FloatArray {
         val cyaw = cos(yaw)
@@ -111,11 +125,11 @@ fun StartupSplash(onFinished: () -> Unit) {
     }
     val finish by rememberUpdatedState(onFinished)
     BackHandler(enabled = true) { }
-    var time by remember { mutableFloatStateOf(if (reduceMotion) SPLASH_HOLD_TIME else 0f) }
+    var time by remember { mutableFloatStateOf(if (reduceMotion) SPLASH_HOLD_FRAME else 0f) }
 
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
-        val duration = if (reduceMotion) 1.3f else SPLASH_DURATION
+        val duration = if (reduceMotion) 1.25f else SPLASH_DURATION
         while (true) {
             val now = withFrameNanos { it }
             val elapsed = (now - start) / 1_000_000_000f
@@ -126,14 +140,20 @@ fun StartupSplash(onFinished: () -> Unit) {
     }
 
     val t = time
-    val fade = if (reduceMotion) 1f else 1f - smoothStep(SPLASH_FADE_START, SPLASH_DURATION, t)
-    val titleReveal = easeOutCubic(1.18f, 1.62f, t)
-    val studioReveal = easeOutCubic(1.40f, 1.82f, t)
+    val slide = if (reduceMotion) 0f else easeInCubic(SPLASH_SLIDE_START, SPLASH_DURATION, t)
+    val titleReveal = easeOutBack(0.28f, 0.70f, t)
+    val titleAlpha = clamp01((t - 0.28f) / 0.16f)
+    val subtitleReveal = easeOutCubic(0.50f, 0.82f, t)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer { alpha = fade }
+            .graphicsLayer {
+                translationY = -slide * size.height
+                scaleX = 1f + 0.04f * slide
+                scaleY = 1f + 0.04f * slide
+                alpha = 1f
+            }
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -150,18 +170,21 @@ fun StartupSplash(onFinished: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 42.dp)
+                .padding(bottom = 34.dp)
         ) {
             Text(
-                text = "Caligo Modeler",
+                text = "Kizuri Studio",
                 fontFamily = Bricolage,
                 fontWeight = FontWeight.Bold,
-                fontSize = 30.sp,
-                letterSpacing = 0.4.sp,
+                fontSize = 36.sp,
+                letterSpacing = 0.2.sp,
                 color = Kz.Paper,
                 modifier = Modifier.graphicsLayer {
-                    alpha = titleReveal
-                    translationY = (1f - titleReveal) * 12.dp.toPx()
+                    alpha = titleAlpha
+                    translationY = (1f - titleReveal) * 26.dp.toPx()
+                    val s = 0.86f + 0.14f * titleReveal
+                    scaleX = s
+                    scaleY = s
                 }
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -169,8 +192,8 @@ fun StartupSplash(onFinished: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
                 modifier = Modifier.graphicsLayer {
-                    alpha = studioReveal
-                    translationY = (1f - studioReveal) * 8.dp.toPx()
+                    alpha = clamp01((t - 0.50f) / 0.14f)
+                    translationY = (1f - subtitleReveal) * 10.dp.toPx()
                 }
             ) {
                 Box(
@@ -180,7 +203,7 @@ fun StartupSplash(onFinished: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.width(9.dp))
                 Text(
-                    text = "KIZURI STUDIO",
+                    text = "CALIGO MODELER",
                     fontFamily = PlexMono,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp,
@@ -196,7 +219,7 @@ fun StartupSplash(onFinished: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Text(
-                    text = "MODELADOR 3D",
+                    text = "ESTÚDIO 3D",
                     fontFamily = PlexMono,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
@@ -223,16 +246,20 @@ private fun DrawScope.drawSplashScene(t: Float) {
     )
 
     val cx = w * 0.5f
-    val cy = h * 0.385f
+    val cy = h * 0.375f
     val focal = minOf(w, h) * 1.12f
-    val yaw = -0.74f + 0.62f * t + 0.30f * t * t
+    val yaw = -0.98f + 0.72f * easeOutCubic(0.0f, 1.25f, t) + 0.16f * t
     val pitch = 0.40f + 0.035f * sin(t * 1.1f)
     val camera = SplashCamera(yaw, pitch, cx, cy, focal)
 
-    val intro = smoothStep(0.0f, 0.45f, t)
-    drawSplashGrid(camera, intro)
-    drawSplashRings(camera, t)
-    drawSplashCube(camera, t)
+    val emblemScale = easeOutBack(0.0f, 0.50f, t)
+    if (emblemScale <= 0.01f) return
+    val intro = easeOutCubic(0.0f, 0.35f, t)
+    scale(emblemScale, emblemScale, Offset(cx, cy)) {
+        drawSplashGrid(camera, intro)
+        drawSplashRings(camera, t)
+        drawSplashCube(camera, t)
+    }
 }
 
 private fun DrawScope.drawSplashGrid(camera: SplashCamera, intro: Float) {
@@ -283,9 +310,9 @@ private fun DrawScope.drawSplashGrid(camera: SplashCamera, intro: Float) {
 }
 
 private fun DrawScope.drawSplashRings(camera: SplashCamera, t: Float) {
-    val ringAppear = smoothStep(0.30f, 0.85f, t)
+    val ringAppear = smoothStep(0.16f, 0.48f, t)
     if (ringAppear <= 0.001f) return
-    val arcAppear = smoothStep(0.50f, 1.0f, t)
+    val arcAppear = smoothStep(0.24f, 0.62f, t)
 
     // Horizontal rotation ring in the XZ plane.
     val radiusA = 2.10f
@@ -363,7 +390,7 @@ private fun DrawScope.drawSplashCube(camera: SplashCamera, t: Float) {
     }
 
     // Subtle tinted faces on the side turned to the camera.
-    val faceReveal = smoothStep(0.55f, 1.05f, t)
+    val faceReveal = smoothStep(0.26f, 0.55f, t)
     if (faceReveal > 0.001f) {
         for (face in CUBE_FACES) {
             var cx3 = 0f
@@ -388,7 +415,7 @@ private fun DrawScope.drawSplashCube(camera: SplashCamera, t: Float) {
     }
 
     // Inner cube appears after the outer frame is complete, like a loop cut pass.
-    val innerReveal = smoothStep(0.88f, 1.28f, t)
+    val innerReveal = smoothStep(0.42f, 0.68f, t)
     if (innerReveal > 0.001f) {
         for ((edgeIndex, edge) in CUBE_EDGES.withIndex()) {
             val a = scalePoint(CUBE_CORNERS[edge[0]], 0.52f)
@@ -396,7 +423,7 @@ private fun DrawScope.drawSplashCube(camera: SplashCamera, t: Float) {
             val pa = camera.project(a[0], a[1], a[2])
             val pb = camera.project(b[0], b[1], b[2])
             val front = (pa[2] + pb[2]) * 0.5f > 0f
-            val reveal = easeOutCubic(0.88f + edgeIndex * 0.012f, 1.10f + edgeIndex * 0.012f, t)
+            val reveal = easeOutCubic(0.42f + edgeIndex * 0.008f, 0.58f + edgeIndex * 0.008f, t)
             if (reveal <= 0.001f) continue
             val end = Offset(pa[0] + (pb[0] - pa[0]) * reveal, pa[1] + (pb[1] - pa[1]) * reveal)
             drawLine(
@@ -413,8 +440,8 @@ private fun DrawScope.drawSplashCube(camera: SplashCamera, t: Float) {
     for ((edgeIndex, edge) in CUBE_EDGES.withIndex()) {
         val pa = projected[edge[0]]
         val pb = projected[edge[1]]
-        val start = 0.10f + edgeIndex * 0.035f
-        val reveal = easeOutCubic(start, start + 0.24f, t)
+        val start = 0.04f + edgeIndex * 0.023f
+        val reveal = easeOutCubic(start, start + 0.20f, t)
         if (reveal <= 0.001f) continue
         val front = (pa[2] + pb[2]) * 0.5f > 0f
         val end = Offset(pa[0] + (pb[0] - pa[0]) * reveal, pa[1] + (pb[1] - pa[1]) * reveal)
@@ -438,7 +465,7 @@ private fun DrawScope.drawSplashCube(camera: SplashCamera, t: Float) {
 
     // Vertex points pop once the wire reaches them.
     for (i in projected.indices) {
-        val vertexReveal = smoothStep(0.34f + i * 0.03f, 0.52f + i * 0.03f, t)
+        val vertexReveal = smoothStep(0.18f + i * 0.02f, 0.32f + i * 0.02f, t)
         if (vertexReveal <= 0.001f) continue
         val p = projected[i]
         val front = p[2] > 0f
