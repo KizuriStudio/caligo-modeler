@@ -244,7 +244,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Usar vista atual salva o ângulo em que você está como câmera da cena. Ajuste abertura, distância e ângulos pelos controles e use Ir para câmera para voltar ao enquadramento."
             ),
             note(
-                "Para renderizar uma imagem da cena, use Arquivo > Exportar PNG do viewport. A imagem sai sem o gizmo e sem os marcadores de luz."
+                "Para renderizar uma imagem da cena, use Arquivo > Exportar PNG. A imagem sai limpa, sem grade, gizmo, marcadores de luz, contornos de seleção ou pontos de edição."
             )
         )
     ),
@@ -259,7 +259,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Importar modelo aceita arquivos do armazenamento do aparelho. O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
                 "GLB e GLTF preservam hierarquia de nós e materiais PBR, incluindo cor, rugosidade e metalicidade.",
                 "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
-                "Exportar PNG do viewport grava uma imagem da cena em Downloads/CaligoModeler.",
+                "Exportar PNG renderiza a cena em resolução de tela, 2x ou 4K, com fundo escuro ou transparente, usando a vista atual ou a câmera da cena, e grava em Downloads/CaligoModeler.",
                 "A importação roda em segundo plano com aviso de progresso. Você pode continuar acompanhando a tela sem o aplicativo congelar.",
                 "Limites de segurança: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo, mantém a cena atual e não fecha."
             ),
@@ -342,7 +342,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "No modo Aresta, selecione as arestas externas do apoio e use Malha > Bisel com largura pequena e 2 segmentos para arredondar as quinas.",
                 "Adicione um modificador Espelho se quiser criar uma versão simétrica, ou Subdivisão nível 1 para suavizar o conjunto.",
                 "Abra a aba Cena, adicione uma luz de ponto acima do suporte e um spotlight lateral para dar destaque. Ajuste intensidade e cor.",
-                "Use Visualizar > Usar vista atual como câmera para guardar o melhor ângulo e depois exporte em Arquivo > Exportar PNG do viewport.",
+                "Use Visualizar > Usar vista atual como câmera para guardar o melhor ângulo e depois exporte em Arquivo > Exportar PNG, escolhendo 2x ou 4K e o fundo desejado.",
                 "Por fim, exporte o modelo em Arquivo > Exportar GLB e confira o arquivo em Downloads/CaligoModeler."
             ),
             note(

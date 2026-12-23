@@ -31,6 +31,10 @@ const val PRIMITIVE_PLANE = 5
 const val EXPORT_OBJ = 0
 const val EXPORT_STL = 1
 const val EXPORT_GLB = 2
+
+const val EXPORT_PNG_SCREEN = 0
+const val EXPORT_PNG_2X = 1
+const val EXPORT_PNG_4K = 2
 const val IMPORT_GLTF = 3
 
 val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
@@ -169,6 +173,7 @@ data class ProjectInfo(
 data class UpdateInfo(
     val versionCode: Int = 0,
     val versionName: String = "",
+    val packageName: String = "",
     val apkUrl: String = "",
     val sha256: String = "",
     val notes: List<String> = emptyList()
@@ -201,6 +206,7 @@ fun parseUpdateJson(json: String): UpdateInfo? {
         UpdateInfo(
             versionCode = code,
             versionName = name,
+            packageName = root.optString("packageName", "").trim(),
             apkUrl = url,
             sha256 = root.optString("sha256", "").trim().lowercase(),
             notes = notes

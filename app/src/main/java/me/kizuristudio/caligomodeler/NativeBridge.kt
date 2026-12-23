@@ -22,6 +22,8 @@ object NativeBridge {
     external fun zoom(handle: Long, factor: Float)
     external fun getViewMatrix(handle: Long): FloatArray
     external fun getProjectionMatrix(handle: Long): FloatArray
+    external fun getSceneCameraView(handle: Long): FloatArray
+    external fun getSceneCameraProjection(handle: Long, aspect: Float): FloatArray
     external fun getCameraInfo(handle: Long): FloatArray
     external fun getViewCamera(handle: Long): FloatArray
     external fun setViewCamera(

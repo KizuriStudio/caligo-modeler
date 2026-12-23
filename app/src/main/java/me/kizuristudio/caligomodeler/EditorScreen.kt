@@ -90,6 +90,7 @@ fun EditorScreen(vm: EditorViewModel) {
     var showHelp by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
     var showUpdate by remember { mutableStateOf(false) }
+    var showExportPng by remember { mutableStateOf(false) }
     var confirmNew by remember { mutableStateOf(false) }
     var opDialog by remember { mutableStateOf<ValueOp?>(null) }
     var transformDialog by remember { mutableStateOf(false) }
@@ -141,6 +142,7 @@ fun EditorScreen(vm: EditorViewModel) {
         showUpdate = true
         vm.checkForUpdates(false)
     }
+    val openExportPng: () -> Unit = { showExportPng = true }
 
     Box(
         modifier = Modifier
@@ -156,6 +158,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 onHelp = { showHelp = true },
                 onManual = { showManual = true },
                 onUpdates = openUpdates,
+                onExportPng = openExportPng,
                 onOpenOp = { opDialog = it }
             )
             HDivider()
@@ -346,6 +349,7 @@ fun EditorScreen(vm: EditorViewModel) {
                                 onHelp = { showHelp = true },
                                 onManual = { showManual = true },
                                 onUpdates = openUpdates,
+                                onExportPng = openExportPng,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f - safeSplit)
@@ -391,6 +395,9 @@ fun EditorScreen(vm: EditorViewModel) {
     }
     if (showUpdate) {
         UpdateDialog(vm = vm, onDismiss = { showUpdate = false })
+    }
+    if (showExportPng) {
+        ExportPngDialog(vm = vm, onDismiss = { showExportPng = false })
     }
     if (confirmNew) {
         KzAlert(
@@ -737,6 +744,7 @@ private fun MenuBar(
     onHelp: () -> Unit,
     onManual: () -> Unit,
     onUpdates: () -> Unit,
+    onExportPng: () -> Unit,
     onOpenOp: (ValueOp) -> Unit
 ) {
     var openMenu by remember { mutableStateOf<String?>(null) }
@@ -777,7 +785,7 @@ private fun MenuBar(
                 MenuAction("Exportar OBJ", onClick = { close(); vm.exportModel(EXPORT_OBJ) })
                 MenuAction("Exportar STL", onClick = { close(); vm.exportModel(EXPORT_STL) })
                 MenuAction("Exportar GLB", onClick = { close(); vm.exportModel(EXPORT_GLB) })
-                MenuAction("Exportar PNG do viewport", onClick = { close(); vm.exportViewportPng() })
+                MenuAction("Exportar PNG...", onClick = { close(); onExportPng() })
                 MenuAction("Sobre o Caligo Modeler", onClick = { close(); onAbout() })
             }
         }
@@ -938,7 +946,7 @@ private fun MenuBar(
                 MenuAction("Restaurar luzes padrão", onClick = { close(); vm.resetLights() })
                 MenuAction("Usar vista atual como câmera", onClick = { close(); vm.copyViewToSceneCamera() })
                 MenuAction("Ir para câmera da cena", onClick = { close(); vm.useSceneCamera() })
-                MenuAction("Exportar PNG do viewport", onClick = { close(); vm.exportViewportPng() })
+                MenuAction("Exportar PNG...", onClick = { close(); onExportPng() })
             }
         }
 
@@ -1151,6 +1159,7 @@ private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
                     setEGLContextClientVersion(3)
                     setEGLConfigChooser(8, 8, 8, 8, 24, 0)
                     setRenderer(renderer)
+                    renderer.onRenderRequested = { requestRender() }
                     renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
                     preserveEGLContextOnPause = true
                     glView = this

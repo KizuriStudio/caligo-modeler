@@ -3,6 +3,7 @@ package me.kizuristudio.caligomodeler
 import android.app.Application
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -29,6 +30,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -281,17 +283,57 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (attachedRenderer === renderer) attachedRenderer = null
     }
 
-    fun exportViewportPng() {
+    fun exportPngDimensions(mode: Int): Pair<Int, Int> {
+        val baseW = viewportW.coerceAtLeast(1)
+        val baseH = viewportH.coerceAtLeast(1)
+        val longest = max(baseW, baseH).toFloat()
+        val factor = when (mode) {
+            EXPORT_PNG_SCREEN -> 1f
+            EXPORT_PNG_2X -> minOf(2f, 3840f / longest)
+            else -> minOf(3840f / longest, 8f)
+        }
+        val w = (baseW * factor).roundToInt().coerceIn(1, 3840)
+        val h = (baseH * factor).roundToInt().coerceIn(1, 3840)
+        return w to h
+    }
+
+    fun exportPng(mode: Int, transparent: Boolean, useSceneCamera: Boolean) {
         val renderer = attachedRenderer
         if (renderer == null) {
             showMessage("Viewport ainda não está pronto")
             return
         }
-        renderer.onCaptured = { bitmap -> saveViewportPng(bitmap) }
-        renderer.requestCapture()
+        val (width, height) = exportPngDimensions(mode)
+        val view: FloatArray?
+        val proj: FloatArray?
+        if (useSceneCamera) {
+            val aspect = width.toFloat() / height.coerceAtLeast(1).toFloat()
+            view = NativeBridge.getSceneCameraView(handle)
+            proj = NativeBridge.getSceneCameraProjection(handle, aspect)
+        } else {
+            view = null
+            proj = null
+        }
+        renderer.onExportFinished = { bitmap, error ->
+            if (bitmap != null) {
+                saveRenderedPng(bitmap)
+            } else {
+                showMessage("Falha ao exportar imagem: ${error ?: "erro desconhecido"}")
+            }
+        }
+        showMessage("Renderizando PNG em ${width}x$height...")
+        renderer.requestExport(
+            ExportRequest(
+                width = width,
+                height = height,
+                transparent = transparent,
+                view = view,
+                proj = proj
+            )
+        )
     }
 
-    private fun saveViewportPng(bitmap: Bitmap) {
+    private fun saveRenderedPng(bitmap: Bitmap) {
         val app = getApplication<Application>()
         val tmp = File(app.cacheDir, "caligo_view_${System.currentTimeMillis()}.png")
         val message = try {
@@ -300,7 +342,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     throw IllegalStateException("falha ao codificar PNG")
                 }
             }
-            val baseName = sanitizeName(scene.name).ifEmpty { "viewport" }
+            val baseName = sanitizeName(scene.name).ifEmpty { "render" }
             val display = "$baseName.png"
             publishDownload(tmp, display, "image/png")
         } catch (e: Exception) {
@@ -1532,8 +1574,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         }
                         sb.toString()
                     }
-                    info = parseUpdateJson(text)
-                    if (info == null) failure = "Resposta do servidor inválida"
+                    val parsed = parseUpdateJson(text)
+                    if (parsed == null) {
+                        failure = "Resposta do servidor inválida"
+                    } else if (parsed.packageName.isNotEmpty() && parsed.packageName != BuildConfig.APPLICATION_ID) {
+                        failure = "O manifesto de atualização pertence a outro aplicativo"
+                    } else if (!isAllowedUpdateUrl(parsed.apkUrl)) {
+                        failure = "O endereço de download da atualização não é permitido"
+                    } else {
+                        info = parsed
+                    }
                 } finally {
                     conn.disconnect()
                 }
@@ -1566,10 +1616,60 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }.start()
     }
 
+    private fun isAllowedUpdateUrl(url: String): Boolean {
+        return try {
+            val parsed = URL(url)
+            parsed.protocol == "https" && (
+                parsed.host == "github.com" ||
+                    parsed.host == "raw.githubusercontent.com" ||
+                    parsed.host == "objects.githubusercontent.com"
+                )
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun verifyUpdateApk(app: Application, file: File): String? {
+        val pm = app.packageManager
+        val archive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNATURES)
+        } ?: return "Pacote de atualização inválido"
+        if (archive.packageName != app.packageName) return "O pacote baixado não é deste aplicativo"
+        val signatures: Array<android.content.pm.Signature>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signing = archive.signingInfo
+            if (signing == null) {
+                null
+            } else if (signing.hasMultipleSigners()) {
+                signing.apkContentsSigners
+            } else {
+                signing.signingCertificateHistory
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            archive.signatures
+        }
+        if (signatures == null || signatures.isEmpty()) return "Pacote de atualização sem assinatura"
+        val digest = MessageDigest.getInstance("SHA-256")
+        val matched = signatures.any { signature ->
+            val hex = digest.digest(signature.toByteArray()).joinToString("") { "%02x".format(it) }
+            digest.reset()
+            hex.equals(EXPECTED_SIGNER_SHA256, ignoreCase = true)
+        }
+        if (!matched) return "A assinatura do pacote de atualização não confere com a Kizuri Studio"
+        return null
+    }
+
     fun downloadAndInstallUpdate() {
         val info = update.available ?: return
         if (update.downloading) return
         val app = getApplication<Application>()
+        if (!isAllowedUpdateUrl(info.apkUrl)) {
+            update = update.copy(error = "O endereço de download da atualização não é permitido")
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !app.packageManager.canRequestPackageInstalls()) {
             update = update.copy(
                 error = "Permita instalar aplicativos desconhecidos para o Caligo Modeler e toque em Baixar e instalar novamente."
@@ -1647,6 +1747,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             throw IllegalStateException("O arquivo baixado não confere com a verificação de integridade")
                         }
                     }
+                    val verification = verifyUpdateApk(app, target)
+                    if (verification != null) {
+                        target.delete()
+                        throw IllegalStateException(verification)
+                    }
                     file = target
                 } finally {
                     conn.disconnect()
@@ -1710,7 +1815,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     companion object {
         private const val MAX_IMPORT_BYTES = 384L * 1024L * 1024L
         private const val MAX_AUTOSAVE_BYTES = 96L * 1024L * 1024L
-        private const val UPDATE_MANIFEST_URL = "https://raw.githubusercontent.com/KizuriStudio/releases/main/latest.json"
+        private const val UPDATE_MANIFEST_URL =
+            "https://raw.githubusercontent.com/KizuriStudio/releases/main/caligo-modeler/latest.json"
+        private const val EXPECTED_SIGNER_SHA256 =
+            "e8846c5b3d793cde469151c3fe8a2d0e670755e12a1361b6d2694637b23fe19b"
 
         fun formatValue(value: Float): String {
             val rounded = Math.round(value * 100f) / 100f

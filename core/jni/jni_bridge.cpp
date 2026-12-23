@@ -131,6 +131,22 @@ JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_ge
   return arr;
 }
 
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getSceneCameraView(JNIEnv* env, jobject,
+                                                                                                 jlong handle) {
+  const caligo::Mat4 m = Get(handle)->state.sceneCamera.View();
+  jfloatArray arr = env->NewFloatArray(16);
+  if (arr) env->SetFloatArrayRegion(arr, 0, 16, m.m);
+  return arr;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getSceneCameraProjection(
+    JNIEnv* env, jobject, jlong handle, jfloat aspect) {
+  const caligo::Mat4 m = Get(handle)->state.sceneCamera.Proj(aspect > 0.0001f ? aspect : 1.0f);
+  jfloatArray arr = env->NewFloatArray(16);
+  if (arr) env->SetFloatArrayRegion(arr, 0, 16, m.m);
+  return arr;
+}
+
 JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getCameraInfo(JNIEnv* env, jobject,
                                                                                             jlong handle) {
   Document* doc = Get(handle);

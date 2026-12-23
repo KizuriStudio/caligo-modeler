@@ -265,6 +265,7 @@ fun PropertiesPanel(
     onHelp: () -> Unit,
     onManual: () -> Unit,
     onUpdates: () -> Unit,
+    onExportPng: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tab by remember { mutableStateOf(PropTab.OBJECT) }
@@ -295,7 +296,7 @@ fun PropertiesPanel(
                     PropTab.OBJECT -> ObjectProperties(vm)
                     PropTab.MODIFIERS -> ModifierProperties(vm)
                     PropTab.SCENE -> SceneProperties(vm)
-                    PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates)
+                    PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates, onExportPng)
                 }
             }
         }
@@ -1213,7 +1214,8 @@ private fun FileProperties(
     onAbout: () -> Unit,
     onHelp: () -> Unit,
     onManual: () -> Unit,
-    onUpdates: () -> Unit
+    onUpdates: () -> Unit,
+    onExportPng: () -> Unit
 ) {
     var nameText by remember(vm.scene.name) { mutableStateOf(vm.scene.name) }
     var confirmNew by remember { mutableStateOf(false) }
@@ -1294,15 +1296,15 @@ private fun FileProperties(
     }
     Spacer(Modifier.height(4.dp))
     FlatButton(
-        text = "Exportar PNG do viewport",
-        onClick = { vm.exportViewportPng() },
+        text = "Exportar PNG...",
+        onClick = onExportPng,
         icon = KIconKind.Frame,
         modifier = Modifier.fillMaxWidth(),
         height = 24
     )
     Spacer(Modifier.height(3.dp))
     Text(
-        text = "Exporta para Downloads/CaligoModeler.",
+        text = "Render limpo em alta resolução, sem interface, para Downloads/CaligoModeler.",
         style = MaterialTheme.typography.labelSmall,
         color = Kz.Muted
     )
@@ -1889,7 +1891,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
                             "Importar modelo aceita OBJ, STL, GLB e GLTF (com buffers embutidos). O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
                             "A importação roda em segundo plano com aviso de progresso. Arquivos acima de 384 MB, malhas com mais de 2 milhões de vértices ou 1,5 milhão de triângulos são recusados com um aviso claro, sem fechar o aplicativo.",
                             "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
-                            "Exportar PNG do viewport grava uma imagem da cena em Downloads/CaligoModeler, sem o gizmo.",
+                            "Exportar PNG renderiza a cena sem grade, gizmo, marcadores ou contornos de seleção, com fundo escuro ou transparente, e grava em Downloads/CaligoModeler.",
                             "O menu Editar mostra os últimos passos do histórico para voltar ou avançar vários de uma vez.",
                             "Alterações não salvas são gravadas automaticamente. Se o aplicativo fechar, a sessão é recuperada na próxima abertura.",
                             "Em cenas muito pesadas o autosave automático é pausado para não travar o aparelho; salve o projeto manualmente em Arquivo > Salvar. Autosaves enormes ou corrompidos são descartados na abertura."
@@ -1964,7 +1966,7 @@ fun AboutDialog(onDismiss: () -> Unit, onUpdates: (() -> Unit)? = null) {
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, corte por linha, loop cut, modificadores não destrutivos incluindo Booleano, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e imagem do viewport, manual completo integrado e atualizações pelo próprio aplicativo.",
+                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel com segmentos, girar perfil, corte por linha, loop cut, modificadores não destrutivos incluindo Booleano, luzes e câmera de cena, importação OBJ, STL, GLB e GLTF, exportação de modelos e render PNG limpo em alta resolução, manual completo integrado e atualizações pelo próprio aplicativo.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.PaperDim
                     )

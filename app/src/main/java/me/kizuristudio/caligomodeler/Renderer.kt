@@ -15,6 +15,14 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+data class ExportRequest(
+    val width: Int,
+    val height: Int,
+    val transparent: Boolean,
+    val view: FloatArray? = null,
+    val proj: FloatArray? = null
+)
+
 class CaligoRenderer(
     private val density: Float,
     private val stateProvider: () -> RenderPacket,
@@ -41,10 +49,12 @@ class CaligoRenderer(
     private val uLightParams = IntArray(8)
 
     @Volatile
-    private var captureRequested = false
+    private var exportRequest: ExportRequest? = null
 
     @Volatile
-    var onCaptured: ((Bitmap) -> Unit)? = null
+    var onExportFinished: ((Bitmap?, String?) -> Unit)? = null
+
+    var onRenderRequested: (() -> Unit)? = null
 
     private var surfaceVbo = 0
     private var surfaceIbo = 0
@@ -285,14 +295,15 @@ void main() {
         onSurfaceResized(viewportWidth, viewportHeight)
     }
 
-    fun requestCapture() {
-        captureRequested = true
+    fun requestExport(request: ExportRequest) {
+        exportRequest = request
+        onRenderRequested?.invoke()
     }
 
     override fun onDrawFrame(gl: GL10?) {
         val packet = stateProvider()
-        val capturing = captureRequested
-        if (capturing) captureRequested = false
+        val pendingExport = exportRequest
+        if (pendingExport != null) exportRequest = null
         if (packet.geometryVersion != uploadedGeometry) {
             uploadGeometry(packet)
             uploadedGeometry = packet.geometryVersion
@@ -384,7 +395,7 @@ void main() {
 
         // Gizmo on top of everything.
         buildGizmo(packet)
-        if (gizmoCount > 0 && !capturing) {
+        if (gizmoCount > 0) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
             GLES30.glUseProgram(lineProgram)
             GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
@@ -400,7 +411,7 @@ void main() {
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
-        if (capturing) captureFrame()
+        if (pendingExport != null) renderExport(packet, pendingExport)
     }
 
     private fun applyLights(packet: RenderPacket) {
@@ -429,35 +440,223 @@ void main() {
         GLES30.glUniform1i(uLightCount, count)
     }
 
-    private fun captureFrame() {
-        val w = viewportWidth
-        val h = viewportHeight
-        if (w <= 0 || h <= 0) return
-        val total = w * h
-        val raw = ByteBuffer.allocateDirect(total * 4).order(ByteOrder.nativeOrder())
-        GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
-        GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, raw)
-        raw.rewind()
-        val pixels = IntArray(total)
-        val row = ByteArray(w * 4)
-        for (y in 0 until h) {
-            raw.position((h - 1 - y) * w * 4)
-            raw.get(row, 0, w * 4)
-            val base = y * w
-            for (x in 0 until w) {
-                val o = x * 4
-                val r = row[o].toInt() and 0xFF
-                val g = row[o + 1].toInt() and 0xFF
-                val b = row[o + 2].toInt() and 0xFF
-                pixels[base + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    private data class ExportTarget(
+        val fbo: Int,
+        val resolveFbo: Int,
+        val resolveColor: Int,
+        val color: Int,
+        val depth: Int,
+        val multisampled: Boolean
+    )
+
+    private fun renderExport(packet: RenderPacket, request: ExportRequest) {
+        val w = request.width
+        val h = request.height
+        if (w <= 0 || h <= 0 || w.toLong() * h.toLong() > 48_000_000L) {
+            finishExport(null, "Resolução de exportação inválida")
+            return
+        }
+        val prevFbo = IntArray(1)
+        val prevViewport = IntArray(4)
+        GLES30.glGetIntegerv(GLES30.GL_FRAMEBUFFER_BINDING, prevFbo, 0)
+        GLES30.glGetIntegerv(GLES30.GL_VIEWPORT, prevViewport, 0)
+
+        val target = createExportTarget(w, h)
+        if (target == null) {
+            finishExport(null, "Não foi possível preparar a renderização da imagem")
+            return
+        }
+
+        val view = request.view ?: packet.view
+        val proj = request.proj ?: packet.proj
+        val viewProj = multiply(proj, view)
+        val eye = eyeFromView(view)
+
+        try {
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.fbo)
+            GLES30.glViewport(0, 0, w, h)
+            if (request.transparent) {
+                GLES30.glClearColor(0f, 0f, 0f, 0f)
+            } else {
+                GLES30.glClearColor(0.17f, 0.17f, 0.17f, 1f)
+            }
+            GLES30.glDepthMask(true)
+            GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
+
+            if (!request.transparent) {
+                GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+                GLES30.glDisable(GLES30.GL_BLEND)
+                GLES30.glDepthMask(false)
+                for (i in 0..4) GLES30.glDisableVertexAttribArray(i)
+                GLES30.glUseProgram(bgProgram)
+                GLES30.glUniform3f(uBgTop, 0.238f, 0.238f, 0.238f)
+                GLES30.glUniform3f(uBgBottom, 0.152f, 0.152f, 0.152f)
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+            }
+
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+            GLES30.glEnable(GLES30.GL_BLEND)
+            GLES30.glDepthMask(true)
+
+            // Apenas a superficie iluminada: sem grade, wireframe, selecao, marcadores ou gizmo.
+            if (surfaceIndexCount > 0) {
+                GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
+                GLES30.glPolygonOffset(1.0f, 1.0f)
+                GLES30.glUseProgram(surfaceProgram)
+                GLES30.glUniformMatrix4fv(uSurfaceViewProj, 1, false, viewProj, 0)
+                GLES30.glUniform3f(uSurfaceCamPos, eye[0], eye[1], eye[2])
+                applyLights(packet)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
+                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
+                enableSurfaceAttribs()
+                GLES30.glDrawElements(GLES30.GL_TRIANGLES, surfaceIndexCount, GLES30.GL_UNSIGNED_INT, 0)
+                disableAttrib(3)
+                disableAttrib(4)
+                GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+                GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
+            }
+            GLES30.glDepthMask(true)
+            GLES30.glDisable(GLES30.GL_BLEND)
+
+            if (target.multisampled) {
+                GLES30.glBindFramebuffer(GLES30.GL_READ_FRAMEBUFFER, target.fbo)
+                GLES30.glBindFramebuffer(GLES30.GL_DRAW_FRAMEBUFFER, target.resolveFbo)
+                GLES30.glBlitFramebuffer(
+                    0, 0, w, h,
+                    0, 0, w, h,
+                    GLES30.GL_COLOR_BUFFER_BIT,
+                    GLES30.GL_NEAREST
+                )
+            }
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, target.resolveFbo)
+            GLES30.glPixelStorei(GLES30.GL_PACK_ALIGNMENT, 1)
+            val raw = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES30.glReadPixels(0, 0, w, h, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, raw)
+            raw.rewind()
+
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val row = ByteArray(w * 4)
+            val rowPixels = IntArray(w)
+            for (y in 0 until h) {
+                raw.position((h - 1 - y) * w * 4)
+                raw.get(row, 0, w * 4)
+                for (x in 0 until w) {
+                    val o = x * 4
+                    var r = row[o].toInt() and 0xFF
+                    var g = row[o + 1].toInt() and 0xFF
+                    var b = row[o + 2].toInt() and 0xFF
+                    val a = row[o + 3].toInt() and 0xFF
+                    if (request.transparent && a in 1..254) {
+                        r = (r * 255 / a).coerceAtMost(255)
+                        g = (g * 255 / a).coerceAtMost(255)
+                        b = (b * 255 / a).coerceAtMost(255)
+                    }
+                    rowPixels[x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                }
+                bitmap.setPixels(rowPixels, 0, w, 0, y, w, 1)
+            }
+            finishExport(bitmap, null)
+        } catch (e: Exception) {
+            finishExport(null, e.message ?: "erro desconhecido")
+        } finally {
+            releaseExportTarget(target)
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, prevFbo[0])
+            GLES30.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3])
+            GLES30.glDepthMask(true)
+            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+            GLES30.glEnable(GLES30.GL_BLEND)
+        }
+    }
+
+    private fun createExportTarget(w: Int, h: Int): ExportTarget? {
+        val fbos = IntArray(2)
+        val rbs = IntArray(3)
+        GLES30.glGenFramebuffers(2, fbos, 0)
+        GLES30.glGenRenderbuffers(3, rbs, 0)
+        val resolveFbo = fbos[0]
+        val msaaFbo = fbos[1]
+        val resolveColor = rbs[0]
+        val msaaColor = rbs[1]
+        val depth = rbs[2]
+
+        GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, resolveColor)
+        GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_RGBA8, w, h)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, resolveFbo)
+        GLES30.glFramebufferRenderbuffer(
+            GLES30.GL_FRAMEBUFFER,
+            GLES30.GL_COLOR_ATTACHMENT0,
+            GLES30.GL_RENDERBUFFER,
+            resolveColor
+        )
+
+        val maxSamples = IntArray(1)
+        GLES30.glGetIntegerv(GLES30.GL_MAX_SAMPLES, maxSamples, 0)
+        val samples = minOf(4, maxSamples[0].coerceAtLeast(0))
+        if (samples > 1) {
+            GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, msaaColor)
+            GLES30.glRenderbufferStorageMultisample(GLES30.GL_RENDERBUFFER, samples, GLES30.GL_RGBA8, w, h)
+            GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, depth)
+            GLES30.glRenderbufferStorageMultisample(
+                GLES30.GL_RENDERBUFFER,
+                samples,
+                GLES30.GL_DEPTH_COMPONENT24,
+                w,
+                h
+            )
+            GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, msaaFbo)
+            GLES30.glFramebufferRenderbuffer(
+                GLES30.GL_FRAMEBUFFER,
+                GLES30.GL_COLOR_ATTACHMENT0,
+                GLES30.GL_RENDERBUFFER,
+                msaaColor
+            )
+            GLES30.glFramebufferRenderbuffer(
+                GLES30.GL_FRAMEBUFFER,
+                GLES30.GL_DEPTH_ATTACHMENT,
+                GLES30.GL_RENDERBUFFER,
+                depth
+            )
+            val msaaStatus = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+            if (msaaStatus == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                return ExportTarget(msaaFbo, resolveFbo, resolveColor, msaaColor, depth, true)
             }
         }
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-        val callback = onCaptured
-        if (callback != null) {
-            Handler(Looper.getMainLooper()).post { callback(bitmap) }
+
+        GLES30.glBindRenderbuffer(GLES30.GL_RENDERBUFFER, depth)
+        GLES30.glRenderbufferStorage(GLES30.GL_RENDERBUFFER, GLES30.GL_DEPTH_COMPONENT24, w, h)
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, resolveFbo)
+        GLES30.glFramebufferRenderbuffer(
+            GLES30.GL_FRAMEBUFFER,
+            GLES30.GL_DEPTH_ATTACHMENT,
+            GLES30.GL_RENDERBUFFER,
+            depth
+        )
+        val status = GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER)
+        if (status == GLES30.GL_FRAMEBUFFER_COMPLETE) {
+            return ExportTarget(resolveFbo, resolveFbo, resolveColor, resolveColor, depth, false)
         }
+        GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
+        GLES30.glDeleteFramebuffers(2, fbos, 0)
+        GLES30.glDeleteRenderbuffers(3, rbs, 0)
+        return null
+    }
+
+    private fun releaseExportTarget(target: ExportTarget) {
+        if (target.fbo == target.resolveFbo) {
+            GLES30.glDeleteFramebuffers(1, intArrayOf(target.fbo), 0)
+        } else {
+            GLES30.glDeleteFramebuffers(2, intArrayOf(target.fbo, target.resolveFbo), 0)
+        }
+        if (target.color == target.resolveColor) {
+            GLES30.glDeleteRenderbuffers(2, intArrayOf(target.resolveColor, target.depth), 0)
+        } else {
+            GLES30.glDeleteRenderbuffers(3, intArrayOf(target.resolveColor, target.color, target.depth), 0)
+        }
+    }
+
+    private fun finishExport(bitmap: Bitmap?, error: String?) {
+        val callback = onExportFinished ?: return
+        Handler(Looper.getMainLooper()).post { callback(bitmap, error) }
     }
 
     // ---- Geometry upload ---------------------------------------------------

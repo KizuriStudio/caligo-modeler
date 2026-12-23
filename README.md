@@ -8,6 +8,8 @@ A versão estável é publicada no canal oficial de releases da Kizuri Studio:
 
 https://github.com/KizuriStudio/releases/releases/latest
 
+O manifesto usado pelo atualizador fica em `caligo-modeler/latest.json` no mesmo repositório, separado por aplicativo.
+
 Requisitos: Android 8.0 (API 26) ou superior com OpenGL ES 3.2. O aplicativo abre em modo paisagem.
 
 Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas para o navegador ou gerenciador de arquivos usado no download. Quem vem das builds de desenvolvimento precisa desinstalar a versão de teste antes de instalar a estável, porque a assinatura de produção é diferente. Depois de instalada a versão estável, as atualizações podem ser baixadas e instaladas pelo próprio aplicativo em Ajuda > Atualizações.
@@ -25,11 +27,12 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Barra de status inferior com dica da ferramenta e estatísticas da malha.
 - Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
 
-## Recursos da versão 1.0
+## Recursos da versão 1.0.1
 
 - Manual completo integrado em Ajuda > Manual completo, com 14 capítulos para iniciantes: primeiros passos, tela, câmera, seleção, transformação, modelagem, modificadores, cores e materiais, luzes e câmera, importar e exportar, projetos e autosave, atualizações, mouse e caneta, tutorial do primeiro modelo passo a passo e solução de problemas.
-- Atualizações pelo próprio aplicativo: verifica o canal oficial de releases da Kizuri Studio ao abrir e em Ajuda > Atualizações, mostra as novidades, baixa o APK com verificação SHA-256, pede a permissão de instalar aplicativos desconhecidos quando necessário e abre o instalador do Android via FileProvider. Projetos salvos e autosave são mantidos.
-- Versão estável 1.0.0 assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases`. O workflow de release compila, confere a assinatura com apksigner e publica o artefato.
+- Exportar PNG limpo: renderização fora da tela, sem grade, gizmo, marcadores de luz, contornos de seleção ou pontos de edição. Opções de tamanho tela, 2x e 4K, fundo escuro ou transparente, vista atual ou câmera da cena, com antialiasing MSAA quando o aparelho suporta.
+- Atualizações pelo próprio aplicativo: consulta o manifesto `caligo-modeler/latest.json` do canal oficial da Kizuri Studio ao abrir e em Ajuda > Atualizações, baixa o APK com verificação SHA-256, confere pacote e assinatura de produção, pede a permissão de instalar aplicativos desconhecidos quando necessário e abre o instalador do Android via FileProvider. Projetos salvos e autosave são mantidos.
+- Versão estável 1.0.1 assinada com chave de produção própria, separada da chave de desenvolvimento, e distribuída pelo repositório central `KizuriStudio/releases` com manifesto separado por aplicativo. O workflow de release compila, confere a assinatura com apksigner e publica o artefato.
 - Animação de abertura própria do Caligo Modeler: grade em perspectiva, cubo wireframe montado aresta por aresta com vértices, anéis de gizmo e assinatura Kizuri Studio. Toca em toda abertura do aplicativo, não pode ser pulada por toque ou botão voltar e respeita a escala de animação do sistema (0 mostra o quadro final por um instante).
 - Importação de modelos em segundo plano com aviso de progresso em tela cheia, sem congelar a interface.
 - Limites seguros de importação: arquivos até 384 MB, malhas até 2 milhões de vértices e 1,5 milhão de triângulos. Acima disso o aplicativo explica o motivo e mantém a cena atual, sem fechar.
@@ -49,7 +52,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Importação OBJ, STL, GLB e GLTF com ajuste automático: o modelo é centralizado, apoiado na grade e redimensionado para caber em cerca de 2 unidades. GLB e GLTF preservam hierarquia de nós e materiais PBR.
 - Cena com até 8 luzes dinâmicas: luz de ponto, luz do sol e spotlight, com cor, intensidade, alcance, abertura do facho, posição, direção e visibilidade. Marcadores de luz e câmera aparecem no viewport.
 - Câmera da cena: salve a vista atual como câmera, volte para ela quando quiser e ajuste abertura, distância e ângulos.
-- Exportação de PNG do viewport para Downloads/CaligoModeler, sem o gizmo.
+- Exportação de PNG renderizado para Downloads/CaligoModeler, sem elementos de interface e com fundo opcional transparente.
 - Suporte a mouse e caneta: roda para zoom, botão direito para orbitar e botão do meio para deslocar.
 - Histórico de desfazer e refazer com vários passos no menu Editar e menu de contexto ao tocar e segurar um objeto na lista Cena.
 - Autosave e recuperação de sessão: alterações não salvas são gravadas após 1,5 s de pausa e recuperadas na próxima abertura; o título mostra um marcador quando há alterações pendentes.
