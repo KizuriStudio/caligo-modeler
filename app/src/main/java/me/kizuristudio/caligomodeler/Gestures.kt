@@ -15,12 +15,10 @@ data class MarqueeRect(val x0: Float, val y0: Float, val x1: Float, val y1: Floa
 }
 
 /**
- * Touch grammar of the viewport:
- * - Select tool: tap picks, drag orbits, two fingers pan and pinch zoom.
- * - Marquee armed: drag draws a selection box instead of orbiting.
- * - Loop cut armed: tap on an edge inserts a loop.
- * - Transform tools: drag on the gizmo axis locks that axis, elsewhere uses the selected axis chip.
- * - Transform tools: two fingers orbit and pinch zoom.
+ * Viewport input, desktop style:
+ * - Dragging on a gizmo handle transforms along that handle. Dragging anywhere else orbits.
+ * - Two fingers pan and pinch zoom, in every tool.
+ * - Select tool: tap picks. Marquee armed: drag selects a box. Loop cut armed: tap on an edge.
  */
 suspend fun PointerInputScope.editorGestures(
     vm: EditorViewModel,
@@ -43,10 +41,12 @@ suspend fun PointerInputScope.editorGestures(
 
         var pendingKind = -1
         var pendingAxis = 0
-        if (vm.tool != TOOL_SELECT && vm.canTransform()) {
+        if (vm.tool != TOOL_SELECT) {
             val hit = vm.hitGizmo(downX, downY)
-            pendingKind = vm.tool - 1
-            pendingAxis = if (hit >= 0) hit else vm.axis
+            if (hit >= 0) {
+                pendingKind = vm.tool - 1
+                pendingAxis = hit
+            }
         }
 
         while (true) {
@@ -85,9 +85,7 @@ suspend fun PointerInputScope.editorGestures(
                 if (prevCentroid != null && prevSpan > 1f) {
                     val dx = centroid.x - prevCentroid.x
                     val dy = centroid.y - prevCentroid.y
-                    if (dx != 0f || dy != 0f) {
-                        if (vm.tool == TOOL_SELECT) vm.pan(dx, dy) else vm.orbit(dx, dy)
-                    }
+                    if (dx != 0f || dy != 0f) vm.pan(dx, dy)
                     if (span > 1f) {
                         val factor = span / prevSpan
                         if (abs(factor - 1f) > 0.0005f) vm.zoom(factor)

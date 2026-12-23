@@ -1,0 +1,1077 @@
+package me.kizuristudio.caligomodeler
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+val OBJECT_PALETTE = listOf(
+    "#CCCCCC", "#9A9A9A", "#5C5C5C", "#2E2E2E", "#FF8C1A", "#4772B3",
+    "#8CD627", "#45B08C", "#E9C46A", "#E05252", "#9B6BCC", "#F2EBDD"
+)
+
+enum class PropTab { OBJECT, MODIFIERS, FILE }
+
+// ---- Outliner --------------------------------------------------------------
+
+@Composable
+fun OutlinerPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
+    var addMenu by remember { mutableStateOf(false) }
+    Column(modifier = modifier.background(Kz.Panel)) {
+        PanelHeader(title = "Cena") {
+            Box {
+                IconButton(
+                    kind = KIconKind.Plus,
+                    onClick = { addMenu = true },
+                    boxSize = 22,
+                    iconSize = 13,
+                    label = "Adicionar primitiva"
+                )
+                DropdownMenu(
+                    expanded = addMenu,
+                    onDismissRequest = { addMenu = false },
+                    modifier = Modifier.background(Kz.Panel)
+                ) {
+                    PRIMITIVE_NAMES.forEachIndexed { type, name ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = name,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Kz.Paper
+                                )
+                            },
+                            onClick = {
+                                addMenu = false
+                                vm.addPrimitive(type)
+                            },
+                            modifier = Modifier.height(30.dp)
+                        )
+                    }
+                }
+            }
+        }
+        HDivider(color = Kz.Border)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 2.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(24.dp)
+                    .background(Kz.InkLift)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                KIcon(kind = KIconKind.Chevron, tint = Kz.Muted, size = 12)
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "Coleção",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Kz.PaperDim
+                )
+            }
+            if (vm.scene.objects.isEmpty()) {
+                Text(
+                    text = "Cena vazia. Use o + para adicionar uma primitiva.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kz.Muted,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                )
+            }
+            vm.scene.objects.forEachIndexed { index, obj ->
+                OutlinerRow(vm, index, obj)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OutlinerRow(vm: EditorViewModel, index: Int, obj: ObjectUi) {
+    val active = vm.scene.active == index
+    val dot = Color(android.graphics.Color.parseColor(obj.colorHex))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .background(if (active) Kz.Blue.copy(alpha = 0.62f) else Color.Transparent)
+            .clickable { vm.selectObject(index) }
+            .padding(start = 18.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .background(dot)
+                .border(1.dp, Kz.Border, FlatShape)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = obj.name,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+            color = if (obj.visible) Kz.Paper else Kz.MutedDark,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (obj.modifiers.isNotEmpty()) {
+            Text(
+                text = "${obj.modifiers.size}M",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted,
+                modifier = Modifier.padding(horizontal = 3.dp)
+            )
+        }
+        IconButton(
+            kind = if (obj.visible) KIconKind.Eye else KIconKind.EyeOff,
+            onClick = { vm.toggleVisibility(index) },
+            boxSize = 22,
+            iconSize = 13,
+            tint = if (obj.visible) Kz.PaperDim else Kz.MutedDark,
+            label = "Visibilidade"
+        )
+        IconButton(
+            kind = KIconKind.Copy,
+            onClick = { vm.duplicateObject(index) },
+            boxSize = 22,
+            iconSize = 12,
+            tint = Kz.Muted,
+            label = "Duplicar objeto"
+        )
+        IconButton(
+            kind = KIconKind.Trash,
+            onClick = { vm.deleteObject(index) },
+            boxSize = 22,
+            iconSize = 12,
+            tint = Kz.Muted,
+            label = "Apagar objeto"
+        )
+    }
+}
+
+// ---- Properties panel ------------------------------------------------------
+
+@Composable
+fun PropertiesPanel(
+    vm: EditorViewModel,
+    onImport: () -> Unit,
+    onAbout: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var tab by remember { mutableStateOf(PropTab.OBJECT) }
+    Column(modifier = modifier.background(Kz.Panel)) {
+        PanelHeader(title = "Propriedades")
+        HDivider(color = Kz.Border)
+        Row(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .width(32.dp)
+                    .background(Kz.InkLift)
+                    .padding(top = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                PropTabButton(KIconKind.Sliders, "Objeto", tab == PropTab.OBJECT) { tab = PropTab.OBJECT }
+                PropTabButton(KIconKind.Layers, "Modificadores", tab == PropTab.MODIFIERS) { tab = PropTab.MODIFIERS }
+                PropTabButton(KIconKind.Folder, "Arquivo", tab == PropTab.FILE) { tab = PropTab.FILE }
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp)
+            ) {
+                when (tab) {
+                    PropTab.OBJECT -> ObjectProperties(vm)
+                    PropTab.MODIFIERS -> ModifierProperties(vm)
+                    PropTab.FILE -> FileProperties(vm, onImport, onAbout)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PropTabButton(icon: KIconKind, label: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(FlatShape)
+            .background(if (active) Kz.Panel else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        KIcon(kind = icon, tint = if (active) Kz.Ember else Kz.Muted, size = 15)
+    }
+}
+
+@Composable
+private fun ObjectProperties(vm: EditorViewModel) {
+    val active = vm.scene.objects.getOrNull(vm.scene.active)
+    if (active == null) {
+        Text(
+            text = "Nenhum objeto selecionado. Selecione um objeto na cena ou adicione uma primitiva.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        return
+    }
+    var nameText by remember(active.name) { mutableStateOf(active.name) }
+    FieldLabel("Nome")
+    Spacer(Modifier.height(3.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        KzTextField(
+            value = nameText,
+            onValueChange = { nameText = it.take(32) },
+            modifier = Modifier.weight(1f)
+        )
+        if (nameText.trim() != active.name && nameText.isNotBlank()) {
+            Spacer(Modifier.width(4.dp))
+            IconButton(
+                kind = KIconKind.Check,
+                onClick = { vm.renameActiveObject(nameText) },
+                boxSize = 24,
+                iconSize = 13,
+                background = Kz.Blue,
+                tint = Kz.Paper,
+                label = "Aplicar nome"
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Transformação")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        ValueField("X ${formatSigned(active.pos[0])}", Modifier.weight(1f))
+        ValueField("Y ${formatSigned(active.pos[1])}", Modifier.weight(1f))
+        ValueField("Z ${formatSigned(active.pos[2])}", Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        ValueField("X ${formatDecimal(active.scale[0])}", Modifier.weight(1f))
+        ValueField("Y ${formatDecimal(active.scale[1])}", Modifier.weight(1f))
+        ValueField("Z ${formatDecimal(active.scale[2])}", Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(6.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FlatButton(
+            text = "Limpar transformação",
+            onClick = { vm.resetActiveTransform() },
+            modifier = Modifier.weight(1f)
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Cor do objeto")
+    Spacer(Modifier.height(5.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        OBJECT_PALETTE.chunked(6).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                row.forEach { hex ->
+                    ColorSwatch(
+                        hex = hex,
+                        selected = active.colorHex.equals(hex, ignoreCase = true),
+                        onClick = { vm.setObjectColor(hex) }
+                    )
+                }
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Material")
+    Spacer(Modifier.height(2.dp))
+    var rough by remember(active.name, active.roughness) { mutableFloatStateOf(active.roughness) }
+    var metal by remember(active.name, active.metalness) { mutableFloatStateOf(active.metalness) }
+    LabeledSlider(
+        label = "Rugosidade",
+        value = rough,
+        valueRange = 0f..1f,
+        display = { formatDecimal(it, 2) },
+        onValueChange = { rough = it },
+        onCommit = { vm.setMaterial(rough, metal) }
+    )
+    LabeledSlider(
+        label = "Metalicidade",
+        value = metal,
+        valueRange = 0f..1f,
+        display = { formatDecimal(it, 2) },
+        onValueChange = { metal = it },
+        onCommit = { vm.setMaterial(rough, metal) }
+    )
+
+    Spacer(Modifier.height(8.dp))
+    KzCheckbox(
+        checked = active.visible,
+        onCheckedChange = { vm.toggleVisibility(vm.scene.active) },
+        label = "Visível na cena"
+    )
+}
+
+@Composable
+private fun ModifierProperties(vm: EditorViewModel) {
+    val active = vm.scene.objects.getOrNull(vm.scene.active)
+    if (active == null) {
+        Text(
+            text = "Selecione um objeto para adicionar modificadores.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        return
+    }
+    if (active.modifiers.isEmpty()) {
+        Text(
+            text = "Nenhum modificador. Os modificadores alteram a malha sem apagar a geometria base.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(bottom = 8.dp)
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        active.modifiers.forEachIndexed { index, modifier ->
+            ModifierPanel(vm, index, modifier)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    FieldLabel("Adicionar modificador")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (type in 0..2) {
+            FlatButton(
+                text = MODIFIER_NAMES[type],
+                onClick = { vm.addModifier(type) },
+                modifier = Modifier.weight(1f),
+                icon = KIconKind.Plus
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Kz.PanelHigh, FlatShape)
+            .padding(6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = MODIFIER_NAMES.getOrElse(modifier.type) { "Modificador" },
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = if (modifier.enabled) Kz.Paper else Kz.Muted,
+                modifier = Modifier.weight(1f)
+            )
+            KzCheckbox(
+                checked = modifier.enabled,
+                onCheckedChange = { vm.setModifierEnabled(index, it) }
+            )
+            Spacer(Modifier.width(4.dp))
+            IconButton(
+                kind = KIconKind.Close,
+                onClick = { vm.removeModifier(index) },
+                boxSize = 20,
+                iconSize = 11,
+                tint = Kz.Muted,
+                label = "Remover modificador"
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        when (modifier.type) {
+            MODIFIER_MIRROR -> {
+                val mask = modifier.params[0].toInt()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FieldLabel("Eixos", Modifier.weight(1f))
+                    for (axisIndex in 0..2) {
+                        val bit = 1 shl axisIndex
+                        KzCheckbox(
+                            checked = (mask and bit) != 0,
+                            onCheckedChange = { vm.setModifierParam(index, 0, (mask xor bit).toFloat()) },
+                            label = AXIS_NAMES[axisIndex + 1]
+                        )
+                    }
+                }
+            }
+            MODIFIER_ARRAY -> {
+                val count = modifier.params[0].toInt().coerceIn(2, 64)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FieldLabel("Cópias", Modifier.weight(1f))
+                    Stepper(
+                        valueText = count.toString(),
+                        onMinus = { if (count > 2) vm.setModifierParam(index, 0, (count - 1).toFloat()) },
+                        onPlus = { if (count < 32) vm.setModifierParam(index, 0, (count + 1).toFloat()) },
+                        canMinus = count > 2,
+                        canPlus = count < 32
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                for (param in 1..3) {
+                    ModifierParamSlider(
+                        caption = "Deslocamento ${AXIS_NAMES[param]}",
+                        value = modifier.params[param],
+                        valueRange = -2f..2f,
+                        onCommit = { vm.setModifierParam(index, param, it) }
+                    )
+                }
+            }
+            MODIFIER_SUBDIVISION -> {
+                val level = modifier.params[0].toInt().coerceIn(1, 2)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FieldLabel("Nível", Modifier.weight(1f))
+                    for (option in 1..2) {
+                        FlatButton(
+                            text = option.toString(),
+                            onClick = { vm.setModifierParam(index, 0, option.toFloat()) },
+                            active = level == option,
+                            height = 24
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModifierParamSlider(
+    caption: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onCommit: (Float) -> Unit
+) {
+    var local by remember(value) { mutableFloatStateOf(value) }
+    LabeledSlider(
+        label = caption,
+        value = local,
+        valueRange = valueRange,
+        display = { formatSigned(it, 2) },
+        onValueChange = { local = it },
+        onCommit = { onCommit(local) }
+    )
+}
+
+@Composable
+private fun FileProperties(vm: EditorViewModel, onImport: () -> Unit, onAbout: () -> Unit) {
+    var nameText by remember(vm.scene.name) { mutableStateOf(vm.scene.name) }
+    var confirmNew by remember { mutableStateOf(false) }
+    var deleteCandidate by remember { mutableStateOf<ProjectInfo?>(null) }
+
+    FieldLabel("Nome do projeto")
+    Spacer(Modifier.height(3.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        KzTextField(
+            value = nameText,
+            onValueChange = { nameText = it.take(40) },
+            modifier = Modifier.weight(1f)
+        )
+        if (nameText.trim() != vm.scene.name && nameText.isNotBlank()) {
+            Spacer(Modifier.width(4.dp))
+            IconButton(
+                kind = KIconKind.Check,
+                onClick = { vm.setDocumentName(nameText) },
+                boxSize = 24,
+                iconSize = 13,
+                background = Kz.Blue,
+                tint = Kz.Paper,
+                label = "Aplicar nome"
+            )
+        }
+    }
+    Spacer(Modifier.height(6.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Salvar",
+            onClick = {
+                vm.setDocumentName(nameText)
+                vm.saveProject(false)
+            },
+            primary = true,
+            modifier = Modifier.weight(1f)
+        )
+        FlatButton(
+            text = "Salvar como",
+            onClick = {
+                vm.setDocumentName(nameText)
+                vm.saveProject(true)
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Novo projeto",
+            onClick = { confirmNew = true },
+            modifier = Modifier.weight(1f)
+        )
+        FlatButton(
+            text = "Importar OBJ/STL",
+            onClick = onImport,
+            modifier = Modifier.weight(1f)
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Exportar modelo")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(
+            EXPORT_OBJ to "OBJ",
+            EXPORT_STL to "STL",
+            EXPORT_GLB to "GLB"
+        ).forEach { (format, label) ->
+            FlatButton(
+                text = label,
+                onClick = { vm.exportModel(format) },
+                modifier = Modifier.weight(1f),
+                active = true
+            )
+        }
+    }
+    Spacer(Modifier.height(3.dp))
+    Text(
+        text = "Exporta para Downloads/CaligoModeler.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Projetos salvos (${vm.projects.size})")
+    Spacer(Modifier.height(4.dp))
+    if (vm.projects.isEmpty()) {
+        Text(
+            text = "Nenhum projeto salvo. Use Salvar para guardar no aparelho.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 2.dp)
+        )
+    }
+    val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("pt", "BR")) }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        vm.projects.forEach { info ->
+            val isCurrent = vm.currentFile == info.fileName
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isCurrent) Kz.PanelHigher else Kz.PanelHigh, FlatShape)
+                    .clickable { vm.openProject(info) }
+                    .padding(start = 6.dp, end = 2.dp, top = 3.dp, bottom = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = info.title,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Paper,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = dateFormat.format(Date(info.modified)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Kz.Muted
+                    )
+                }
+                IconButton(
+                    kind = KIconKind.Trash,
+                    onClick = { deleteCandidate = info },
+                    boxSize = 22,
+                    iconSize = 12,
+                    tint = Kz.Muted,
+                    label = "Apagar projeto"
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FlatButton(
+        text = "Sobre o Caligo Modeler",
+        onClick = onAbout,
+        icon = KIconKind.Info,
+        modifier = Modifier.fillMaxWidth()
+    )
+    Spacer(Modifier.height(6.dp))
+
+    if (confirmNew) {
+        KzAlert(
+            title = "Novo projeto",
+            text = "O projeto atual será fechado e as alterações não salvas serão perdidas. Continuar?",
+            confirmLabel = "Criar novo",
+            onConfirm = {
+                confirmNew = false
+                vm.newDocument()
+            },
+            onDismiss = { confirmNew = false }
+        )
+    }
+    deleteCandidate?.let { info ->
+        KzAlert(
+            title = "Remover projeto",
+            text = "Apagar \"${info.title}\" do aparelho? Essa ação não pode ser desfeita.",
+            confirmLabel = "Remover",
+            danger = true,
+            onConfirm = {
+                vm.deleteProject(info)
+                deleteCandidate = null
+            },
+            onDismiss = { deleteCandidate = null }
+        )
+    }
+}
+
+// ---- Dialogs ---------------------------------------------------------------
+
+@Composable
+fun KzAlert(
+    title: String,
+    text: String,
+    confirmLabel: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    danger: Boolean = false
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(320.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Kz.PaperDim,
+                    modifier = Modifier.padding(12.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FlatButton(text = "Cancelar", onClick = onDismiss)
+                    Spacer(Modifier.width(6.dp))
+                    FlatButton(
+                        text = confirmLabel,
+                        onClick = onConfirm,
+                        primary = !danger,
+                        danger = danger
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ValueParamDialog(
+    title: String,
+    description: String,
+    label: String,
+    initial: Float,
+    range: ClosedFloatingPointRange<Float>,
+    confirmLabel: String = "Aplicar",
+    onConfirm: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var value by remember { mutableFloatStateOf(initial.coerceIn(range.start, range.endInclusive)) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(320.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(description, style = MaterialTheme.typography.bodySmall, color = Kz.Muted)
+                    Spacer(Modifier.height(10.dp))
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(Kz.Input, FlatShape)
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = formatDecimal(value, 2),
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontFamily = PlexMono,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 18.sp
+                                ),
+                                color = Kz.Paper
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Kz.Muted,
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    KzSlider(
+                        value = value,
+                        valueRange = range,
+                        onValueChange = { value = it },
+                        onValueChangeFinished = {},
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(formatDecimal(range.start, 2), style = MaterialTheme.typography.labelSmall, color = Kz.Muted)
+                        Text(formatDecimal(range.endInclusive, 2), style = MaterialTheme.typography.labelSmall, color = Kz.Muted)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = onDismiss)
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(text = confirmLabel, onClick = { onConfirm(value) }, primary = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun KeypadDialog(
+    title: String,
+    subtitle: String,
+    allowNegative: Boolean = true,
+    allowDecimal: Boolean = true,
+    range: ClosedFloatingPointRange<Float>? = null,
+    confirmLabel: String = "Aplicar",
+    onConfirm: (Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var buffer by remember { mutableStateOf("0") }
+    fun press(key: String) {
+        when (key) {
+            "C" -> buffer = "0"
+            "DEL" -> buffer = if (buffer.length <= 1 || (buffer.length == 2 && buffer.startsWith("-"))) "0" else buffer.dropLast(1)
+            "+/-" -> {
+                if (!allowNegative) return
+                buffer = when {
+                    buffer.startsWith("-") -> buffer.removePrefix("-")
+                    buffer == "0" || buffer == "0." -> buffer
+                    else -> "-$buffer"
+                }
+            }
+            "." -> {
+                if (allowDecimal && !buffer.contains('.')) {
+                    buffer = if (buffer == "0") "0." else "$buffer."
+                }
+            }
+            else -> {
+                buffer = when {
+                    buffer == "0" -> key
+                    buffer == "-0" -> "-$key"
+                    buffer.replace("-", "").replace(".", "").length >= 8 -> buffer
+                    else -> buffer + key
+                }
+            }
+        }
+    }
+    val parsed = buffer.toFloatOrNull()
+    val valid = parsed != null &&
+        (allowNegative || parsed >= 0f) &&
+        (range == null || (parsed >= range.start && parsed <= range.endInclusive))
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(280.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Column {
+                        Text(title, style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                        Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Kz.Muted)
+                    }
+                }
+                HDivider()
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Kz.Input, FlatShape)
+                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = buffer,
+                            style = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = PlexMono,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 20.sp
+                            ),
+                            color = if (valid) Kz.Paper else Kz.Danger,
+                            maxLines = 1
+                        )
+                    }
+                    if (range != null) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = "Intervalo: ${formatDecimal(range.start, 2)} a ${formatDecimal(range.endInclusive, 2)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Kz.Muted
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    val rows = listOf(
+                        listOf("7", "8", "9", "C"),
+                        listOf("4", "5", "6", "DEL"),
+                        listOf("1", "2", "3", ".")
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        rows.forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                row.forEach { key ->
+                                    KeypadKey(
+                                        label = key,
+                                        modifier = Modifier.weight(1f),
+                                        enabled = when (key) {
+                                            "." -> allowDecimal
+                                            "DEL" -> buffer != "0"
+                                            else -> true
+                                        }
+                                    ) { press(key) }
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            KeypadKey(label = "0", modifier = Modifier.weight(2f)) { press("0") }
+                            KeypadKey(
+                                label = "+/-",
+                                modifier = Modifier.weight(2f),
+                                enabled = allowNegative
+                            ) { press("+/-") }
+                        }
+                    }
+                    if (!valid) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = when {
+                                parsed == null -> "Digite um número válido."
+                                !allowNegative && parsed < 0f -> "Use um valor maior que zero."
+                                else -> "Valor fora do intervalo permitido."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Kz.Danger
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = onDismiss)
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(
+                            text = confirmLabel,
+                            onClick = { if (valid && parsed != null) onConfirm(parsed) },
+                            enabled = valid,
+                            primary = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeypadKey(
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val isSymbol = label == "C" || label == "DEL" || label == "+/-" || label == "."
+    Box(
+        modifier = modifier
+            .height(40.dp)
+            .clip(FlatShape)
+            .background(if (enabled) Kz.PanelHigh else Kz.Panel)
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            style = if (isSymbol) {
+                MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                MaterialTheme.typography.bodyLarge.copy(
+                    fontFamily = PlexMono,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 15.sp
+                )
+            },
+            color = when {
+                !enabled -> Kz.MutedDark
+                label == "C" || label == "DEL" -> Kz.Ember
+                else -> Kz.Paper
+            },
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+fun AboutDialog(onDismiss: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(420.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text("Sobre o Caligo Modeler", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(
+                    modifier = Modifier
+                        .padding(14.dp)
+                        .heightIn(max = 300.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "Caligo Modeler 0.2.0-dev",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Kz.Paper
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "Kizuri Studio",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Kz.Ember
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Modelador 3D poligonal para Android, em modo paisagem. Núcleo de malha em C++ com renderização OpenGL ES 3.2, edição por objeto, vértice, aresta e face, extrusão, bisel, loop cut, modificadores não destrutivos e exportação OBJ, STL e GLB.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.PaperDim
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Fontes: Bricolage Grotesque e IBM Plex Mono, sob SIL Open Font License 1.1. Os textos completos das licenças acompanham o aplicativo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.PaperDim
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Software proprietário da Kizuri Studio. Site: kizuri-studio.me. O aplicativo não coleta dados pessoais e funciona sem conexão.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.PaperDim
+                    )
+                }
+                HDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FlatButton(text = "Fechar", onClick = onDismiss)
+                }
+            }
+        }
+    }
+}

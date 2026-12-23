@@ -1,109 +1,361 @@
 package me.kizuristudio.caligomodeler
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+val FlatShape = RoundedCornerShape(2.dp)
+
 @Composable
-fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+fun PanelHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(24.dp)
+            .background(Kz.InkLift)
+            .padding(start = 8.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = Kz.PaperDim,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (trailing != null) trailing()
+    }
+}
+
+@Composable
+fun FieldLabel(text: String, modifier: Modifier = Modifier) {
     Text(
-        text = text.uppercase(),
+        text = text,
         style = MaterialTheme.typography.labelSmall,
         color = Kz.Muted,
+        maxLines = 1,
         modifier = modifier
     )
 }
 
 @Composable
-fun KzDivider(modifier: Modifier = Modifier) {
+fun VDivider(modifier: Modifier = Modifier, color: Color = Kz.Border) {
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .width(1.dp)
+            .background(color)
+    )
+}
+
+@Composable
+fun HDivider(modifier: Modifier = Modifier, color: Color = Kz.Border) {
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(Kz.Border)
+            .background(color)
     )
 }
 
 @Composable
-fun IconTap(
+fun IconButton(
     kind: KIconKind,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tint: Color = Kz.Paper,
-    background: Color = Kz.PanelHigh,
-    borderColor: Color = Kz.Border,
-    iconSize: Int = 18,
-    boxSize: Int = 38
+    tint: Color = Kz.PaperDim,
+    active: Boolean = false,
+    boxSize: Int = 28,
+    iconSize: Int = 16,
+    background: Color = Color.Transparent,
+    label: String? = null
 ) {
-    val shape = RoundedCornerShape(10.dp)
+    val bg = when {
+        !enabled -> Color.Transparent
+        active -> Kz.Blue
+        else -> background
+    }
     Box(
         modifier = modifier
             .size(boxSize.dp)
-            .clip(shape)
-            .background(if (enabled) background else Kz.Panel)
-            .border(1.dp, if (enabled) borderColor else Kz.Border.copy(alpha = 0.5f), shape)
+            .clip(FlatShape)
+            .background(bg)
+            .then(
+                if (label != null) {
+                    Modifier.semantics { contentDescription = label }
+                } else {
+                    Modifier
+                }
+            )
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         KIcon(
             kind = kind,
-            tint = if (enabled) tint else Kz.MutedDark,
+            tint = when {
+                !enabled -> Kz.MutedDark
+                active -> Kz.Paper
+                else -> tint
+            },
             size = iconSize
         )
     }
 }
 
 @Composable
-fun KzToggle(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+fun ToolButton(
+    kind: KIconKind,
+    label: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: Int = 34
 ) {
-    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
-            .size(width = 40.dp, height = 22.dp)
-            .clip(shape)
-            .background(if (checked) Kz.Ember else Kz.PanelHigher)
-            .border(1.dp, if (checked) Kz.Ember else Kz.BorderStrong, shape)
-            .clickable { onCheckedChange(!checked) },
-        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
+            .size(size.dp)
+            .clip(FlatShape)
+            .background(
+                when {
+                    !enabled -> Kz.Panel
+                    active -> Kz.Blue
+                    else -> Kz.PanelHigh
+                }
+            )
+            .semantics { contentDescription = label }
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        KIcon(
+            kind = kind,
+            tint = when {
+                !enabled -> Kz.MutedDark
+                active -> Kz.Paper
+                else -> Kz.PaperDim
+            },
+            size = 18
+        )
+    }
+}
+
+@Composable
+fun FlatButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    primary: Boolean = false,
+    active: Boolean = false,
+    danger: Boolean = false,
+    height: Int = 26,
+    icon: KIconKind? = null
+) {
+    val bg = when {
+        !enabled -> Kz.Panel
+        primary -> Kz.Blue
+        active -> Kz.Blue
+        else -> Kz.PanelHigh
+    }
+    val fg = when {
+        !enabled -> Kz.MutedDark
+        danger -> Kz.Danger
+        primary || active -> Kz.Paper
+        else -> Kz.PaperDim
+    }
+    Row(
+        modifier = modifier
+            .height(height.dp)
+            .clip(FlatShape)
+            .background(bg)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (icon != null) {
+            KIcon(kind = icon, tint = fg, size = 13)
+            Spacer(Modifier.width(5.dp))
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun MenuTextButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    active: Boolean = false
+) {
+    Box(
+        modifier = modifier
+            .height(24.dp)
+            .clip(FlatShape)
+            .background(if (active) Kz.Blue else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = if (active) Kz.Paper else Kz.PaperDim,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+fun KzTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    mono: Boolean = false
+) {
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        singleLine = true,
+        textStyle = TextStyle(
+            fontFamily = if (mono) PlexMono else Bricolage,
+            fontWeight = FontWeight.Normal,
+            fontSize = if (mono) 11.sp else 12.sp,
+            color = Kz.Paper
+        ),
+        cursorBrush = SolidColor(Kz.Ember),
+        decorationBox = { inner ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Kz.Input, FlatShape)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                }
+                inner()
+            }
+        }
+    )
+}
+
+@Composable
+fun ValueField(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .background(Kz.Input, FlatShape)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = text,
+            style = TextStyle(
+                fontFamily = PlexMono,
+                fontWeight = FontWeight.Normal,
+                fontSize = 10.5.sp,
+                color = Kz.PaperDim
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun KzCheckbox(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String? = null
+) {
+    Row(
+        modifier = modifier
+            .clip(FlatShape)
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .padding(horizontal = 3.dp)
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(if (checked) Kz.Ink else Kz.Muted)
-        )
+                .size(14.dp)
+                .clip(FlatShape)
+                .background(if (checked) Kz.Blue else Kz.PanelHigh)
+                .border(1.dp, if (checked) Kz.BlueHigh else Kz.BorderStrong, FlatShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (checked) {
+                KIcon(kind = KIconKind.Check, tint = Kz.Paper, size = 10, stroke = 2.6f)
+            }
+        }
+        if (label != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = Kz.PaperDim,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -115,60 +367,55 @@ fun KzSlider(
     onValueChangeFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Slider(
-        value = value.coerceIn(valueRange.start, valueRange.endInclusive),
-        onValueChange = onValueChange,
-        onValueChangeFinished = onValueChangeFinished,
-        valueRange = valueRange,
-        modifier = modifier,
-        colors = SliderDefaults.colors(
-            thumbColor = Kz.Ember,
-            activeTrackColor = Kz.Ember,
-            inactiveTrackColor = Kz.PanelHigher,
-            activeTickColor = Color.Transparent,
-            inactiveTickColor = Color.Transparent
-        )
-    )
-}
-
-@Composable
-fun Stepper(
-    valueText: String,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit,
-    modifier: Modifier = Modifier,
-    canMinus: Boolean = true,
-    canPlus: Boolean = true,
-    widthValue: Int = 44
-) {
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    var widthPx by remember { mutableIntStateOf(1) }
+    fun update(x: Float) {
+        val t = (x / widthPx.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        onValueChange(valueRange.start + (valueRange.endInclusive - valueRange.start) * t)
+    }
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(22.dp)
+            .onSizeChanged { widthPx = it.width.coerceAtLeast(1) }
+            .pointerInput(valueRange) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    update(down.position.x)
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull() ?: break
+                        if (!change.pressed) break
+                        update(change.position.x)
+                        change.consume()
+                    }
+                    onValueChangeFinished()
+                }
+            }
     ) {
-        IconTap(
-            kind = KIconKind.Minus,
-            onClick = onMinus,
-            enabled = canMinus,
-            boxSize = 32,
-            iconSize = 14,
-            background = Kz.PanelHigh
+        val t = ((value - valueRange.start) / (valueRange.endInclusive - valueRange.start)).coerceIn(0f, 1f)
+        val cy = size.height * 0.5f
+        val trackH = 4.dp.toPx()
+        val trackLeft = 4.dp.toPx()
+        val trackRight = size.width - 4.dp.toPx()
+        val trackW = (trackRight - trackLeft).coerceAtLeast(1f)
+        drawRect(
+            color = Kz.Input,
+            topLeft = Offset(trackLeft, cy - trackH * 0.5f),
+            size = Size(trackW, trackH)
         )
-        Text(
-            text = valueText,
-            style = MaterialTheme.typography.labelLarge,
+        val fillW = trackW * t
+        drawRect(
+            color = Kz.Blue,
+            topLeft = Offset(trackLeft, cy - trackH * 0.5f),
+            size = Size(fillW, trackH)
+        )
+        val thumbX = trackLeft + fillW
+        val thumbHalf = 5.dp.toPx()
+        drawRect(
             color = Kz.Paper,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.width(widthValue.dp)
-        )
-        IconTap(
-            kind = KIconKind.Plus,
-            onClick = onPlus,
-            enabled = canPlus,
-            boxSize = 32,
-            iconSize = 14,
-            background = Kz.PanelHigh
+            topLeft = Offset(thumbX - thumbHalf, cy - thumbHalf),
+            size = Size(thumbHalf * 2f, thumbHalf * 2f)
         )
     }
 }
@@ -183,172 +430,139 @@ fun LabeledSlider(
     onCommit: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = Kz.PaperDim
-            )
-            Text(
-                text = display(value),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = Kz.Ember
-            )
-        }
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            maxLines = 1,
+            modifier = Modifier.width(72.dp)
+        )
         KzSlider(
             value = value,
             valueRange = valueRange,
             onValueChange = onValueChange,
             onValueChangeFinished = onCommit,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier.weight(1f)
         )
-    }
-}
-
-@Composable
-fun KzButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    primary: Boolean = false,
-    enabled: Boolean = true,
-    icon: KIconKind? = null,
-    danger: Boolean = false
-) {
-    val shape = RoundedCornerShape(10.dp)
-    val background = when {
-        !enabled -> Kz.Panel
-        primary -> Kz.Ember
-        else -> Kz.PanelHigh
-    }
-    val content = when {
-        !enabled -> Kz.MutedDark
-        primary -> Kz.Ink
-        danger -> Kz.Danger
-        else -> Kz.Paper
-    }
-    val border = when {
-        primary && enabled -> Kz.Ember
-        else -> Kz.Border
-    }
-    Row(
-        modifier = modifier
-            .clip(shape)
-            .background(background)
-            .border(1.dp, border, shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        if (icon != null) {
-            KIcon(kind = icon, tint = content, size = 16)
-            Spacer(Modifier.width(8.dp))
-        }
+        Spacer(Modifier.width(6.dp))
         Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            color = content,
+            text = display(value),
+            style = TextStyle(
+                fontFamily = PlexMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 10.5.sp,
+                color = Kz.PaperDim
+            ),
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            modifier = Modifier.width(34.dp)
         )
     }
 }
 
 @Composable
-fun ChipButton(
-    text: String,
-    selected: Boolean,
-    onClick: () -> Unit,
+fun Stepper(
+    valueText: String,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    leading: (@Composable () -> Unit)? = null
+    canMinus: Boolean = true,
+    canPlus: Boolean = true
 ) {
-    val shape = RoundedCornerShape(50)
-    val border = when {
-        selected -> Kz.Ember
-        else -> Kz.Border
-    }
-    val background = when {
-        selected -> Kz.Ember.copy(alpha = 0.16f)
-        !enabled -> Kz.Panel
-        else -> Kz.PanelHigh
-    }
-    val contentColor = when {
-        selected -> Kz.Ember
-        enabled -> Kz.PaperDim
-        else -> Kz.MutedDark
-    }
     Row(
-        modifier = modifier
-            .clip(shape)
-            .background(background)
-            .border(1.dp, border, shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
+        modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(6.dp))
-        }
+        IconButton(
+            kind = KIconKind.Minus,
+            onClick = onMinus,
+            enabled = canMinus,
+            boxSize = 24,
+            iconSize = 11,
+            background = Kz.PanelHigh,
+            label = "Diminuir"
+        )
         Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = contentColor,
-            maxLines = 1
+            text = valueText,
+            style = TextStyle(
+                fontFamily = PlexMono,
+                fontWeight = FontWeight.Medium,
+                fontSize = 11.sp,
+                color = Kz.Paper
+            ),
+            modifier = Modifier.width(24.dp),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+        )
+        IconButton(
+            kind = KIconKind.Plus,
+            onClick = onPlus,
+            enabled = canPlus,
+            boxSize = 24,
+            iconSize = 11,
+            background = Kz.PanelHigh,
+            label = "Aumentar"
         )
     }
 }
 
 @Composable
-fun SheetHeader(title: String, subtitle: String?, onClose: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = Kz.Paper
-            )
-            if (subtitle != null) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Kz.Muted
-                )
-            }
-        }
-        IconTap(kind = KIconKind.Close, onClick = onClose, boxSize = 34, iconSize = 16)
-    }
-}
-
-@Composable
-fun ColorSwatch(hex: String, selected: Boolean, onClick: () -> Unit) {
+fun ColorSwatch(hex: String, selected: Boolean, onClick: () -> Unit, size: Int = 22) {
     val color = Color(android.graphics.Color.parseColor(hex))
-    val shape = RoundedCornerShape(9.dp)
     Box(
         modifier = Modifier
-            .size(34.dp)
-            .clip(shape)
+            .size(size.dp)
+            .clip(FlatShape)
             .background(color)
-            .border(
-                width = if (selected) 2.5.dp else 1.dp,
-                color = if (selected) Kz.Ember else Kz.BorderStrong,
-                shape = shape
-            )
+            .border(if (selected) 2.dp else 1.dp, if (selected) Kz.Ember else Kz.Border, FlatShape)
             .clickable(onClick = onClick)
     )
+}
+
+@Composable
+fun MenuRow(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    hint: String? = null,
+    danger: Boolean = false
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(30.dp)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = when {
+                !enabled -> Kz.MutedDark
+                danger -> Kz.Danger
+                else -> Kz.Paper
+            },
+            maxLines = 1,
+            modifier = Modifier.weight(1f)
+        )
+        if (hint != null) {
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = hint,
+                style = TextStyle(
+                    fontFamily = PlexMono,
+                    fontSize = 9.5.sp,
+                    color = Kz.MutedDark
+                ),
+                maxLines = 1
+            )
+        }
+    }
 }
 
 fun formatDecimal(value: Float, decimals: Int = 2): String {
@@ -362,4 +576,6 @@ fun formatSigned(value: Float, decimals: Int = 2): String {
     return if (value < -0.0005f) "-$text" else text
 }
 
-val KzPanelBorder = BorderStroke(1.dp, Kz.Border)
+@Suppress("unused")
+@Composable
+fun SpacerWidth(width: Dp) = Spacer(Modifier.width(width))

@@ -18,10 +18,13 @@ class CaligoRenderer(
     private val onSurfaceResized: (Int, Int) -> Unit
 ) : GLSurfaceView.Renderer {
 
+    private var bgProgram = 0
     private var surfaceProgram = 0
     private var lineProgram = 0
     private var pointProgram = 0
 
+    private var uBgTop = 0
+    private var uBgBottom = 0
     private var uSurfaceViewProj = 0
     private var uSurfaceCamPos = 0
     private var uLineViewProj = 0
@@ -43,10 +46,31 @@ class CaligoRenderer(
     private var viewportWidth = 1
     private var viewportHeight = 1
 
-    private val gizmoScratch = FloatArray(8192)
+    private val gizmoScratch = FloatArray(48000)
     private var gizmoCount = 0
 
     companion object {
+        private const val BG_VERTEX_SHADER = """#version 300 es
+out vec2 vUv;
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  vUv = p;
+  gl_Position = vec4(p * 2.0 - 1.0, 0.999, 1.0);
+}
+"""
+
+        private const val BG_FRAGMENT_SHADER = """#version 300 es
+precision highp float;
+in vec2 vUv;
+uniform vec3 uTop;
+uniform vec3 uBottom;
+out vec4 fragColor;
+void main() {
+  float t = clamp(vUv.y, 0.0, 1.0);
+  fragColor = vec4(mix(uBottom, uTop, t), 1.0);
+}
+"""
+
         private const val SURFACE_VERTEX_SHADER = """#version 300 es
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
@@ -83,10 +107,10 @@ vec3 shade(vec3 n, vec3 v, vec3 l, vec3 lightColor, float rough, float metal, ve
   float ndl = max(dot(n, l), 0.0);
   vec3 h = normalize(v + l);
   float ndh = max(dot(n, h), 0.0);
-  float shininess = mix(200.0, 8.0, rough * rough);
-  float specStrength = mix(0.22, 1.8, metal);
-  float spec = pow(ndh, shininess) * specStrength * (1.0 - rough * 0.72);
-  vec3 diffuse = base * (1.0 - metal * 0.62);
+  float shininess = mix(180.0, 10.0, rough * rough);
+  float specStrength = mix(0.14, 1.5, metal);
+  float spec = pow(ndh, shininess) * specStrength * (1.0 - rough * 0.75);
+  vec3 diffuse = base * (1.0 - metal * 0.6);
   vec3 specColor = mix(vec3(1.0), base, metal);
   return (diffuse * ndl + specColor * spec * ndl) * lightColor;
 }
@@ -97,15 +121,15 @@ void main() {
   vec3 v = normalize(uCamPos - vPos);
   vec3 base = vColor;
   vec3 color = vec3(0.0);
-  color += shade(n, v, normalize(vec3(0.55, 0.85, 0.45)), vec3(1.06, 0.99, 0.88), vRough, vMetal, base);
-  color += shade(n, v, normalize(vec3(-0.65, 0.35, -0.55)), vec3(0.36, 0.41, 0.52), vRough, vMetal, base);
-  color += shade(n, v, normalize(vec3(-0.25, -0.65, 0.6)), vec3(0.24, 0.20, 0.17), vRough, vMetal, base);
+  color += shade(n, v, normalize(vec3(0.45, 0.82, 0.55)), vec3(0.98, 0.98, 0.98), vRough, vMetal, base);
+  color += shade(n, v, normalize(vec3(-0.70, 0.30, -0.45)), vec3(0.30, 0.32, 0.35), vRough, vMetal, base);
+  color += shade(n, v, normalize(vec3(-0.20, -0.55, 0.70)), vec3(0.16, 0.16, 0.16), vRough, vMetal, base);
   float hemi = n.y * 0.5 + 0.5;
-  vec3 ambient = mix(vec3(0.13, 0.12, 0.105), vec3(0.24, 0.225, 0.20), hemi) * base;
+  vec3 ambient = mix(vec3(0.105), vec3(0.195), hemi) * base;
   color += ambient * mix(1.0, 0.62, vMetal);
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  color += rim * vec3(0.10, 0.09, 0.08);
-  color = color / (color + vec3(0.82));
+  color += rim * vec3(0.07);
+  color = color / (color + vec3(0.86));
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
   fragColor = vec4(color, 1.0);
 }
@@ -153,24 +177,26 @@ void main() {
   vec2 c = gl_PointCoord - vec2(0.5);
   float d = length(c);
   if (d > 0.5) discard;
-  vec3 inner = mix(vec3(0.07, 0.06, 0.05), vColor.rgb, smoothstep(0.46, 0.30, d));
-  float alpha = smoothstep(0.5, 0.42, d) * vColor.a;
-  fragColor = vec4(inner, alpha);
+  vec3 col = mix(vec3(0.015), vColor.rgb, smoothstep(0.44, 0.32, d));
+  float alpha = smoothstep(0.5, 0.44, d) * vColor.a;
+  fragColor = vec4(col, alpha);
 }
 """
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
-        GLES30.glClearColor(0.098f, 0.088f, 0.074f, 1.0f)
+        GLES30.glClearColor(0.17f, 0.17f, 0.17f, 1.0f)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDisable(GLES30.GL_DITHER)
         GLES30.glDepthFunc(GLES30.GL_LEQUAL)
-        GLES30.glEnable(GLES30.GL_BLEND)
         GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
 
+        bgProgram = createProgram(BG_VERTEX_SHADER, BG_FRAGMENT_SHADER)
         surfaceProgram = createProgram(SURFACE_VERTEX_SHADER, SURFACE_FRAGMENT_SHADER)
         lineProgram = createProgram(LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER)
         pointProgram = createProgram(POINT_VERTEX_SHADER, POINT_FRAGMENT_SHADER)
+        uBgTop = GLES30.glGetUniformLocation(bgProgram, "uTop")
+        uBgBottom = GLES30.glGetUniformLocation(bgProgram, "uBottom")
         uSurfaceViewProj = GLES30.glGetUniformLocation(surfaceProgram, "uViewProj")
         uSurfaceCamPos = GLES30.glGetUniformLocation(surfaceProgram, "uCamPos")
         uLineViewProj = GLES30.glGetUniformLocation(lineProgram, "uViewProj")
@@ -218,16 +244,27 @@ void main() {
         }
 
         GLES30.glViewport(0, 0, viewportWidth, viewportHeight)
-        GLES30.glClearColor(0.098f, 0.088f, 0.074f, 1.0f)
+        GLES30.glClearColor(0.17f, 0.17f, 0.17f, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
-        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
-        GLES30.glDepthMask(true)
-        GLES30.glDisable(GLES30.GL_CULL_FACE)
 
         val viewProj = multiply(packet.proj, packet.view)
         val eye = eyeFromView(packet.view)
 
-        // Grid on the ground plane.
+        // Viewport background gradient.
+        GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDisable(GLES30.GL_BLEND)
+        GLES30.glDepthMask(false)
+        for (i in 0..4) GLES30.glDisableVertexAttribArray(i)
+        GLES30.glUseProgram(bgProgram)
+        GLES30.glUniform3f(uBgTop, 0.238f, 0.238f, 0.238f)
+        GLES30.glUniform3f(uBgBottom, 0.152f, 0.152f, 0.152f)
+        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
+
+        GLES30.glEnable(GLES30.GL_BLEND)
+        GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        GLES30.glDepthMask(true)
+
+        // Floor grid.
         if (gridVertexCount > 0) {
             GLES30.glUseProgram(lineProgram)
             GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
@@ -255,6 +292,7 @@ void main() {
 
         // Wireframe and selection overlays.
         if (lineVertexCount > 0) {
+            GLES30.glDepthMask(false)
             GLES30.glUseProgram(lineProgram)
             GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lineVbo)
@@ -264,16 +302,18 @@ void main() {
 
         // Vertex dots.
         if (pointVertexCount > 0) {
+            GLES30.glDepthMask(false)
             GLES30.glUseProgram(pointProgram)
             GLES30.glUniformMatrix4fv(uPointViewProj, 1, false, viewProj, 0)
-            GLES30.glUniform1f(uPointScale, density * 0.9f)
+            GLES30.glUniform1f(uPointScale, density * 0.55f)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, pointVbo)
             enablePointAttribs()
             GLES30.glDrawArrays(GLES30.GL_POINTS, 0, pointVertexCount)
             disableAttrib(2)
         }
+        GLES30.glDepthMask(true)
 
-        // Gizmo overlay, always on top.
+        // Gizmo on top of everything.
         buildGizmo(packet)
         if (gizmoCount > 0) {
             GLES30.glDisable(GLES30.GL_DEPTH_TEST)
@@ -287,7 +327,7 @@ void main() {
                 GLES30.GL_DYNAMIC_DRAW
             )
             enableLineAttribs()
-            GLES30.glDrawArrays(GLES30.GL_LINES, 0, gizmoCount / 7)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, gizmoCount / 7)
             GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
@@ -387,7 +427,7 @@ void main() {
     // ---- Grid --------------------------------------------------------------
 
     private fun buildGrid(): FloatArray {
-        val values = ArrayList<Float>(256 * 7)
+        val values = ArrayList<Float>(512 * 7)
         fun addLine(
             x0: Float, y0: Float, z0: Float,
             x1: Float, y1: Float, z1: Float,
@@ -398,158 +438,194 @@ void main() {
             values.add(x1); values.add(y1); values.add(z1)
             values.add(r); values.add(g); values.add(b); values.add(a)
         }
-        val extent = 12
+        val extent = 16
         for (i in -extent..extent) {
             if (i == 0) continue
             val major = i % 5 == 0
-            val alpha = if (major) 0.15f else 0.06f
-            val r = if (major) 0.86f else 0.70f
-            val g = if (major) 0.80f else 0.66f
-            val b = if (major) 0.70f else 0.58f
-            addLine(i.toFloat(), 0f, -extent.toFloat(), i.toFloat(), 0f, extent.toFloat(), r, g, b, alpha)
-            addLine(-extent.toFloat(), 0f, i.toFloat(), extent.toFloat(), 0f, i.toFloat(), r, g, b, alpha)
+            val alpha = if (major) 0.34f else 0.20f
+            val shade = if (major) 0.50f else 0.40f
+            addLine(i.toFloat(), 0f, -extent.toFloat(), i.toFloat(), 0f, extent.toFloat(), shade, shade, shade, alpha)
+            addLine(-extent.toFloat(), 0f, i.toFloat(), extent.toFloat(), 0f, i.toFloat(), shade, shade, shade, alpha)
         }
-        addLine(-extent.toFloat(), 0.002f, 0f, extent.toFloat(), 0.002f, 0f, 1.0f, 0.42f, 0.24f, 0.45f)
-        addLine(0f, 0.002f, -extent.toFloat(), 0f, 0.002f, extent.toFloat(), 0.38f, 0.56f, 0.96f, 0.45f)
+        addLine(-extent.toFloat(), 0.001f, 0f, extent.toFloat(), 0.001f, 0f, 0.78f, 0.22f, 0.22f, 0.85f)
+        addLine(0f, 0.001f, -extent.toFloat(), 0f, 0.001f, extent.toFloat(), 0.20f, 0.52f, 0.90f, 0.85f)
         return values.toFloatArray()
     }
 
     // ---- Gizmo -------------------------------------------------------------
 
-    private fun gLine(
-        x0: Float, y0: Float, z0: Float,
-        x1: Float, y1: Float, z1: Float,
-        c: FloatArray
+    private fun gVert(x: Float, y: Float, z: Float, c: FloatArray) {
+        if (gizmoCount + 7 > gizmoScratch.size) return
+        gizmoScratch[gizmoCount++] = x
+        gizmoScratch[gizmoCount++] = y
+        gizmoScratch[gizmoCount++] = z
+        gizmoScratch[gizmoCount++] = c[0]
+        gizmoScratch[gizmoCount++] = c[1]
+        gizmoScratch[gizmoCount++] = c[2]
+        gizmoScratch[gizmoCount++] = c[3]
+    }
+
+    private fun gTri(a: FloatArray, b: FloatArray, c: FloatArray, color: FloatArray) {
+        gVert(a[0], a[1], a[2], color)
+        gVert(b[0], b[1], b[2], color)
+        gVert(c[0], c[1], c[2], color)
+    }
+
+    private fun gQuad(a: FloatArray, b: FloatArray, c: FloatArray, d: FloatArray, color: FloatArray) {
+        gTri(a, b, c, color)
+        gTri(a, c, d, color)
+    }
+
+    private fun gRibbon(p0: FloatArray, p1: FloatArray, halfWidth: Float, color: FloatArray, eye: FloatArray) {
+        val dir = sub3(p1, p0)
+        val mid = floatArrayOf((p0[0] + p1[0]) * 0.5f, (p0[1] + p1[1]) * 0.5f, (p0[2] + p1[2]) * 0.5f)
+        val view = normalize(sub3(eye, mid))
+        val side = normalize(cross(dir, view))
+        if (length3(side) < 1.0e-5f) return
+        val sx = side[0] * halfWidth
+        val sy = side[1] * halfWidth
+        val sz = side[2] * halfWidth
+        val a = floatArrayOf(p0[0] + sx, p0[1] + sy, p0[2] + sz)
+        val b = floatArrayOf(p0[0] - sx, p0[1] - sy, p0[2] - sz)
+        val c = floatArrayOf(p1[0] - sx, p1[1] - sy, p1[2] - sz)
+        val d = floatArrayOf(p1[0] + sx, p1[1] + sy, p1[2] + sz)
+        gQuad(a, b, c, d, color)
+    }
+
+    private fun gCircle(
+        center: FloatArray,
+        u: FloatArray,
+        w: FloatArray,
+        radius: Float,
+        halfWidth: Float,
+        color: FloatArray,
+        segments: Int,
+        eye: FloatArray
     ) {
-        if (gizmoCount + 14 > gizmoScratch.size) return
-        gizmoScratch[gizmoCount++] = x0
-        gizmoScratch[gizmoCount++] = y0
-        gizmoScratch[gizmoCount++] = z0
-        gizmoScratch[gizmoCount++] = c[0]
-        gizmoScratch[gizmoCount++] = c[1]
-        gizmoScratch[gizmoCount++] = c[2]
-        gizmoScratch[gizmoCount++] = c[3]
-        gizmoScratch[gizmoCount++] = x1
-        gizmoScratch[gizmoCount++] = y1
-        gizmoScratch[gizmoCount++] = z1
-        gizmoScratch[gizmoCount++] = c[0]
-        gizmoScratch[gizmoCount++] = c[1]
-        gizmoScratch[gizmoCount++] = c[2]
-        gizmoScratch[gizmoCount++] = c[3]
+        var prev = ringPoint(center, u, w, radius, 0f)
+        for (s in 1..segments) {
+            val ang = (s.toFloat() / segments.toFloat()) * 2f * Math.PI.toFloat()
+            val cur = ringPoint(center, u, w, radius, ang)
+            gRibbon(prev, cur, halfWidth, color, eye)
+            prev = cur
+        }
+    }
+
+    private fun ringPoint(center: FloatArray, u: FloatArray, w: FloatArray, radius: Float, ang: Float): FloatArray {
+        val ca = cos(ang) * radius
+        val sa = sin(ang) * radius
+        return floatArrayOf(
+            center[0] + u[0] * ca + w[0] * sa,
+            center[1] + u[1] * ca + w[1] * sa,
+            center[2] + u[2] * ca + w[2] * sa
+        )
+    }
+
+    private fun gCone(base: FloatArray, tip: FloatArray, dir: FloatArray, radius: Float, color: FloatArray) {
+        val helper = if (abs(dir[1]) < 0.9f) floatArrayOf(0f, 1f, 0f) else floatArrayOf(1f, 0f, 0f)
+        val u = normalize(cross(dir, helper))
+        val w = normalize(cross(dir, u))
+        val segments = 18
+        val capColor = floatArrayOf(color[0] * 0.72f, color[1] * 0.72f, color[2] * 0.72f, color[3])
+        var prev = ringPoint(base, u, w, radius, 0f)
+        for (s in 1..segments) {
+            val ang = (s.toFloat() / segments.toFloat()) * 2f * Math.PI.toFloat()
+            val cur = ringPoint(base, u, w, radius, ang)
+            gTri(tip, prev, cur, color)
+            gTri(base, cur, prev, capColor)
+            prev = cur
+        }
+    }
+
+    private fun gCube(center: FloatArray, half: Float, color: FloatArray) {
+        val cx = center[0]
+        val cy = center[1]
+        val cz = center[2]
+        fun p(x: Int, y: Int, z: Int) = floatArrayOf(
+            cx + x * half, cy + y * half, cz + z * half
+        )
+        fun shade(factor: Float): FloatArray =
+            floatArrayOf(color[0] * factor, color[1] * factor, color[2] * factor, color[3])
+        // +X, -X
+        gQuad(p(1, -1, -1), p(1, 1, -1), p(1, 1, 1), p(1, -1, 1), shade(0.86f))
+        gQuad(p(-1, -1, 1), p(-1, 1, 1), p(-1, 1, -1), p(-1, -1, -1), shade(0.70f))
+        // +Y, -Y
+        gQuad(p(-1, 1, -1), p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), shade(1.0f))
+        gQuad(p(-1, -1, 1), p(-1, -1, -1), p(1, -1, -1), p(1, -1, 1), shade(0.62f))
+        // +Z, -Z
+        gQuad(p(-1, -1, 1), p(1, -1, 1), p(1, 1, 1), p(-1, 1, 1), shade(0.92f))
+        gQuad(p(1, -1, -1), p(-1, -1, -1), p(-1, 1, -1), p(1, 1, -1), shade(0.76f))
     }
 
     private fun buildGizmo(packet: RenderPacket) {
         gizmoCount = 0
         if (packet.tool == TOOL_SELECT) return
         if (packet.pivot[3] < 0.5f) return
-        val px = packet.pivot[0]
-        val py = packet.pivot[1]
-        val pz = packet.pivot[2]
-        val length = max(0.14f, packet.cameraDistance * 0.16f)
+
+        val pivot = floatArrayOf(packet.pivot[0], packet.pivot[1], packet.pivot[2])
+        val length = GizmoSpec.length(packet.cameraDistance)
+        val halfWidth = max(0.0022f, packet.cameraDistance * 0.0023f)
 
         val v = packet.view
-        val fwd = normalize(floatArrayOf(-v[2], -v[6], -v[10]))
+        val right = floatArrayOf(v[0], v[4], v[8])
+        val up = floatArrayOf(v[1], v[5], v[9])
+        val eye = eyeFromView(v)
+        val highlight = packet.highlightAxis
 
-        val gold = floatArrayOf(0.93f, 0.78f, 0.42f, 1f)
-        val paper = floatArrayOf(0.95f, 0.92f, 0.85f, 1f)
         val axisColors = arrayOf(
-            floatArrayOf(1.0f, 0.36f, 0.19f, 1f),
-            floatArrayOf(0.29f, 0.71f, 0.57f, 1f),
-            floatArrayOf(0.40f, 0.58f, 0.96f, 1f)
+            floatArrayOf(1.0f, 0.21f, 0.33f, 1f),
+            floatArrayOf(0.55f, 0.84f, 0.15f, 1f),
+            floatArrayOf(0.18f, 0.50f, 1.0f, 1f)
         )
+        val highlightColor = floatArrayOf(1.0f, 0.93f, 0.45f, 1f)
+        val centerNormal = floatArrayOf(0.90f, 0.90f, 0.90f, 0.96f)
         val axes = arrayOf(
             floatArrayOf(1f, 0f, 0f),
             floatArrayOf(0f, 1f, 0f),
             floatArrayOf(0f, 0f, 1f)
         )
 
-        for (i in 0..2) {
-            val ax = i + 1
-            val color = if (packet.axis == ax) gold else axisColors[i]
-            val dir = axes[i]
-            val tx = px + dir[0] * length
-            val ty = py + dir[1] * length
-            val tz = pz + dir[2] * length
+        fun along(dir: FloatArray, factor: Float) = floatArrayOf(
+            pivot[0] + dir[0] * length * factor,
+            pivot[1] + dir[1] * length * factor,
+            pivot[2] + dir[2] * length * factor
+        )
 
+        for (i in 0..2) {
+            val axis = i + 1
+            val color = if (highlight == axis) highlightColor else axisColors[i]
+            val dir = axes[i]
             when (packet.tool) {
                 TOOL_MOVE -> {
-                    gLine(px, py, pz, tx, ty, tz, color)
-                    val perp = normalize(cross(dir, fwd))
-                    val wingLen = length * 0.22f
-                    val wingW = length * 0.08f
-                    val bx = tx - dir[0] * wingLen
-                    val by = ty - dir[1] * wingLen
-                    val bz = tz - dir[2] * wingLen
-                    gLine(tx, ty, tz, bx + perp[0] * wingW, by + perp[1] * wingW, bz + perp[2] * wingW, color)
-                    gLine(tx, ty, tz, bx - perp[0] * wingW, by - perp[1] * wingW, bz - perp[2] * wingW, color)
+                    gRibbon(along(dir, GizmoSpec.MOVE_SHAFT_START), along(dir, GizmoSpec.MOVE_CONE_BASE), halfWidth, color, eye)
+                    gCone(along(dir, GizmoSpec.MOVE_CONE_BASE), along(dir, 1.0f), dir, length * GizmoSpec.MOVE_CONE_RADIUS, color)
                 }
                 TOOL_ROTATE -> {
-                    val radius = length * 0.82f
                     val helper = if (abs(dir[1]) < 0.9f) floatArrayOf(0f, 1f, 0f) else floatArrayOf(1f, 0f, 0f)
                     val u = normalize(cross(dir, helper))
                     val w = cross(dir, u)
-                    val segments = 44
-                    var prevX = 0f
-                    var prevY = 0f
-                    var prevZ = 0f
-                    for (s in 0..segments) {
-                        val ang = (s.toFloat() / segments.toFloat()) * 2f * Math.PI.toFloat()
-                        val ca = cos(ang) * radius
-                        val sa = sin(ang) * radius
-                        val x = px + u[0] * ca + w[0] * sa
-                        val y = py + u[1] * ca + w[1] * sa
-                        val z = pz + u[2] * ca + w[2] * sa
-                        if (s > 0) gLine(prevX, prevY, prevZ, x, y, z, color)
-                        prevX = x; prevY = y; prevZ = z
-                    }
+                    gCircle(pivot, u, w, length * GizmoSpec.ROTATE_RING, halfWidth * 1.1f, color, 64, eye)
                 }
                 TOOL_SCALE -> {
-                    val ex = px + dir[0] * length * 0.86f
-                    val ey = py + dir[1] * length * 0.86f
-                    val ez = pz + dir[2] * length * 0.86f
-                    gLine(px, py, pz, ex, ey, ez, color)
-                    drawWireCube(ex, ey, ez, length * 0.075f, color)
+                    gRibbon(along(dir, GizmoSpec.SCALE_SHAFT_START), along(dir, GizmoSpec.SCALE_SHAFT_END), halfWidth, color, eye)
+                    gCube(along(dir, GizmoSpec.SCALE_CUBE_CENTER), length * GizmoSpec.SCALE_CUBE_HALF, color)
                 }
             }
         }
 
-        // Center handle.
-        val centerColor = if (packet.axis == 0) gold else paper
-        if (packet.tool == TOOL_ROTATE) {
-            val radius = length * 0.15f
-            val helper = if (abs(fwd[1]) < 0.9f) floatArrayOf(0f, 1f, 0f) else floatArrayOf(1f, 0f, 0f)
-            val u = normalize(cross(fwd, helper))
-            val w = cross(fwd, u)
-            var prevX = 0f; var prevY = 0f; var prevZ = 0f
-            for (s in 0..28) {
-                val ang = (s.toFloat() / 28f) * 2f * Math.PI.toFloat()
-                val x = px + u[0] * cos(ang) * radius + w[0] * sin(ang) * radius
-                val y = py + u[1] * cos(ang) * radius + w[1] * sin(ang) * radius
-                val z = pz + u[2] * cos(ang) * radius + w[2] * sin(ang) * radius
-                if (s > 0) gLine(prevX, prevY, prevZ, x, y, z, centerColor)
-                prevX = x; prevY = y; prevZ = z
+        val centerColor = if (highlight == 0) highlightColor else centerNormal
+        when (packet.tool) {
+            TOOL_MOVE -> {
+                gCircle(pivot, right, up, length * GizmoSpec.CENTER_RADIUS, halfWidth, centerColor, 32, eye)
             }
-        } else {
-            drawWireCube(px, py, pz, length * 0.075f, centerColor)
-        }
-    }
-
-    private fun drawWireCube(cx: Float, cy: Float, cz: Float, half: Float, color: FloatArray) {
-        val corners = Array(8) { idx ->
-            val sx = if ((idx and 1) != 0) half else -half
-            val sy = if ((idx and 2) != 0) half else -half
-            val sz = if ((idx and 4) != 0) half else -half
-            floatArrayOf(cx + sx, cy + sy, cz + sz)
-        }
-        val edges = arrayOf(
-            intArrayOf(0, 1), intArrayOf(2, 3), intArrayOf(4, 5), intArrayOf(6, 7),
-            intArrayOf(0, 2), intArrayOf(1, 3), intArrayOf(4, 6), intArrayOf(5, 7),
-            intArrayOf(0, 4), intArrayOf(1, 5), intArrayOf(2, 6), intArrayOf(3, 7)
-        )
-        for (e in edges) {
-            val a = corners[e[0]]
-            val b = corners[e[1]]
-            gLine(a[0], a[1], a[2], b[0], b[1], b[2], color)
+            TOOL_ROTATE -> {
+                val outerColor = if (highlight == 0) highlightColor else floatArrayOf(0.92f, 0.92f, 0.92f, 0.95f)
+                gCircle(pivot, right, up, length * GizmoSpec.ROTATE_OUTER, halfWidth, outerColor, 72, eye)
+                gCircle(pivot, right, up, length * 0.055f, halfWidth, centerColor, 28, eye)
+            }
+            TOOL_SCALE -> {
+                gCube(pivot, length * GizmoSpec.CENTER_HALF, centerColor)
+            }
         }
     }
 
@@ -569,11 +645,17 @@ void main() {
 
     private fun eyeFromView(m: FloatArray): FloatArray {
         return floatArrayOf(
-            m[12] * m[0] + m[13] * m[1] - m[14] * m[2],
-            m[12] * m[4] + m[13] * m[5] - m[14] * m[6],
-            m[12] * m[8] + m[13] * m[9] - m[14] * m[10]
+            -(m[0] * m[12] + m[4] * m[13] + m[8] * m[14]),
+            -(m[1] * m[12] + m[5] * m[13] + m[9] * m[14]),
+            -(m[2] * m[12] + m[6] * m[13] + m[10] * m[14])
         )
     }
+
+    private fun sub3(a: FloatArray, b: FloatArray): FloatArray =
+        floatArrayOf(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+
+    private fun length3(a: FloatArray): Float =
+        sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
 
     private fun cross(a: FloatArray, b: FloatArray): FloatArray {
         return floatArrayOf(
@@ -584,7 +666,7 @@ void main() {
     }
 
     private fun normalize(a: FloatArray): FloatArray {
-        val length = sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+        val length = length3(a)
         if (length < 1.0e-6f) return floatArrayOf(0f, 0f, 0f)
         return floatArrayOf(a[0] / length, a[1] / length, a[2] / length)
     }

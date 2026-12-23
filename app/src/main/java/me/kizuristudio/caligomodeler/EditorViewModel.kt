@@ -15,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.max
 
@@ -111,7 +113,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             cameraDistance = cameraDistance,
             tool = tool,
             axis = axis,
-            selectionMode = scene.mode
+            selectionMode = scene.mode,
+            highlightAxis = activeDragAxis
         )
     }
 
@@ -309,30 +312,137 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val packet = framePacket
         if (packet.pivot[3] < 0.5f) return -1
         val pivot = floatArrayOf(packet.pivot[0], packet.pivot[1], packet.pivot[2])
-        val center = projectToScreen(pivot)
-        val length = max(0.12f, packet.cameraDistance * 0.16f)
-        val radius = 30f * density
-        var best = -1
-        var bestDist = radius
-        if (center != null) {
+        val center = projectToScreen(pivot) ?: return -1
+        val length = GizmoSpec.length(packet.cameraDistance)
+        val hitRadius = GizmoSpec.HIT_RADIUS_DP * density
+        val centerHit = GizmoSpec.CENTER_HIT_DP * density
+        val right = floatArrayOf(viewM[0], viewM[4], viewM[8])
+        val up = floatArrayOf(viewM[1], viewM[5], viewM[9])
+        val centerWorld = length * GizmoSpec.CENTER_RADIUS
+        val centerEdge = projectToScreen(
+            floatArrayOf(
+                pivot[0] + right[0] * centerWorld,
+                pivot[1] + right[1] * centerWorld,
+                pivot[2] + right[2] * centerWorld
+            )
+        )
+        val centerPxRadius = if (centerEdge != null) {
+            hypot(centerEdge[0] - center[0], centerEdge[1] - center[1])
+        } else {
+            0f
+        }
+        val centerZone = max(centerHit, centerPxRadius + 8f * density)
+
+        if (tool == TOOL_ROTATE) {
+            var best = -1
+            var bestScore = 1f
             for (ax in 1..3) {
                 val dir = axisDir(ax)
-                val tip = floatArrayOf(
-                    pivot[0] + dir[0] * length,
-                    pivot[1] + dir[1] * length,
-                    pivot[2] + dir[2] * length
-                )
-                val screenTip = projectToScreen(tip) ?: continue
-                val d = distancePointSegment(px, py, center[0], center[1], screenTip[0], screenTip[1])
-                if (d < bestDist) {
-                    bestDist = d
-                    best = ax
+                val helper = if (abs(dir[1]) < 0.9f) floatArrayOf(0f, 1f, 0f) else floatArrayOf(1f, 0f, 0f)
+                val u = normalize3(cross3(dir, helper))
+                val w = cross3(dir, u)
+                val d = distanceToRing(pivot, u, w, length * GizmoSpec.ROTATE_RING, px, py, 44)
+                if (d < hitRadius) {
+                    val score = d / hitRadius
+                    if (score < bestScore) {
+                        bestScore = score
+                        best = ax
+                    }
+                }
+            }
+            val dOuter = distanceToRing(pivot, right, up, length * GizmoSpec.ROTATE_OUTER, px, py, 60)
+            if (dOuter < hitRadius) {
+                val score = dOuter / hitRadius * 0.92f
+                if (score < bestScore) {
+                    bestScore = score
+                    best = 0
                 }
             }
             if (best >= 0) return best
-            if (hypot(px - center[0], py - center[1]) < radius * 0.85f) return 0
+            if (hypot(px - center[0], py - center[1]) < centerZone) return 0
+            return -1
         }
+
+        var best = -1
+        var bestDist = hitRadius
+        val startF = if (tool == TOOL_MOVE) 0.20f else 0.18f
+        val endF = if (tool == TOOL_MOVE) 1.0f else GizmoSpec.SCALE_CUBE_CENTER + 0.04f
+        for (ax in 1..3) {
+            val dir = axisDir(ax)
+            val a = projectToScreen(
+                floatArrayOf(
+                    pivot[0] + dir[0] * length * startF,
+                    pivot[1] + dir[1] * length * startF,
+                    pivot[2] + dir[2] * length * startF
+                )
+            ) ?: continue
+            val b = projectToScreen(
+                floatArrayOf(
+                    pivot[0] + dir[0] * length * endF,
+                    pivot[1] + dir[1] * length * endF,
+                    pivot[2] + dir[2] * length * endF
+                )
+            ) ?: continue
+            val d = distancePointSegment(px, py, a[0], a[1], b[0], b[1])
+            if (d < bestDist) {
+                bestDist = d
+                best = ax
+            }
+        }
+        if (best >= 0) return best
+        if (hypot(px - center[0], py - center[1]) < centerZone) return 0
         return -1
+    }
+
+    private fun distanceToRing(
+        center: FloatArray,
+        u: FloatArray,
+        w: FloatArray,
+        radius: Float,
+        px: Float,
+        py: Float,
+        segments: Int
+    ): Float {
+        var best = Float.MAX_VALUE
+        var prevX = 0f
+        var prevY = 0f
+        var hasPrev = false
+        for (s in 0..segments) {
+            val ang = (s.toFloat() / segments.toFloat()) * 2f * Math.PI.toFloat()
+            val ca = cos(ang) * radius
+            val sa = sin(ang) * radius
+            val pt = projectToScreen(
+                floatArrayOf(
+                    center[0] + u[0] * ca + w[0] * sa,
+                    center[1] + u[1] * ca + w[1] * sa,
+                    center[2] + u[2] * ca + w[2] * sa
+                )
+            )
+            if (pt != null) {
+                if (hasPrev) {
+                    val d = distancePointSegment(px, py, prevX, prevY, pt[0], pt[1])
+                    if (d < best) best = d
+                }
+                prevX = pt[0]
+                prevY = pt[1]
+                hasPrev = true
+            } else {
+                hasPrev = false
+            }
+        }
+        return best
+    }
+
+    private fun cross3(a: FloatArray, b: FloatArray): FloatArray = floatArrayOf(
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0]
+    )
+
+    private fun normalize3(a: FloatArray): FloatArray {
+        val len = kotlin.math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+        if (len < 1.0e-6f) return floatArrayOf(0f, 0f, 0f)
+        return floatArrayOf(a[0] / len, a[1] / len, a[2] / len)
     }
 
     private fun axisDir(ax: Int): FloatArray = when (ax) {

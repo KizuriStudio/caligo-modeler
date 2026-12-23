@@ -62,7 +62,7 @@ data class StatsUi(
 data class SceneUi(
     val name: String = "Sem título",
     val active: Int = -1,
-    val mode: Int = MODE_FACE,
+    val mode: Int = MODE_OBJECT,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val undoLabel: String = "",
@@ -84,7 +84,8 @@ data class RenderPacket(
     val cameraDistance: Float = 4f,
     val tool: Int = TOOL_SELECT,
     val axis: Int = 0,
-    val selectionMode: Int = MODE_FACE
+    val selectionMode: Int = MODE_OBJECT,
+    val highlightAxis: Int = -1
 ) {
     companion object {
         fun identityMatrix(): FloatArray = floatArrayOf(
@@ -94,6 +95,24 @@ data class RenderPacket(
             0f, 0f, 0f, 1f
         )
     }
+}
+
+object GizmoSpec {
+    const val MOVE_SHAFT_START = 0.10f
+    const val MOVE_SHAFT_END = 0.80f
+    const val MOVE_CONE_BASE = 0.78f
+    const val MOVE_CONE_RADIUS = 0.075f
+    const val ROTATE_RING = 0.92f
+    const val ROTATE_OUTER = 1.12f
+    const val SCALE_SHAFT_START = 0.10f
+    const val SCALE_SHAFT_END = 0.80f
+    const val SCALE_CUBE_CENTER = 0.86f
+    const val SCALE_CUBE_HALF = 0.055f
+    const val CENTER_RADIUS = 0.08f
+    const val CENTER_HALF = 0.06f
+    const val HIT_RADIUS_DP = 18f
+    const val CENTER_HIT_DP = 14f
+    fun length(cameraDistance: Float): Float = kotlin.math.max(0.12f, cameraDistance * 0.13f)
 }
 
 data class ProjectInfo(
@@ -167,7 +186,7 @@ fun parseSceneJson(json: String): SceneUi {
         SceneUi(
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
-            mode = root.optInt("mode", MODE_FACE),
+            mode = root.optInt("mode", MODE_OBJECT),
             canUndo = root.optBoolean("canUndo", false),
             canRedo = root.optBoolean("canRedo", false),
             undoLabel = root.optString("undoLabel", ""),
@@ -191,7 +210,7 @@ fun hexToRgb(hex: String): FloatArray {
             (value and 0xFF) / 255f
         )
     } catch (e: Exception) {
-        floatArrayOf(0.85f, 0.81f, 0.74f)
+        floatArrayOf(0.8f, 0.8f, 0.8f)
     }
 }
 

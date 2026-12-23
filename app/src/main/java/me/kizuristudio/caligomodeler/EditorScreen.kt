@@ -9,29 +9,24 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -61,15 +56,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
-enum class SheetTab { SCENE, OBJECT, FILE }
 enum class ValueOp { EXTRUDE, INSET, BEVEL, LOOPCUT }
 
 @Composable
 fun EditorScreen(vm: EditorViewModel) {
-    var sheetTab by remember { mutableStateOf<SheetTab?>(null) }
     var marquee by remember { mutableStateOf<MarqueeRect?>(null) }
-    var showOnboarding by remember { mutableStateOf(!vm.onboardingDone()) }
     var showAbout by remember { mutableStateOf(false) }
+    var confirmNew by remember { mutableStateOf(false) }
     var opDialog by remember { mutableStateOf<ValueOp?>(null) }
     var transformDialog by remember { mutableStateOf(false) }
     var extrudeValue by remember { mutableFloatStateOf(0.25f) }
@@ -95,137 +88,148 @@ fun EditorScreen(vm: EditorViewModel) {
             .background(Kz.Ink)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopBar(vm = vm)
-            ThinDivider()
-            ModeStrip(vm = vm)
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .background(Kz.InkLift)
-            ) {
-                Viewport(vm = vm, onMarquee = { marquee = it })
-
-                ViewPresetStrip(
-                    vm = vm,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                )
-
-                if (vm.loopArmed) {
-                    HintPill(
-                        text = "Loop cut: toque em uma aresta",
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 56.dp)
-                    )
-                } else if (vm.marqueeArmed && vm.tool == TOOL_SELECT) {
-                    HintPill(
-                        text = "Caixa: arraste para selecionar",
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 56.dp)
-                    )
-                }
-
-                marquee?.let { rect ->
-                    MarqueeOverlay(
-                        rect = rect,
-                        modifier = Modifier.matchParentSize()
-                    )
-                }
-
-                StatsPill(
-                    text = "${vm.scene.stats.verts} V · ${vm.scene.stats.edges} A · ${vm.scene.stats.faces} F",
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(10.dp)
-                )
-                val selectionText = if (vm.scene.mode == MODE_OBJECT) {
-                    if (vm.scene.active >= 0) "1 objeto" else "0 objetos"
-                } else {
-                    "${vm.scene.selected} selecionados"
-                }
-                SelectionPill(
-                    text = selectionText,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(10.dp)
-                )
-
-                if (showOnboarding) {
-                    Box(
-                        modifier = Modifier
-                            .matchParentSize()
-                            .background(Color(0xCC0D0B09))
-                            .clickable(onClick = {})
-                    )
-                    OnboardingCard(
-                        onStart = {
-                            vm.markOnboardingDone()
-                            showOnboarding = false
-                        },
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 18.dp)
-                            .widthIn(max = 420.dp)
-                    )
-                }
-            }
-
-            ThinDivider()
-            ToolRow(vm = vm)
-            ContextRow(
+            MenuBar(
                 vm = vm,
-                onOpenOp = { opDialog = it },
-                onOpenKeypad = { transformDialog = true }
-            )
-            ActionRow(
-                vm = vm,
-                extrudeValue = extrudeValue,
-                insetValue = insetValue,
-                bevelValue = bevelValue,
+                onNewProject = { confirmNew = true },
+                onImport = { importLauncher.launch(arrayOf("*/*")) },
+                onAbout = { showAbout = true },
                 onOpenOp = { opDialog = it }
             )
-            ThinDivider()
-            BottomBar(
-                activeTab = sheetTab,
-                onScene = { sheetTab = SheetTab.SCENE },
-                onObject = { sheetTab = SheetTab.OBJECT },
-                onFile = { sheetTab = SheetTab.FILE }
-            )
-        }
+            HDivider()
+            Row(modifier = Modifier.weight(1f)) {
+                ToolRail(vm = vm, onOpenOp = { opDialog = it })
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .background(Kz.Viewport)
+                ) {
+                    Viewport(vm = vm, onMarquee = { marquee = it })
 
-        vm.snackbar?.let { message ->
-            SnackbarPill(
-                text = message,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(start = 16.dp, end = 16.dp, bottom = 72.dp)
-            )
-        }
-    }
+                    ViewHeader(
+                        vm = vm,
+                        onOpenOp = { opDialog = it },
+                        onOpenKeypad = { transformDialog = true },
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    )
 
-    if (sheetTab != null) {
-        EditorSheet(
-            tab = sheetTab ?: SheetTab.SCENE,
-            vm = vm,
-            onClose = { sheetTab = null },
-            onImport = {
-                sheetTab = null
-                importLauncher.launch(arrayOf("*/*"))
-            },
-            onAbout = {
-                sheetTab = null
-                showAbout = true
+                    ViewPresets(
+                        vm = vm,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 40.dp, end = 8.dp)
+                    )
+
+                    if (vm.loopArmed) {
+                        ViewHint(
+                            text = "Loop cut: toque em uma aresta",
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 62.dp)
+                        )
+                    } else if (vm.marqueeArmed && vm.tool == TOOL_SELECT) {
+                        ViewHint(
+                            text = "Caixa: arraste para marcar",
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 62.dp)
+                        )
+                    }
+
+                    marquee?.let { rect ->
+                        MarqueeOverlay(
+                            rect = rect,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+
+                    Text(
+                        text = "${vm.scene.stats.verts} V  ${vm.scene.stats.edges} A  ${vm.scene.stats.faces} F  ${vm.scene.stats.tris} T",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                        color = Kz.PaperDim,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
+                            .background(Kz.Ink.copy(alpha = 0.45f), FlatShape)
+                            .padding(horizontal = 5.dp, vertical = 3.dp)
+                    )
+
+                    val selectionText = if (vm.scene.mode == MODE_OBJECT) {
+                        if (vm.scene.active >= 0) "1 objeto ativo" else "Nenhum objeto"
+                    } else {
+                        "${vm.scene.selected} selecionados"
+                    }
+                    Text(
+                        text = "${MODE_NAMES.getOrElse(vm.scene.mode) { "" }} · $selectionText",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                        color = Kz.PaperDim,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .background(Kz.Ink.copy(alpha = 0.45f), FlatShape)
+                            .padding(horizontal = 5.dp, vertical = 3.dp)
+                    )
+
+                    vm.snackbar?.let { message ->
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Kz.Paper,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(start = 12.dp, end = 12.dp, bottom = 34.dp)
+                                .background(Kz.Panel.copy(alpha = 0.96f), FlatShape)
+                                .border(1.dp, Kz.BorderStrong, FlatShape)
+                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+                VDivider()
+                Column(
+                    modifier = Modifier
+                        .width(250.dp)
+                        .fillMaxHeight()
+                ) {
+                    OutlinerPanel(
+                        vm = vm,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.34f)
+                    )
+                    HDivider()
+                    PropertiesPanel(
+                        vm = vm,
+                        onImport = { importLauncher.launch(arrayOf("*/*")) },
+                        onAbout = { showAbout = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.66f)
+                    )
+                }
             }
-        )
+            HDivider()
+            StatusBar(vm = vm)
+        }
     }
 
     if (showAbout) {
         AboutDialog(onDismiss = { showAbout = false })
+    }
+    if (confirmNew) {
+        KzAlert(
+            title = "Novo projeto",
+            text = "O projeto atual será fechado e as alterações não salvas serão perdidas. Continuar?",
+            confirmLabel = "Criar novo",
+            onConfirm = {
+                confirmNew = false
+                vm.newDocument()
+            },
+            onDismiss = { confirmNew = false }
+        )
     }
 
     opDialog?.let { op ->
@@ -313,78 +317,234 @@ fun EditorScreen(vm: EditorViewModel) {
     }
 }
 
-@Composable
-private fun ThinDivider() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(Kz.Border)
-    )
-}
-
-// ---- Top bar ---------------------------------------------------------------
+// ---- Menu bar --------------------------------------------------------------
 
 @Composable
-private fun TopBar(vm: EditorViewModel) {
+private fun MenuBar(
+    vm: EditorViewModel,
+    onNewProject: () -> Unit,
+    onImport: () -> Unit,
+    onAbout: () -> Unit,
+    onOpenOp: (ValueOp) -> Unit
+) {
+    var openMenu by remember { mutableStateOf<String?>(null) }
+    fun close() {
+        openMenu = null
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(30.dp)
             .background(Kz.Panel)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BrandMark(modifier = Modifier.size(24.dp))
-        Spacer(Modifier.width(8.dp))
+        BrandMark(modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(5.dp))
         Text(
             text = "Caligo",
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
             color = Kz.Paper
         )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = "MODELER",
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.2.sp),
-            color = Kz.Ember
-        )
+        Spacer(Modifier.width(8.dp))
+
+        // Arquivo
+        Box {
+            MenuTextButton("Arquivo", onClick = { openMenu = "arquivo" }, active = openMenu == "arquivo")
+            DropdownMenu(
+                expanded = openMenu == "arquivo",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction("Novo projeto", onClick = { close(); onNewProject() })
+                MenuAction("Salvar", onClick = { close(); vm.saveProject(false) })
+                MenuAction("Salvar como", onClick = { close(); vm.saveProject(true) })
+                MenuAction("Importar OBJ/STL...", onClick = { close(); onImport() })
+                MenuAction("Exportar OBJ", onClick = { close(); vm.exportModel(EXPORT_OBJ) })
+                MenuAction("Exportar STL", onClick = { close(); vm.exportModel(EXPORT_STL) })
+                MenuAction("Exportar GLB", onClick = { close(); vm.exportModel(EXPORT_GLB) })
+                MenuAction("Sobre o Caligo Modeler", onClick = { close(); onAbout() })
+            }
+        }
+
+        // Editar
+        Box {
+            MenuTextButton("Editar", onClick = { openMenu = "editar" }, active = openMenu == "editar")
+            DropdownMenu(
+                expanded = openMenu == "editar",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction(
+                    text = "Desfazer",
+                    hint = vm.scene.undoLabel.takeIf { it.isNotEmpty() },
+                    enabled = vm.scene.canUndo,
+                    onClick = { close(); vm.undo() }
+                )
+                MenuAction(
+                    text = "Refazer",
+                    hint = vm.scene.redoLabel.takeIf { it.isNotEmpty() },
+                    enabled = vm.scene.canRedo,
+                    onClick = { close(); vm.redo() }
+                )
+                MenuAction("Duplicar", enabled = vm.scene.selected > 0 || vm.scene.active >= 0, onClick = { close(); vm.duplicateSelection() })
+                MenuAction("Apagar", danger = true, enabled = vm.scene.selected > 0 || vm.scene.active >= 0, onClick = { close(); vm.deleteSelection() })
+                MenuAction("Selecionar tudo", onClick = { close(); vm.selectAll() })
+                MenuAction("Limpar seleção", onClick = { close(); vm.clearSelection() })
+                MenuAction("Inverter seleção", onClick = { close(); vm.invertSelection() })
+            }
+        }
+
+        // Visualizar
+        Box {
+            MenuTextButton("Visualizar", onClick = { openMenu = "visualizar" }, active = openMenu == "visualizar")
+            DropdownMenu(
+                expanded = openMenu == "visualizar",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction("Perspectiva", onClick = { close(); vm.setPreset(0) })
+                MenuAction("Topo", onClick = { close(); vm.setPreset(1) })
+                MenuAction("Frente", onClick = { close(); vm.setPreset(2) })
+                MenuAction("Lado", onClick = { close(); vm.setPreset(3) })
+                MenuAction("Ortográfica", onClick = { close(); vm.setOrtho(true) })
+                MenuAction("Perspectiva (lente)", onClick = { close(); vm.setOrtho(false) })
+                MenuAction("Enquadrar tudo", onClick = { close(); vm.frameAll() })
+                MenuAction("Enquadrar seleção", onClick = { close(); vm.frameSelection() })
+            }
+        }
+
+        // Adicionar
+        Box {
+            MenuTextButton("Adicionar", onClick = { openMenu = "adicionar" }, active = openMenu == "adicionar")
+            DropdownMenu(
+                expanded = openMenu == "adicionar",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                PRIMITIVE_NAMES.forEachIndexed { type, name ->
+                    MenuAction(name, onClick = { close(); vm.addPrimitive(type) })
+                }
+            }
+        }
+
+        // Malha
+        val meshMode = vm.scene.mode != MODE_OBJECT
+        Box {
+            MenuTextButton("Malha", onClick = { openMenu = "malha" }, active = openMenu == "malha")
+            DropdownMenu(
+                expanded = openMenu == "malha",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction("Extrudar...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.EXTRUDE) })
+                MenuAction("Inserir face...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET) })
+                MenuAction("Bisel...", enabled = (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE), onClick = { close(); onOpenOp(ValueOp.BEVEL) })
+                MenuAction("Subdividir", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.subdivide() })
+                MenuAction("Loop cut", enabled = meshMode, onClick = { close(); vm.toggleLoop() })
+                MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
+                MenuAction("Mesclar", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.mergeSelection() })
+                MenuAction("Dissolver", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 1, onClick = { close(); vm.dissolveSelection() })
+                MenuAction("Apagar seleção", danger = true, enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.deleteSelection() })
+            }
+        }
+
+        // Objeto
+        val hasObject = vm.scene.active >= 0
+        Box {
+            MenuTextButton("Objeto", onClick = { openMenu = "objeto" }, active = openMenu == "objeto")
+            DropdownMenu(
+                expanded = openMenu == "objeto",
+                onDismissRequest = { close() },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                MenuAction("Limpar transformação", enabled = hasObject, onClick = { close(); vm.resetActiveTransform() })
+                MenuAction("Adicionar Espelho", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MIRROR) })
+                MenuAction("Adicionar Array", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_ARRAY) })
+                MenuAction("Adicionar Subdivisão", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SUBDIVISION) })
+            }
+        }
+
         Text(
             text = vm.scene.name,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.labelSmall,
             color = Kz.Muted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 10.dp)
+                .padding(horizontal = 8.dp)
         )
-        IconTap(
+        IconButton(
             kind = KIconKind.Undo,
             onClick = { vm.undo() },
             enabled = vm.scene.canUndo,
-            boxSize = 34,
-            iconSize = 17,
-            background = Kz.Panel,
-            tint = Kz.PaperDim
+            boxSize = 24,
+            iconSize = 14,
+            tint = Kz.PaperDim,
+            label = "Desfazer"
         )
-        Spacer(Modifier.width(6.dp))
-        IconTap(
+        IconButton(
             kind = KIconKind.Redo,
             onClick = { vm.redo() },
             enabled = vm.scene.canRedo,
-            boxSize = 34,
-            iconSize = 17,
-            background = Kz.Panel,
-            tint = Kz.PaperDim
+            boxSize = 24,
+            iconSize = 14,
+            tint = Kz.PaperDim,
+            label = "Refazer"
         )
     }
 }
 
 @Composable
+private fun MenuAction(
+    text: String,
+    hint: String? = null,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = {
+            Row(
+                modifier = Modifier.width(200.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        !enabled -> Kz.MutedDark
+                        danger -> Kz.Danger
+                        else -> Kz.Paper
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (hint != null) {
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+                        color = if (enabled) Kz.Muted else Kz.MutedDark,
+                        maxLines = 1
+                    )
+                }
+            }
+        },
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.height(28.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp)
+    )
+}
+
+@Composable
 private fun BrandMark(modifier: Modifier = Modifier) {
     Canvas(modifier = modifier) {
-        val stroke = 3.1.dp.toPx()
+        val stroke = 2.2.dp.toPx()
         val inset = stroke / 2f + 0.5.dp.toPx()
         drawArc(
             color = Kz.Ember,
@@ -393,48 +553,62 @@ private fun BrandMark(modifier: Modifier = Modifier) {
             useCenter = false,
             topLeft = Offset(inset, inset),
             size = Size(size.width - inset * 2f, size.height - inset * 2f),
-            style = Stroke(width = stroke, cap = StrokeCap.Round)
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
         )
         drawCircle(
             color = Kz.Gold,
-            radius = 1.7.dp.toPx(),
+            radius = 1.1.dp.toPx(),
             center = Offset(size.width * 0.82f, size.height * 0.25f)
         )
     }
 }
 
-// ---- Mode strip ------------------------------------------------------------
+// ---- Tool rail -------------------------------------------------------------
 
 @Composable
-private fun ModeStrip(vm: EditorViewModel) {
-    Row(
+private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
+    val icons = listOf(KIconKind.Select, KIconKind.Move, KIconKind.Rotate, KIconKind.Scale)
+    Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .background(Kz.Ink)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            .width(40.dp)
+            .fillMaxHeight()
+            .background(Kz.Panel)
+            .padding(top = 4.dp, bottom = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        for (mode in 0..3) {
-            val selected = vm.scene.mode == mode
-            val shape = RoundedCornerShape(10.dp)
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(36.dp)
-                    .clip(shape)
-                    .background(if (selected) Kz.PanelHigher else Kz.Panel)
-                    .border(1.dp, if (selected) Kz.Ember else Kz.Border, shape)
-                    .clickable { vm.setMode(mode) },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = MODE_NAMES[mode],
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (selected) Kz.Paper else Kz.Muted,
-                    maxLines = 1
-                )
-            }
+        for (index in 0..3) {
+            ToolButton(
+                kind = icons[index],
+                label = TOOL_NAMES[index],
+                active = vm.tool == index,
+                onClick = { vm.chooseTool(index) },
+                size = 30
+            )
         }
+        Spacer(Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(24.dp)
+                .height(1.dp)
+                .background(Kz.Border)
+        )
+        Spacer(Modifier.height(2.dp))
+        ToolButton(
+            kind = KIconKind.Marquee,
+            label = "Seleção em caixa",
+            active = vm.marqueeArmed,
+            onClick = { vm.toggleMarquee() },
+            size = 30
+        )
+        ToolButton(
+            kind = KIconKind.Loop,
+            label = "Loop cut",
+            active = vm.loopArmed,
+            enabled = vm.scene.mode != MODE_OBJECT,
+            onClick = { vm.toggleLoop() },
+            size = 30
+        )
     }
 }
 
@@ -500,119 +674,208 @@ private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
     }
 }
 
+// ---- Viewport header -------------------------------------------------------
+
 @Composable
-private fun ViewPresetStrip(vm: EditorViewModel, modifier: Modifier = Modifier) {
+private fun ViewHeader(
+    vm: EditorViewModel,
+    onOpenOp: (ValueOp) -> Unit,
+    onOpenKeypad: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var modeMenu by remember { mutableStateOf(false) }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box {
+            Row(
+                modifier = Modifier
+                    .height(26.dp)
+                    .clip(FlatShape)
+                    .background(Kz.Panel.copy(alpha = 0.92f))
+                    .border(1.dp, Kz.Border, FlatShape)
+                    .clickable { modeMenu = true }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Kz.Paper
+                )
+                Spacer(Modifier.width(6.dp))
+                KIcon(kind = KIconKind.Chevron, tint = Kz.Muted, size = 11)
+            }
+            DropdownMenu(
+                expanded = modeMenu,
+                onDismissRequest = { modeMenu = false },
+                modifier = Modifier.background(Kz.Panel)
+            ) {
+                for (mode in 0..3) {
+                    MenuAction(
+                        text = MODE_NAMES[mode],
+                        hint = if (mode == vm.scene.mode) "ativo" else null,
+                        onClick = {
+                            modeMenu = false
+                            vm.setMode(mode)
+                        }
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .height(26.dp)
+                .clip(FlatShape)
+                .background(Kz.Panel.copy(alpha = 0.92f))
+                .border(1.dp, Kz.Border, FlatShape)
+                .padding(horizontal = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (vm.tool == TOOL_SELECT) {
+                HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
+                if (vm.scene.mode != MODE_OBJECT) {
+                    HeaderToggle("Loop cut", vm.loopArmed, onClick = { vm.toggleLoop() })
+                    HeaderToggle(
+                        text = "T ${formatDecimal(vm.loopT, 2)}",
+                        active = vm.loopArmed || vm.scene.mode == MODE_EDGE,
+                        onClick = { onOpenOp(ValueOp.LOOPCUT) }
+                    )
+                }
+            } else {
+                for (axisIndex in 0..3) {
+                    HeaderToggle(
+                        text = AXIS_NAMES[axisIndex],
+                        active = vm.axis == axisIndex,
+                        onClick = { vm.chooseAxis(axisIndex) }
+                    )
+                }
+                HeaderToggle("Valor...", false, onClick = onOpenKeypad)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderToggle(text: String, active: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .height(20.dp)
+            .clip(FlatShape)
+            .background(if (active) Kz.Blue else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal),
+            color = if (active) Kz.Paper else Kz.PaperDim,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun ViewPresets(vm: EditorViewModel, modifier: Modifier = Modifier) {
     var preset by remember { mutableIntStateOf(0) }
-    val shape = RoundedCornerShape(12.dp)
+    var ortho by remember { mutableStateOf(false) }
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(Kz.Panel.copy(alpha = 0.88f))
-            .border(1.dp, Kz.Border, shape)
-            .padding(4.dp),
+            .height(26.dp)
+            .clip(FlatShape)
+            .background(Kz.Panel.copy(alpha = 0.92f))
+            .border(1.dp, Kz.Border, FlatShape)
+            .padding(horizontal = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         val labels = listOf("Persp", "Topo", "Frente", "Lado")
         labels.forEachIndexed { index, label ->
-            val selected = preset == index
-            val itemShape = RoundedCornerShape(8.dp)
             Box(
                 modifier = Modifier
-                    .clip(itemShape)
-                    .background(if (selected) Kz.PanelHigher else Color.Transparent)
-                    .border(1.dp, if (selected) Kz.Ember.copy(alpha = 0.7f) else Color.Transparent, itemShape)
+                    .height(20.dp)
+                    .clip(FlatShape)
+                    .background(if (preset == index) Kz.PanelHigher else Color.Transparent)
                     .clickable {
                         preset = index
+                        ortho = index != 0
                         vm.setPreset(index)
                     }
-                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                    .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (selected) Kz.Ember else Kz.PaperDim
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (preset == index) Kz.Paper else Kz.PaperDim,
+                    maxLines = 1
                 )
             }
         }
-        Spacer(Modifier.width(2.dp))
         Box(
             modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .width(1.dp)
+                .height(16.dp)
+                .background(Kz.BorderSoft)
+        )
+        Box(
+            modifier = Modifier
+                .height(20.dp)
+                .clip(FlatShape)
+                .background(if (ortho) Kz.Blue else Color.Transparent)
+                .clickable {
+                    ortho = !ortho
+                    vm.setOrtho(ortho)
+                }
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Ort",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (ortho) Kz.Paper else Kz.PaperDim,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(FlatShape)
                 .clickable {
                     preset = 0
                     vm.frameAll()
                 },
             contentAlignment = Alignment.Center
         ) {
-            KIcon(kind = KIconKind.Frame, tint = Kz.PaperDim, size = 16)
+            KIcon(kind = KIconKind.Frame, tint = Kz.PaperDim, size = 13)
         }
         Box(
             modifier = Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .size(22.dp)
+                .clip(FlatShape)
                 .clickable { vm.frameSelection() },
             contentAlignment = Alignment.Center
         ) {
-            KIcon(kind = KIconKind.Target, tint = Kz.PaperDim, size = 16)
+            KIcon(kind = KIconKind.Target, tint = Kz.PaperDim, size = 13)
         }
     }
 }
 
 @Composable
-private fun HintPill(text: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(50)
-    Box(
+private fun ViewHint(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Ember,
         modifier = modifier
-            .clip(shape)
-            .background(Kz.Panel.copy(alpha = 0.92f))
-            .border(1.dp, Kz.Ember.copy(alpha = 0.7f), shape)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = Kz.Ember
-        )
-    }
-}
-
-@Composable
-private fun StatsPill(text: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Kz.Panel.copy(alpha = 0.86f))
-            .border(1.dp, Kz.Border, shape)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-            color = Kz.PaperDim
-        )
-    }
-}
-
-@Composable
-private fun SelectionPill(text: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Kz.Ember.copy(alpha = 0.16f))
-            .border(1.dp, Kz.Ember.copy(alpha = 0.55f), shape)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = Kz.Ember
-        )
-    }
+            .background(Kz.Ink.copy(alpha = 0.82f), FlatShape)
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
 }
 
 @Composable
@@ -625,7 +888,7 @@ private fun MarqueeOverlay(rect: MarqueeRect, modifier: Modifier = Modifier) {
         val w = (right - left).coerceAtLeast(0f)
         val h = (bottom - top).coerceAtLeast(0f)
         drawRect(
-            color = Kz.Ember.copy(alpha = 0.14f),
+            color = Kz.Ember.copy(alpha = 0.10f),
             topLeft = Offset(left, top),
             size = Size(w, h)
         )
@@ -633,402 +896,44 @@ private fun MarqueeOverlay(rect: MarqueeRect, modifier: Modifier = Modifier) {
             color = Kz.Ember,
             topLeft = Offset(left, top),
             size = Size(w, h),
-            style = Stroke(width = 1.5.dp.toPx())
+            style = Stroke(width = 1.dp.toPx())
         )
     }
 }
 
+// ---- Status bar ------------------------------------------------------------
+
 @Composable
-private fun SnackbarPill(text: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(14.dp)
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(Kz.PanelHigher)
-            .border(1.dp, Kz.BorderStrong, shape)
-            .padding(horizontal = 16.dp, vertical = 11.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = Kz.Paper,
-            textAlign = TextAlign.Center,
-            maxLines = 2
-        )
+private fun StatusBar(vm: EditorViewModel) {
+    val hint = if (vm.isTransforming) {
+        "Transformando: arraste e solte para confirmar"
+    } else if (vm.tool == TOOL_SELECT) {
+        "Toque para selecionar · arraste para orbitar · 2 dedos para deslocar e aproximar"
+    } else {
+        "Arraste a alça do gizmo para transformar · arraste fora dele para orbitar · 2 dedos para deslocar e aproximar"
     }
-}
-
-// ---- Tool row --------------------------------------------------------------
-
-@Composable
-private fun ToolRow(vm: EditorViewModel) {
-    val icons = listOf(KIconKind.Select, KIconKind.Move, KIconKind.Rotate, KIconKind.Scale)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Kz.Panel)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        for (index in 0..3) {
-            val selected = vm.tool == index
-            val shape = RoundedCornerShape(12.dp)
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(54.dp)
-                    .clip(shape)
-                    .background(if (selected) Kz.Ember.copy(alpha = 0.16f) else Kz.PanelHigh)
-                    .border(1.dp, if (selected) Kz.Ember else Kz.Border, shape)
-                    .clickable { vm.chooseTool(index) },
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                KIcon(
-                    kind = icons[index],
-                    tint = if (selected) Kz.Ember else Kz.PaperDim,
-                    size = 20
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = TOOL_NAMES[index],
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = if (selected) Kz.Ember else Kz.Muted,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-// ---- Context row -----------------------------------------------------------
-
-@Composable
-private fun ContextRow(
-    vm: EditorViewModel,
-    onOpenOp: (ValueOp) -> Unit,
-    onOpenKeypad: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Kz.Ink)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (vm.tool == TOOL_SELECT) {
-            ChipButton(
-                text = "Caixa",
-                selected = vm.marqueeArmed,
-                onClick = { vm.toggleMarquee() },
-                leading = {
-                    KIcon(
-                        kind = KIconKind.Marquee,
-                        tint = if (vm.marqueeArmed) Kz.Ember else Kz.PaperDim,
-                        size = 13
-                    )
-                }
-            )
-            if (vm.scene.mode != MODE_OBJECT) {
-                ChipButton(
-                    text = "Loop cut",
-                    selected = vm.loopArmed,
-                    onClick = { vm.toggleLoop() },
-                    leading = {
-                        KIcon(
-                            kind = KIconKind.Loop,
-                            tint = if (vm.loopArmed) Kz.Ember else Kz.PaperDim,
-                            size = 13
-                        )
-                    }
-                )
-                if (vm.loopArmed || vm.scene.mode == MODE_EDGE) {
-                    ChipButton(
-                        text = "T ${formatDecimal(vm.loopT, 2)}",
-                        selected = false,
-                        onClick = { onOpenOp(ValueOp.LOOPCUT) }
-                    )
-                }
-            }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = when {
-                    vm.loopArmed -> "toque em uma aresta"
-                    vm.marqueeArmed -> "arraste para marcar"
-                    vm.scene.mode == MODE_OBJECT -> "1 dedo orbita · 2 dedos deslocam"
-                    else -> "toque para selecionar"
-                },
-                style = MaterialTheme.typography.labelSmall,
-                color = Kz.MutedDark,
-                maxLines = 1
-            )
-        } else {
-            for (axisIndex in 0..3) {
-                ChipButton(
-                    text = AXIS_NAMES[axisIndex],
-                    selected = vm.axis == axisIndex,
-                    onClick = { vm.chooseAxis(axisIndex) }
-                )
-            }
-            Spacer(Modifier.width(4.dp))
-            ChipButton(
-                text = "Valor exato",
-                selected = false,
-                onClick = onOpenKeypad,
-                leading = { KIcon(kind = KIconKind.Pencil, tint = Kz.Ember, size = 13) }
-            )
-        }
-    }
-}
-
-// ---- Action row ------------------------------------------------------------
-
-@Composable
-private fun ActionRow(
-    vm: EditorViewModel,
-    extrudeValue: Float,
-    insetValue: Float,
-    bevelValue: Float,
-    onOpenOp: (ValueOp) -> Unit
-) {
-    val mode = vm.scene.mode
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Kz.Panel)
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        if (mode == MODE_OBJECT) {
-            ChipButton(
-                text = "Duplicar",
-                selected = false,
-                onClick = { vm.duplicateSelection() },
-                enabled = vm.scene.active >= 0
-            )
-            ChipButton(
-                text = "Deletar",
-                selected = false,
-                onClick = { vm.deleteSelection() },
-                enabled = vm.scene.active >= 0
-            )
-            ChipButton(
-                text = "Resetar",
-                selected = false,
-                onClick = { vm.resetActiveTransform() },
-                enabled = vm.scene.active >= 0
-            )
-        } else {
-            when (mode) {
-                MODE_FACE -> {
-                    ChipButton(
-                        text = "Extrudar ${formatDecimal(extrudeValue, 2)}",
-                        selected = false,
-                        onClick = { onOpenOp(ValueOp.EXTRUDE) },
-                        enabled = vm.scene.selected > 0
-                    )
-                    ChipButton(
-                        text = "Inserir ${formatDecimal(insetValue, 2)}",
-                        selected = false,
-                        onClick = { onOpenOp(ValueOp.INSET) },
-                        enabled = vm.scene.selected > 0
-                    )
-                    ChipButton(
-                        text = "Bisel ${formatDecimal(bevelValue, 2)}",
-                        selected = false,
-                        onClick = { onOpenOp(ValueOp.BEVEL) }
-                    )
-                    ChipButton(
-                        text = "Subdividir",
-                        selected = false,
-                        onClick = { vm.subdivide() },
-                        enabled = vm.scene.selected > 0
-                    )
-                    ChipButton(
-                        text = "Duplicar",
-                        selected = false,
-                        onClick = { vm.duplicateSelection() },
-                        enabled = vm.scene.selected > 0
-                    )
-                    ChipButton(
-                        text = "Dissolver",
-                        selected = false,
-                        onClick = { vm.dissolveSelection() },
-                        enabled = vm.scene.selected > 1
-                    )
-                    ChipButton(
-                        text = "Mesclar",
-                        selected = false,
-                        onClick = { vm.mergeSelection() },
-                        enabled = vm.scene.selected > 0
-                    )
-                }
-                MODE_EDGE -> {
-                    ChipButton(
-                        text = "Extrudar ${formatDecimal(extrudeValue, 2)}",
-                        selected = false,
-                        onClick = { onOpenOp(ValueOp.EXTRUDE) },
-                        enabled = vm.scene.selected > 0
-                    )
-                    ChipButton(
-                        text = "Bisel ${formatDecimal(bevelValue, 2)}",
-                        selected = false,
-                        onClick = { onOpenOp(ValueOp.BEVEL) }
-                    )
-                    ChipButton(
-                        text = "Loop na seleção",
-                        selected = false,
-                        onClick = { vm.loopCutSelected() },
-                        enabled = vm.scene.selected > 0
-                    )
-                    ChipButton(
-                        text = "Mesclar",
-                        selected = false,
-                        onClick = { vm.mergeSelection() },
-                        enabled = vm.scene.selected > 0
-                    )
-                }
-                MODE_VERTEX -> {
-                    ChipButton(
-                        text = "Mesclar",
-                        selected = false,
-                        onClick = { vm.mergeSelection() },
-                        enabled = vm.scene.selected > 1
-                    )
-                }
-            }
-            ChipButton(
-                text = "Deletar",
-                selected = false,
-                onClick = { vm.deleteSelection() },
-                enabled = vm.scene.selected > 0
-            )
-            Spacer(Modifier.width(2.dp))
-            ChipButton(text = "Tudo", selected = false, onClick = { vm.selectAll() })
-            ChipButton(text = "Nada", selected = false, onClick = { vm.clearSelection() })
-            ChipButton(text = "Inverter", selected = false, onClick = { vm.invertSelection() })
-        }
-    }
-}
-
-// ---- Bottom bar ------------------------------------------------------------
-
-@Composable
-private fun BottomBar(
-    activeTab: SheetTab?,
-    onScene: () -> Unit,
-    onObject: () -> Unit,
-    onFile: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(Kz.Panel)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .height(22.dp)
+            .background(Kz.InkLift)
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BottomTab(
-            icon = KIconKind.Layers,
-            label = "Cena",
-            active = activeTab == SheetTab.SCENE,
-            onClick = onScene,
-            modifier = Modifier.weight(1f)
-        )
-        BottomTab(
-            icon = KIconKind.Sliders,
-            label = "Objeto",
-            active = activeTab == SheetTab.OBJECT,
-            onClick = onObject,
-            modifier = Modifier.weight(1f)
-        )
-        BottomTab(
-            icon = KIconKind.Folder,
-            label = "Arquivo",
-            active = activeTab == SheetTab.FILE,
-            onClick = onFile,
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun BottomTab(
-    icon: KIconKind,
-    label: String,
-    active: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        KIcon(kind = icon, tint = if (active) Kz.Ember else Kz.PaperDim, size = 18)
-        Spacer(Modifier.width(8.dp))
         Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge,
-            color = if (active) Kz.Ember else Kz.PaperDim
+            text = hint,
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
         )
-    }
-}
-
-// ---- Bottom sheets ---------------------------------------------------------
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EditorSheet(
-    tab: SheetTab,
-    vm: EditorViewModel,
-    onClose: () -> Unit,
-    onImport: () -> Unit,
-    onAbout: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        containerColor = Kz.Panel,
-        contentColor = Kz.Paper,
-        scrimColor = Color(0xB3000000),
-        dragHandle = {
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .size(width = 38.dp, height = 4.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(Kz.BorderStrong)
-            )
-        }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 620.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 18.dp)
-                .imePadding()
-        ) {
-            when (tab) {
-                SheetTab.SCENE -> CenaSheetContent(vm = vm, onClose = onClose)
-                SheetTab.OBJECT -> ObjetoSheetContent(vm = vm, onClose = onClose)
-                SheetTab.FILE -> ArquivoSheetContent(
-                    vm = vm,
-                    onClose = onClose,
-                    onImport = onImport,
-                    onAbout = onAbout
-                )
-            }
-        }
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "Caligo Modeler 0.2.0-dev",
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+            color = Kz.MutedDark,
+            maxLines = 1
+        )
     }
 }

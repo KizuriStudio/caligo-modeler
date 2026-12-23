@@ -127,10 +127,10 @@ void Document::NewDocument() {
   Object cube;
   cube.name = "Cubo";
   cube.mesh = MakeBox(1.0f, 1.0f, 1.0f);
-  cube.material.color = {0.85f, 0.81f, 0.74f};
+  cube.material.color = {0.78f, 0.78f, 0.78f};
   state.objects.push_back(std::move(cube));
   state.active = 0;
-  state.mode = SelectionMode::Face;
+  state.mode = SelectionMode::Object;
   state.sel.Resize(state.objects[0].mesh);
   camera = Camera{};
   name = "Sem t\u00edtulo";
@@ -1225,7 +1225,7 @@ void Document::BuildSurface() {
   surfaceVertices.clear();
   surfaceIndices.clear();
   const float cosLimit = std::cos(40.0f * kPi / 180.0f);
-  const Vec3 accent{1.0f, 0.42f, 0.24f};
+  const Vec3 accent{1.0f, 0.45f, 0.12f};
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& object = state.objects[oi];
     if (!object.visible) continue;
@@ -1242,7 +1242,7 @@ void Document::BuildSurface() {
       if (n < 3) continue;
       Vec3 color = object.material.color;
       if (tintFaces && f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[f]) {
-        color = Lerp(color, accent, 0.72f);
+        color = Lerp(color, accent, 0.55f);
       }
       const int baseVertex = static_cast<int>(surfaceVertices.size() / 11);
       for (int i = 0; i < n; ++i) {
@@ -1291,12 +1291,8 @@ void Document::BuildLines() {
   const Object* obj = ActiveObject();
   if (!obj || !obj->visible) return;
   SyncSelectionCounts();
-  const Topology topo = BuildTopology(obj->mesh);
-  const float neutralAlpha = state.mode == SelectionMode::Object ? 0.42f : 0.30f;
-  const float accent[4] = {1.0f, 0.42f, 0.24f, 1.0f};
-  const float neutral[4] = {0.94f, 0.90f, 0.82f, neutralAlpha};
-  auto pushPoint = [&](const Vec3& p, const float color[4]) {
-    const Vec3 wp = WorldPoint(*obj, p);
+  const float accent[4] = {1.0f, 0.45f, 0.12f, 1.0f};
+  auto pushWorld = [&](const Vec3& wp, const float color[4]) {
     lineVertices.push_back(wp.x);
     lineVertices.push_back(wp.y);
     lineVertices.push_back(wp.z);
@@ -1305,6 +1301,37 @@ void Document::BuildLines() {
     lineVertices.push_back(color[2]);
     lineVertices.push_back(color[3]);
   };
+  if (state.mode == SelectionMode::Object) {
+    const Mesh eval = EvaluateObject(*obj);
+    if (eval.faces.empty()) return;
+    const Topology topo = BuildTopology(eval);
+    const Vec3 eye = camera.Eye();
+    for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
+      const Edge& edge = topo.edges[e];
+      bool silhouette = false;
+      if (topo.edgeFaces[e].size() == 1) {
+        silhouette = true;
+      } else if (topo.edgeFaces[e].size() == 2) {
+        const int f0 = topo.edgeFaces[e][0];
+        const int f1 = topo.edgeFaces[e][1];
+        const Vec3 p0 = WorldPoint(*obj, eval.positions[edge.a]);
+        const Vec3 p1 = WorldPoint(*obj, eval.positions[edge.b]);
+        const Vec3 mid = (p0 + p1) * 0.5f;
+        const Vec3 toEye = Normalize(eye - mid);
+        const Vec3 n0 = WorldNormal(*obj, FaceNormal(eval, f0));
+        const Vec3 n1 = WorldNormal(*obj, FaceNormal(eval, f1));
+        const bool front0 = Dot(n0, toEye) > 0.0f;
+        const bool front1 = Dot(n1, toEye) > 0.0f;
+        silhouette = front0 != front1;
+      }
+      if (!silhouette) continue;
+      pushWorld(WorldPoint(*obj, eval.positions[edge.a]), accent);
+      pushWorld(WorldPoint(*obj, eval.positions[edge.b]), accent);
+    }
+    return;
+  }
+  const float wire[4] = {0.035f, 0.035f, 0.035f, 0.72f};
+  const Topology topo = BuildTopology(obj->mesh);
   for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
     const Edge& edge = topo.edges[e];
     bool selected = false;
@@ -1318,9 +1345,9 @@ void Document::BuildLines() {
         }
       }
     }
-    const float* color = selected ? accent : neutral;
-    pushPoint(obj->mesh.positions[edge.a], color);
-    pushPoint(obj->mesh.positions[edge.b], color);
+    const float* color = selected ? accent : wire;
+    pushWorld(WorldPoint(*obj, obj->mesh.positions[edge.a]), color);
+    pushWorld(WorldPoint(*obj, obj->mesh.positions[edge.b]), color);
   }
 }
 
@@ -1337,15 +1364,15 @@ void Document::BuildPoints() {
     pointVertices.push_back(wp.z);
     if (selected) {
       pointVertices.push_back(1.0f);
-      pointVertices.push_back(0.42f);
-      pointVertices.push_back(0.24f);
+      pointVertices.push_back(0.45f);
+      pointVertices.push_back(0.12f);
       pointVertices.push_back(1.0f);
-      pointVertices.push_back(13.0f);
+      pointVertices.push_back(8.0f);
     } else {
-      pointVertices.push_back(0.94f);
-      pointVertices.push_back(0.90f);
-      pointVertices.push_back(0.82f);
-      pointVertices.push_back(0.85f);
+      pointVertices.push_back(0.04f);
+      pointVertices.push_back(0.04f);
+      pointVertices.push_back(0.04f);
+      pointVertices.push_back(0.95f);
       pointVertices.push_back(5.0f);
     }
   }

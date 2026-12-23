@@ -60,7 +60,7 @@ struct Camera {
 struct DocumentState {
   std::vector<Object> objects;
   int active = -1;
-  SelectionMode mode = SelectionMode::Face;
+  SelectionMode mode = SelectionMode::Object;
   Selection sel;
 };
 

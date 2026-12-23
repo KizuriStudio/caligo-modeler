@@ -8,11 +8,22 @@ O APK de desenvolvimento mais recente fica na release `dev`:
 
 https://github.com/KizuriStudio/caligo-modeler/releases/download/dev/CaligoModeler-dev.apk
 
-Requisitos: Android 8.0 (API 26) ou superior com OpenGL ES 3.2.
+Requisitos: Android 8.0 (API 26) ou superior com OpenGL ES 3.2. O aplicativo abre em modo paisagem.
 
 Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas para o navegador ou gerenciador de arquivos usado no download. Atualizações posteriores instalam por cima sem perder os projetos salvos.
 
-## Recursos da versão 0.1
+## Interface
+
+Layout de área de trabalho em modo paisagem, com tema escuro neutro:
+
+- Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha e Objeto.
+- Coluna de ferramentas à esquerda: Selecionar, Mover, Girar, Escalar, caixa de seleção e loop cut.
+- Viewport central com seletor de modo, opções da ferramenta ativa, vistas Persp, Topo, Frente, Lado, botão Ortográfica e enquadramento.
+- Painel direito com Outliner da cena e Propriedades (objeto, modificadores e arquivo).
+- Barra de status inferior com dica da ferramenta e estatísticas da malha.
+- Gizmo 3D no estilo Blender: setas com pontas cônicas para mover, anéis para girar e cubos para escalar, com destaque na alça ativa.
+
+## Recursos da versão 0.2
 
 - Primitivas: cubo, esfera, cilindro, cone, toro e plano.
 - Modos de edição: Objeto, Vértice, Aresta e Face.
@@ -29,10 +40,13 @@ Ao instalar pela primeira vez, permita a instalação de fontes desconhecidas pa
 
 ## Controles
 
-- Ferramenta Selecionar: um dedo orbita, toque seleciona, dois dedos deslocam e a pinça aproxima.
+- Na ferramenta Selecionar, toque seleciona. Arraste fora de objetos para orbitar a câmera.
+- Nas ferramentas Mover, Girar e Escalar, a transformação só começa quando o toque acerta uma alça do gizmo. Arrastar fora do gizmo orbita a câmera, como no Blender.
+- A alça central do gizmo transforma no eixo livre; as setas, anéis e cubos X, Y e Z travam o eixo.
+- Dois dedos deslocam a câmera e a pinça aproxima ou afasta, em qualquer ferramenta.
 - Caixa armada: arraste com um dedo para marcar uma região.
-- Loop cut: toque em uma aresta para inserir o corte.
-- Ferramentas Mover, Girar e Escalar: arraste nas alças coloridas (X, Y, Z) ou use o eixo selecionado na faixa de contexto. Dois dedos orbitam e aproximam.
+- Loop cut: toque em uma aresta para inserir o corte; o campo T define a posição.
+- Valor exato: use o botão Valor na faixa de opções para digitar o deslocamento, ângulo ou fator de escala.
 
 ## Arquitetura
 

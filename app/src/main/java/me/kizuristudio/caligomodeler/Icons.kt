@@ -28,8 +28,8 @@ fun KIcon(
     kind: KIconKind,
     modifier: Modifier = Modifier,
     tint: Color = Kz.Paper,
-    size: Int = 20,
-    stroke: Float = 1.8f
+    size: Int = 18,
+    stroke: Float = 1.9f
 ) {
     Canvas(modifier = modifier.size(size.dp)) {
         drawKIcon(kind, tint, stroke)
@@ -39,10 +39,10 @@ fun KIcon(
 private fun DrawScope.drawKIcon(kind: KIconKind, tint: Color, stroke: Float) {
     val s = size.minDimension / 24f
     val w = stroke * s
-    val style = Stroke(width = w, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    val style = Stroke(width = w, cap = StrokeCap.Square, join = StrokeJoin.Miter)
     fun pt(x: Float, y: Float) = Offset(x * s, y * s)
     fun line(x0: Float, y0: Float, x1: Float, y1: Float) =
-        drawLine(tint, pt(x0, y0), pt(x1, y1), strokeWidth = w, cap = StrokeCap.Round)
+        drawLine(tint, pt(x0, y0), pt(x1, y1), strokeWidth = w, cap = StrokeCap.Square)
     fun poly(vararg coords: Float, close: Boolean = false) {
         val path = Path()
         path.moveTo(coords[0] * s, coords[1] * s)
@@ -171,6 +171,7 @@ private fun DrawScope.drawKIcon(kind: KIconKind, tint: Color, stroke: Float) {
             p.lineTo(18.2f * s, 13.8f * s)
             p.close()
             drawPath(p, tint, style = style)
+            drawPath(p, tint)
         }
         KIconKind.Move -> {
             line(12f, 3f, 12f, 21f)

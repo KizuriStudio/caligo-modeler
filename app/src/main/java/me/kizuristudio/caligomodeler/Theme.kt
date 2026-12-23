@@ -8,37 +8,37 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 object Kz {
-    val Ink = Color(0xFF161411)
-    val InkLift = Color(0xFF1C1915)
-    val Panel = Color(0xFF1E1B17)
-    val PanelHigh = Color(0xFF26221D)
-    val PanelHigher = Color(0xFF2E2923)
-    val Border = Color(0xFF352F28)
-    val BorderStrong = Color(0xFF4C4338)
-    val Paper = Color(0xFFF2EBDD)
-    val PaperDim = Color(0xFFD6CCBA)
-    val Muted = Color(0xFFA69C8B)
-    val MutedDark = Color(0xFF756C5F)
-    val Ember = Color(0xFFFF6B3D)
-    val EmberDeep = Color(0xFFC2340C)
-    val Moss = Color(0xFF45B08C)
+    val Ink = Color(0xFF1D1D1D)
+    val InkLift = Color(0xFF242424)
+    val Panel = Color(0xFF2C2C2C)
+    val PanelHigh = Color(0xFF383838)
+    val PanelHigher = Color(0xFF454545)
+    val Input = Color(0xFF545454)
+    val Border = Color(0xFF181818)
+    val BorderSoft = Color(0xFF3F3F3F)
+    val BorderStrong = Color(0xFF5A5A5A)
+    val Paper = Color(0xFFE6E6E6)
+    val PaperDim = Color(0xFFC2C2C2)
+    val Muted = Color(0xFF9B9B9B)
+    val MutedDark = Color(0xFF6F6F6F)
+    val Ember = Color(0xFFFF8C1A)
+    val EmberDeep = Color(0xFFC96A10)
+    val Blue = Color(0xFF4772B3)
+    val BlueHigh = Color(0xFF5B87CC)
+    val Moss = Color(0xFF8CD627)
     val Gold = Color(0xFFE9C46A)
-    val AxisX = Color(0xFFFF5C30)
-    val AxisY = Color(0xFF4AB592)
-    val AxisZ = Color(0xFF6694F5)
-    val Danger = Color(0xFFE5533D)
+    val AxisX = Color(0xFFFF3653)
+    val AxisY = Color(0xFF8CD627)
+    val AxisZ = Color(0xFF2D7FFF)
+    val Danger = Color(0xFFE05252)
+    val Viewport = Color(0xFF2B2B2B)
 }
 
 val Bricolage = FontFamily(Font(R.font.bricolage_grotesque, FontWeight.Normal))
-val InstrumentSerif = FontFamily(
-    Font(R.font.instrument_serif, FontWeight.Normal, FontStyle.Normal),
-    Font(R.font.instrument_serif_italic, FontWeight.Normal, FontStyle.Italic)
-)
 val PlexMono = FontFamily(
     Font(R.font.plex_mono_regular, FontWeight.Normal),
     Font(R.font.plex_mono_medium, FontWeight.Medium),
@@ -47,11 +47,11 @@ val PlexMono = FontFamily(
 )
 
 private val CaligoColorScheme = darkColorScheme(
-    primary = Kz.Ember,
-    onPrimary = Kz.Ink,
-    primaryContainer = Kz.EmberDeep,
+    primary = Kz.Blue,
+    onPrimary = Kz.Paper,
+    primaryContainer = Kz.Blue,
     onPrimaryContainer = Kz.Paper,
-    secondary = Kz.Gold,
+    secondary = Kz.Ember,
     onSecondary = Kz.Ink,
     secondaryContainer = Kz.PanelHigh,
     onSecondaryContainer = Kz.Paper,
@@ -63,14 +63,14 @@ private val CaligoColorScheme = darkColorScheme(
     onSurface = Kz.Paper,
     surfaceVariant = Kz.PanelHigh,
     onSurfaceVariant = Kz.PaperDim,
-    outline = Kz.Border,
+    outline = Kz.BorderSoft,
     outlineVariant = Kz.Border,
     error = Kz.Danger,
     onError = Kz.Paper,
-    scrim = Color(0xCC000000),
+    scrim = Color(0xB3000000),
     inverseSurface = Kz.Paper,
     inverseOnSurface = Kz.Ink,
-    inversePrimary = Kz.EmberDeep,
+    inversePrimary = Kz.BlueHigh,
     surfaceDim = Kz.Ink,
     surfaceBright = Kz.PanelHigher,
     surfaceContainerLowest = Kz.Ink,
@@ -82,84 +82,76 @@ private val CaligoColorScheme = darkColorScheme(
 
 private val CaligoTypography = Typography(
     displayLarge = TextStyle(
-        fontFamily = InstrumentSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 40.sp,
-        lineHeight = 44.sp,
-        letterSpacing = (-0.4).sp
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 26.sp
     ),
     displayMedium = TextStyle(
-        fontFamily = InstrumentSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 32.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.3).sp
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp,
+        lineHeight = 22.sp
     ),
     headlineSmall = TextStyle(
-        fontFamily = InstrumentSerif,
-        fontWeight = FontWeight.Normal,
-        fontSize = 26.sp,
-        lineHeight = 30.sp
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        lineHeight = 20.sp
     ),
     titleLarge = TextStyle(
         fontFamily = Bricolage,
         fontWeight = FontWeight.Bold,
-        fontSize = 20.sp,
-        lineHeight = 24.sp,
-        letterSpacing = (-0.2).sp
+        fontSize = 15.sp,
+        lineHeight = 19.sp
     ),
     titleMedium = TextStyle(
         fontFamily = Bricolage,
         fontWeight = FontWeight.Bold,
-        fontSize = 16.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.sp
+        fontSize = 13.sp,
+        lineHeight = 17.sp
     ),
     titleSmall = TextStyle(
         fontFamily = Bricolage,
-        fontWeight = FontWeight.Bold,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        letterSpacing = 0.1.sp
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = PlexMono,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 21.sp
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = PlexMono,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 18.sp
-    ),
-    bodySmall = TextStyle(
-        fontFamily = PlexMono,
-        fontWeight = FontWeight.Normal,
-        fontSize = 11.sp,
-        lineHeight = 16.sp
-    ),
-    labelLarge = TextStyle(
-        fontFamily = PlexMono,
         fontWeight = FontWeight.SemiBold,
         fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.3.sp
+        lineHeight = 16.sp
+    ),
+    bodyLarge = TextStyle(
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.sp,
+        lineHeight = 18.sp
+    ),
+    bodyMedium = TextStyle(
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
+    ),
+    bodySmall = TextStyle(
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.Normal,
+        fontSize = 11.sp,
+        lineHeight = 15.sp
+    ),
+    labelLarge = TextStyle(
+        fontFamily = Bricolage,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 12.sp,
+        lineHeight = 16.sp
     ),
     labelMedium = TextStyle(
-        fontFamily = PlexMono,
+        fontFamily = Bricolage,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp
+        lineHeight = 14.sp
     ),
     labelSmall = TextStyle(
-        fontFamily = PlexMono,
+        fontFamily = Bricolage,
         fontWeight = FontWeight.Medium,
-        fontSize = 9.5.sp,
-        lineHeight = 12.sp,
-        letterSpacing = 0.7.sp
+        fontSize = 10.sp,
+        lineHeight = 13.sp
     )
 )
 

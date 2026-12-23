@@ -212,6 +212,8 @@ void TestDocumentFlow() {
   doc.viewportWidth = 1000.0f;
   doc.viewportHeight = 800.0f;
   Check(doc.state.objects.size() == 1 && doc.state.active == 0, "new doc has one cube");
+  Check(doc.state.mode == SelectionMode::Object, "new doc starts in object mode");
+  doc.SetMode(SelectionMode::Face);
 
   // Face pick at center hits the cube.
   Check(doc.Pick(500.0f, 400.0f, false, 24.0f), "center pick selects face");
