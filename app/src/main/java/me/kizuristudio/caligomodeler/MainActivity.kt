@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        vm.setDensity(resources.displayMetrics.density)
+        vm.updateDensity(resources.displayMetrics.density)
         setContent {
             CaligoTheme {
                 Surface(

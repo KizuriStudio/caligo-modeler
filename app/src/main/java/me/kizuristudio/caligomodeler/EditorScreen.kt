@@ -277,7 +277,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 range = 0.08f..0.92f,
                 confirmLabel = "Definir",
                 onConfirm = { value ->
-                    vm.setLoopT(value)
+                    vm.updateLoopT(value)
                     opDialog = null
                 },
                 onDismiss = { opDialog = null }
@@ -680,7 +680,7 @@ private fun ToolRow(vm: EditorViewModel) {
                     .clip(shape)
                     .background(if (selected) Kz.Ember.copy(alpha = 0.16f) else Kz.PanelHigh)
                     .border(1.dp, if (selected) Kz.Ember else Kz.Border, shape)
-                    .clickable { vm.setTool(index) },
+                    .clickable { vm.chooseTool(index) },
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -769,7 +769,7 @@ private fun ContextRow(
                 ChipButton(
                     text = AXIS_NAMES[axisIndex],
                     selected = vm.axis == axisIndex,
-                    onClick = { vm.setAxis(axisIndex) }
+                    onClick = { vm.chooseAxis(axisIndex) }
                 )
             }
             Spacer(Modifier.width(4.dp))

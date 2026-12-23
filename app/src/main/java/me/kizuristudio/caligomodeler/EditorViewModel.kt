@@ -76,7 +76,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         super.onCleared()
     }
 
-    fun setDensity(value: Float) {
+    fun updateDensity(value: Float) {
         density = value
     }
 
@@ -182,14 +182,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- Tool and mode -----------------------------------------------------
 
-    fun setTool(value: Int) {
+    fun chooseTool(value: Int) {
         if (tool == value) return
         tool = value
         if (value != TOOL_SELECT) marqueeArmed = false
         publish()
     }
 
-    fun setAxis(value: Int) {
+    fun chooseAxis(value: Int) {
         axis = value
         publish()
     }
@@ -213,7 +213,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         publish()
     }
 
-    fun setLoopT(value: Float) {
+    fun updateLoopT(value: Float) {
         loopT = value.coerceIn(0.08f, 0.92f)
     }
 
