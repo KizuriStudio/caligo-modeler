@@ -74,7 +74,7 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-enum class ValueOp { EXTRUDE, INSET, BEVEL, LOOPCUT }
+enum class ValueOp { EXTRUDE, INSET, BEVEL, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL }
 
 @Composable
 fun EditorScreen(vm: EditorViewModel) {
@@ -86,6 +86,8 @@ fun EditorScreen(vm: EditorViewModel) {
     var extrudeValue by remember { mutableFloatStateOf(0.25f) }
     var insetValue by remember { mutableFloatStateOf(0.12f) }
     var bevelValue by remember { mutableFloatStateOf(0.08f) }
+    var solidifyValue by remember { mutableFloatStateOf(0.1f) }
+    var mergeValue by remember { mutableFloatStateOf(0.02f) }
 
     val context = LocalContext.current
     val prefs = remember {
@@ -386,6 +388,45 @@ fun EditorScreen(vm: EditorViewModel) {
                 },
                 onDismiss = { opDialog = null }
             )
+            ValueOp.SOLIDIFY -> ValueParamDialog(
+                title = "Solidificar malha",
+                description = "Cria uma casca com espessura nas faces abertas da malha ativa.",
+                label = "espessura",
+                initial = solidifyValue,
+                range = 0.01f..0.5f,
+                onConfirm = { value ->
+                    solidifyValue = value
+                    vm.solidifyMeshOp(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.MERGE -> ValueParamDialog(
+                title = "Fundir por distância",
+                description = "Une vértices da malha ativa que estejam mais próximos que a tolerância.",
+                label = "unid.",
+                initial = mergeValue,
+                range = 0.001f..0.2f,
+                decimals = 3,
+                onConfirm = { value ->
+                    mergeValue = value
+                    vm.mergeByDistance(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.PROPORTIONAL -> ValueParamDialog(
+                title = "Raio proporcional",
+                description = "Distância em que a edição proporcional influencia os vértices vizinhos.",
+                label = "unid.",
+                initial = vm.proportionalRadius,
+                range = 0.1f..10f,
+                onConfirm = { value ->
+                    vm.setProportionalRadius(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
         }
     }
 
@@ -555,6 +596,9 @@ private fun MenuBar(
                 MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
                 MenuAction("Mesclar", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.mergeSelection() })
                 MenuAction("Dissolver", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 1, onClick = { close(); vm.dissolveSelection() })
+                MenuAction("Suavizar vértices", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.smoothSelection() })
+                MenuAction("Solidificar malha...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.SOLIDIFY) })
+                MenuAction("Fundir por distância...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.MERGE) })
                 MenuAction("Apagar seleção", danger = true, enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.deleteSelection() })
                 MenuAction("Inverter normais", enabled = vm.scene.active >= 0, onClick = { close(); vm.flipNormals() })
             }
@@ -570,6 +614,8 @@ private fun MenuBar(
                 modifier = Modifier.background(Kz.Panel)
             ) {
                 MenuAction("Limpar transformação", enabled = hasObject, onClick = { close(); vm.resetActiveTransform() })
+                MenuAction("Alternar sombreamento", enabled = hasObject, onClick = { close(); vm.cycleShading() })
+                MenuAction("Aplicar modificadores", enabled = hasObject, onClick = { close(); vm.applyModifiers() })
                 MenuAction("Adicionar Espelho", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MIRROR) })
                 MenuAction("Adicionar Array", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_ARRAY) })
                 MenuAction("Adicionar Subdivisão", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SUBDIVISION) })
@@ -888,6 +934,14 @@ private fun ToolOptions(
                     active = vm.loopArmed || vm.scene.mode == MODE_EDGE,
                     onClick = { onOpenOp(ValueOp.LOOPCUT) }
                 )
+                HeaderToggle("Prop.", vm.proportionalEnabled, onClick = { vm.toggleProportional() })
+                if (vm.proportionalEnabled) {
+                    HeaderToggle(
+                        text = "R ${formatDecimal(vm.proportionalRadius, 2)}",
+                        active = false,
+                        onClick = { onOpenOp(ValueOp.PROPORTIONAL) }
+                    )
+                }
             }
         } else {
             for (axisIndex in 0..3) {
@@ -1352,7 +1406,7 @@ private fun StatusBar(vm: EditorViewModel) {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "Caligo Modeler 0.4.0-dev",
+            text = "Caligo Modeler 0.5.0-dev",
             style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
             color = Kz.MutedDark,
             maxLines = 1

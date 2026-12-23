@@ -66,6 +66,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var liveTransform by mutableStateOf<String?>(null)
         private set
+    var proportionalEnabled by mutableStateOf(false)
+        private set
+    var proportionalRadius by mutableFloatStateOf(1.0f)
+        private set
+    var revision by mutableIntStateOf(0)
+        private set
 
     private var geometryVersion = 0
     private var surfaceVerts = FloatArray(0)
@@ -136,6 +142,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun refreshSceneOnly() {
         scene = parseSceneJson(NativeBridge.getSceneJson(handle))
+        revision = scene.revision
     }
 
     private fun refresh() {
@@ -679,6 +686,64 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun smoothSelection(): Boolean {
+        return report(
+            NativeBridge.smoothSelection(handle),
+            "Vértices suavizados",
+            "Selecione vértices, arestas ou faces para suavizar"
+        )
+    }
+
+    fun solidifyMeshOp(thickness: Float): Boolean {
+        return report(
+            NativeBridge.solidifyMesh(handle, thickness),
+            "Malha solidificada",
+            "Nada para solidificar"
+        )
+    }
+
+    fun mergeByDistance(tolerance: Float): Boolean {
+        return report(
+            NativeBridge.mergeByDistance(handle, tolerance),
+            "Vértices próximos fundidos",
+            "Nenhum vértice dentro da distância"
+        )
+    }
+
+    fun toggleProportional() {
+        if (scene.mode == MODE_OBJECT) {
+            showMessage("Edição proporcional funciona nos modos de malha")
+            return
+        }
+        proportionalEnabled = !proportionalEnabled
+        NativeBridge.setProportional(handle, proportionalEnabled, proportionalRadius)
+        showMessage(
+            if (proportionalEnabled) "Edição proporcional ativa · raio ${formatDecimal(proportionalRadius, 2)}"
+            else "Edição proporcional desativada"
+        )
+    }
+
+    fun setProportionalRadius(value: Float) {
+        proportionalRadius = value.coerceIn(0.1f, 10f)
+        NativeBridge.setProportional(handle, proportionalEnabled, proportionalRadius)
+    }
+
+    fun cycleShading() {
+        val active = scene.objects.getOrNull(scene.active) ?: run {
+            showMessage("Selecione um objeto primeiro")
+            return
+        }
+        val next = (active.shading + 1) % 3
+        NativeBridge.setObjectShading(handle, next)
+        refresh()
+        showMessage("Sombreamento: " + listOf("Plano", "Automático (40°)", "Suave")[next])
+    }
+
+    fun setShading(mode: Int) {
+        NativeBridge.setObjectShading(handle, mode)
+        refresh()
+    }
+
     fun mergeSelection(): Boolean {
         return report(
             NativeBridge.mergeSelection(handle),
@@ -814,6 +879,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setModifierParam(index: Int, param: Int, value: Float) {
         if (NativeBridge.setModifierParam(handle, index, param, value)) refresh()
+    }
+
+    fun moveModifier(index: Int, delta: Int) {
+        if (NativeBridge.moveModifier(handle, index, delta)) refresh()
+    }
+
+    fun applyModifiers() {
+        if (NativeBridge.applyModifiers(handle)) {
+            refresh()
+            showMessage("Modificadores aplicados à malha")
+        } else {
+            showMessage("Nenhum modificador para aplicar")
+        }
     }
 
     // ---- Document and files ------------------------------------------------

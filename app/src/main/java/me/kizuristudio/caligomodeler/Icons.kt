@@ -21,7 +21,7 @@ enum class KIconKind {
     Undo, Redo, Frame, Target, Layers, Sliders, Folder, Close, Check, Plus, Minus,
     Trash, Copy, Eye, EyeOff, Chevron, Select, Move, Rotate, Scale, Marquee, Loop,
     Cube, Sphere, Cylinder, Cone, Torus, Plane, Pencil, Info, File,
-    ZoomIn, ZoomOut, Perspective, Ortho
+    ZoomIn, ZoomOut, Perspective, Ortho, ArrowUp, ArrowDown
 }
 
 @Composable
@@ -161,6 +161,8 @@ private fun DrawScope.drawKIcon(kind: KIconKind, tint: Color, stroke: Float) {
             line(4f, 4f, 20f, 20f)
         }
         KIconKind.Chevron -> poly(7f, 9.5f, 12f, 14.5f, 17f, 9.5f)
+        KIconKind.ArrowUp -> poly(7f, 14.5f, 12f, 9.5f, 17f, 14.5f)
+        KIconKind.ArrowDown -> poly(7f, 9.5f, 12f, 14.5f, 17f, 9.5f)
         KIconKind.Select -> {
             val p = Path()
             p.moveTo(5f * s, 3f * s)

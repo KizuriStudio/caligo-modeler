@@ -513,6 +513,97 @@ void TestAdvancedInteraction() {
   Check(doc.state.sel.EdgeCount() >= 8, "torus edge loop spans edges");
 }
 
+
+void TestModelingToolsAndStack() {
+  Document doc;
+  doc.viewportWidth = 1000.0f;
+  doc.viewportHeight = 800.0f;
+
+  // Revision counter tracks edits.
+  const uint64_t startRevision = doc.Revision();
+  doc.ApplyTransform(0, 1, 0.5f);
+  Check(doc.Revision() > startRevision, "revision increments on edit");
+  const uint64_t afterEdit = doc.Revision();
+  doc.Undo();
+  Check(doc.Revision() > afterEdit, "revision increments on undo");
+  doc.Redo();
+
+  // Modifier reorder and apply.
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Mirror)), "add mirror for stack");
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Array)), "add array for stack");
+  Check(doc.state.objects[0].modifiers[0].type == ModifierType::Mirror, "mirror first in stack");
+  Check(doc.MoveModifier(1, -1), "move array up");
+  Check(doc.state.objects[0].modifiers[0].type == ModifierType::Array &&
+            doc.state.objects[0].modifiers[1].type == ModifierType::Mirror,
+        "array now first in stack");
+  Check(!doc.MoveModifier(0, -1), "cannot move past start");
+  const int baseVerts = doc.state.objects[0].mesh.VertexCount();
+  const Mesh evaluated = EvaluateObject(doc.state.objects[0]);
+  Check(evaluated.VertexCount() > baseVerts, "evaluated stack grows mesh");
+  Check(doc.ApplyModifiers(), "apply modifier stack");
+  Check(doc.state.objects[0].modifiers.empty(), "apply clears stack");
+  Check(doc.state.objects[0].mesh.VertexCount() == evaluated.VertexCount(), "apply bakes evaluated mesh");
+  Check(doc.Undo(), "undo apply modifiers");
+  Check(doc.state.objects[0].modifiers.size() == 2, "undo restores modifier stack");
+  Check(doc.state.objects[0].mesh.VertexCount() == baseVerts, "undo restores base mesh");
+
+  // Shading modes and save/load roundtrip with new modifiers.
+  doc.SetObjectShading(2);
+  Check(doc.state.objects[0].shading == 2, "set smooth shading");
+  Check(doc.SceneJson().find("\"shading\":2") != std::string::npos, "scene json exposes shading");
+  Check(doc.SceneJson().find("\"revision\":") != std::string::npos, "scene json exposes revision");
+  doc.state.objects[0].modifiers.clear();
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Solidify)), "add solidify for roundtrip");
+  Check(doc.AddModifier(static_cast<int>(ModifierType::Triangulate)), "add triangulate for roundtrip");
+  const std::string path = "/tmp/caligo_modeler_test_v2.caligo";
+  Check(doc.SaveProject(path), "save project v2");
+  Document loaded;
+  Check(loaded.LoadProject(path), "load project v2");
+  Check(loaded.state.objects[0].shading == 2, "shading roundtrip");
+  Check(loaded.state.objects[0].modifiers.size() == 2 &&
+            loaded.state.objects[0].modifiers[0].type == ModifierType::Solidify &&
+            loaded.state.objects[0].modifiers[1].type == ModifierType::Triangulate,
+        "new modifier types roundtrip");
+
+  // Smooth vertices pulls a corner inward.
+  Document smoothDoc;
+  smoothDoc.SetMode(SelectionMode::Vertex);
+  smoothDoc.state.sel.verts[0] = 1;
+  const Vec3 beforeSmooth = smoothDoc.state.objects[0].mesh.positions[0];
+  Check(smoothDoc.SmoothSelection(), "smooth selection runs");
+  const Vec3 afterSmooth = smoothDoc.state.objects[0].mesh.positions[0];
+  Check(Length(afterSmooth) < Length(beforeSmooth), "smooth selection moves corner inward");
+  Check(smoothDoc.Undo(), "undo smooth selection");
+
+  // Solidify mesh operation.
+  const int solidBaseVerts = smoothDoc.state.objects[0].mesh.VertexCount();
+  Check(smoothDoc.SolidifyMeshOp(0.15f), "solidify mesh op");
+  Check(smoothDoc.state.objects[0].mesh.VertexCount() == solidBaseVerts * 2, "solidify op doubles vertices");
+  Check(smoothDoc.Undo(), "undo solidify op");
+
+  // Merge by distance collapses a near-duplicate vertex.
+  Document mergeDoc;
+  mergeDoc.state.objects[0].mesh.positions[0] = mergeDoc.state.objects[0].mesh.positions[1];
+  mergeDoc.state.objects[0].mesh.positions[0].x += 0.001f;
+  Check(mergeDoc.MergeByDistance(0.01f), "merge by distance runs");
+  Check(mergeDoc.state.objects[0].mesh.VertexCount() == 7, "merge by distance welds vertices");
+  Check(mergeDoc.Undo(), "undo merge by distance");
+
+  // Proportional editing falloff.
+  Document propDoc;
+  propDoc.SetMode(SelectionMode::Vertex);
+  propDoc.state.sel.verts[0] = 1;
+  const Vec3 corner = propDoc.state.objects[0].mesh.positions[0];
+  const Vec3 farCorner = propDoc.state.objects[0].mesh.positions[6];
+  propDoc.SetProportional(true, 3.0f);
+  Check(propDoc.ApplyTransform(0, 1, 1.0f), "proportional move applies");
+  const Vec3 movedCorner = propDoc.state.objects[0].mesh.positions[0];
+  const Vec3 movedFar = propDoc.state.objects[0].mesh.positions[6];
+  Check(Near((movedCorner - corner).x, 1.0f, 1.0e-3f), "selected vertex moves full distance");
+  Check((movedFar - farCorner).x > 0.01f && (movedFar - farCorner).x < 0.99f, "neighbor moves with falloff");
+  propDoc.SetProportional(false, 3.0f);
+}
+
 }  // namespace
 
 int main() {
@@ -526,6 +617,7 @@ int main() {
   TestRenderDataAndJson();
   TestCameraAndFrames();
   TestAdvancedInteraction();
+  TestModelingToolsAndStack();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

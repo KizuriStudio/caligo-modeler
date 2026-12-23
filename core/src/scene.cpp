@@ -144,6 +144,12 @@ float SnapStep(float value, float step) {
   return std::round(value / step) * step;
 }
 
+float PropWeight(float distance, float radius) {
+  if (radius <= 1.0e-6f) return 0.0f;
+  const float t = Clamp(1.0f - distance / radius, 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+}
+
 }  // namespace
 
 Vec3 Camera::Eye() const {
@@ -185,6 +191,7 @@ void Document::NewDocument() {
   undoStack.clear();
   redoStack.clear();
   session = TransformSession{};
+  revision = 0;
   FrameAll();
 }
 
@@ -192,6 +199,7 @@ void Document::SetName(const std::string& newName) {
   std::string trimmed = newName;
   while (!trimmed.empty() && (trimmed.front() == ' ' || trimmed.front() == '\t')) trimmed.erase(trimmed.begin());
   while (!trimmed.empty() && (trimmed.back() == ' ' || trimmed.back() == '\t')) trimmed.pop_back();
+  if (name != (trimmed.empty() ? std::string("Sem t\u00edtulo") : trimmed)) ++revision;
   name = trimmed.empty() ? std::string("Sem t\u00edtulo") : trimmed;
 }
 
@@ -214,6 +222,7 @@ void Document::PushUndo(const DocumentState& before, const std::string& label) {
   undoStack.push_back({before, label});
   if (undoStack.size() > 64) undoStack.erase(undoStack.begin());
   redoStack.clear();
+  ++revision;
 }
 
 bool Document::Undo() {
@@ -224,6 +233,7 @@ bool Document::Undo() {
   if (redoStack.size() > 64) redoStack.erase(redoStack.begin());
   state = std::move(entry.state);
   session.active = false;
+  ++revision;
   return true;
 }
 
@@ -235,6 +245,7 @@ bool Document::Redo() {
   if (undoStack.size() > 64) undoStack.erase(undoStack.begin());
   state = std::move(entry.state);
   session.active = false;
+  ++revision;
   return true;
 }
 
@@ -959,6 +970,16 @@ void Document::RenameActiveObject(const std::string& newName) {
   PushUndo(before, "Renomear");
 }
 
+void Document::SetObjectShading(int mode) {
+  Object* obj = ActiveObject();
+  if (!obj) return;
+  const int next = std::max(0, std::min(2, mode));
+  if (obj->shading == next) return;
+  const DocumentState before = state;
+  obj->shading = next;
+  PushUndo(before, "Sombreamento");
+}
+
 void Document::ResetActiveTransform() {
   Object* obj = ActiveObject();
   if (!obj) return;
@@ -1012,6 +1033,29 @@ bool Document::RemoveModifier(int index) {
   obj->modifiers.erase(obj->modifiers.begin() + index);
   PushUndo(before, "Remover modificador");
   return true;
+}
+
+bool Document::MoveModifier(int index, int delta) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  const int count = static_cast<int>(obj->modifiers.size());
+  const int target = index + delta;
+  if (index < 0 || index >= count || target < 0 || target >= count) return false;
+  const DocumentState before = state;
+  std::swap(obj->modifiers[index], obj->modifiers[target]);
+  PushUndo(before, "Reordenar modificador");
+  return true;
+}
+
+bool Document::ApplyModifiers() {
+  Object* obj = ActiveObject();
+  if (!obj || obj->modifiers.empty()) return false;
+  const DocumentState before = state;
+  obj->mesh = EvaluateObject(*obj);
+  obj->modifiers.clear();
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  return CommitOp(before, "Aplicar modificadores", true);
 }
 
 bool Document::SetModifierParam(int index, int param, float value) {
@@ -1384,6 +1428,63 @@ bool Document::FlipNormals() {
   return CommitOp(before, "Inverter normais", flipped);
 }
 
+bool Document::SmoothSelection() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return false;
+  SyncSelectionCounts();
+  const std::vector<int> verts = SelectedVertexIndices();
+  if (verts.empty()) return false;
+  Mesh& mesh = obj->mesh;
+  const Topology topo = BuildTopology(mesh);
+  const DocumentState before = state;
+  std::vector<Vec3> next = mesh.positions;
+  bool changed = false;
+  for (int v : verts) {
+    if (v < 0 || v >= mesh.VertexCount()) continue;
+    Vec3 sum{0.0f, 0.0f, 0.0f};
+    int count = 0;
+    for (int e : topo.vertexEdges[v]) {
+      const int other = topo.edges[e].a == v ? topo.edges[e].b : topo.edges[e].a;
+      sum += mesh.positions[other];
+      ++count;
+    }
+    if (count == 0) continue;
+    next[v] = sum / static_cast<float>(count);
+    changed = true;
+  }
+  if (!changed) return false;
+  mesh.positions = std::move(next);
+  return CommitOp(before, "Suavizar", true);
+}
+
+bool Document::SolidifyMeshOp(float thickness) {
+  Object* obj = ActiveObject();
+  if (!obj || std::fabs(thickness) < 1.0e-4f) return false;
+  const DocumentState before = state;
+  Mesh solid = SolidifyMesh(obj->mesh, thickness);
+  if (solid.Empty() || solid.FaceCount() == obj->mesh.FaceCount()) return false;
+  obj->mesh = std::move(solid);
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  return CommitOp(before, "Solidificar malha", true);
+}
+
+bool Document::MergeByDistance(float tolerance) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  const float tol = Clamp(tolerance, 1.0e-5f, 1.0f);
+  const int beforeVerts = obj->mesh.VertexCount();
+  const DocumentState before = state;
+  Mesh next = obj->mesh;
+  WeldVertices(next, tol);
+  CompactMesh(next);
+  if (next.VertexCount() == beforeVerts) return false;
+  obj->mesh = std::move(next);
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  return CommitOp(before, "Fundir por dist\u00e2ncia", true);
+}
+
 bool Document::Subdivide() {
   Object* obj = ActiveObject();
   if (!obj || state.mode != SelectionMode::Face) return false;
@@ -1497,7 +1598,23 @@ void Document::ApplyMove(const Vec3& delta) {
     obj->position += delta;
     return;
   }
-  for (int v : SelectedVertexIndices()) obj->mesh.positions[v] += delta;
+  const std::vector<int> verts = SelectedVertexIndices();
+  if (verts.empty()) return;
+  Mesh& mesh = obj->mesh;
+  Vec3 pivot{0.0f, 0.0f, 0.0f};
+  for (int v : verts) pivot += mesh.positions[v];
+  pivot = pivot / static_cast<float>(verts.size());
+  std::vector<uint8_t> selected(mesh.positions.size(), 0);
+  for (int v : verts) {
+    mesh.positions[v] += delta;
+    selected[v] = 1;
+  }
+  if (!proportionalEditing || proportionalRadius <= 1.0e-6f) return;
+  for (int v = 0; v < mesh.VertexCount(); ++v) {
+    if (selected[v]) continue;
+    const float w = PropWeight(Length(mesh.positions[v] - pivot), proportionalRadius);
+    if (w > 0.0f) mesh.positions[v] += delta * w;
+  }
 }
 
 void Document::ApplyRotate(float angle, const Vec3& axis) {
@@ -1509,11 +1626,25 @@ void Document::ApplyRotate(float angle, const Vec3& axis) {
   }
   const std::vector<int> verts = SelectedVertexIndices();
   if (verts.empty()) return;
+  Mesh& mesh = obj->mesh;
   Vec3 pivot{0.0f, 0.0f, 0.0f};
-  for (int v : verts) pivot += obj->mesh.positions[v];
+  for (int v : verts) pivot += mesh.positions[v];
   pivot = pivot / static_cast<float>(verts.size());
   const Quat q = QuatFromAxisAngle(axis, angle);
-  for (int v : verts) obj->mesh.positions[v] = pivot + QuatRotate(q, obj->mesh.positions[v] - pivot);
+  std::vector<uint8_t> selected(mesh.positions.size(), 0);
+  for (int v : verts) {
+    mesh.positions[v] = pivot + QuatRotate(q, mesh.positions[v] - pivot);
+    selected[v] = 1;
+  }
+  if (!proportionalEditing || proportionalRadius <= 1.0e-6f) return;
+  for (int v = 0; v < mesh.VertexCount(); ++v) {
+    if (selected[v]) continue;
+    const float w = PropWeight(Length(mesh.positions[v] - pivot), proportionalRadius);
+    if (w > 0.0f) {
+      const Quat qw = QuatFromAxisAngle(axis, angle * w);
+      mesh.positions[v] = pivot + QuatRotate(qw, mesh.positions[v] - pivot);
+    }
+  }
 }
 
 void Document::ApplyScale(float factor, int axis) {
@@ -1526,14 +1657,28 @@ void Document::ApplyScale(float factor, int axis) {
   }
   const std::vector<int> verts = SelectedVertexIndices();
   if (verts.empty()) return;
+  Mesh& mesh = obj->mesh;
   Vec3 pivot{0.0f, 0.0f, 0.0f};
-  for (int v : verts) pivot += obj->mesh.positions[v];
+  for (int v : verts) pivot += mesh.positions[v];
   pivot = pivot / static_cast<float>(verts.size());
+  std::vector<uint8_t> selected(mesh.positions.size(), 0);
   for (int v : verts) {
-    Vec3 d = obj->mesh.positions[v] - pivot;
+    Vec3 d = mesh.positions[v] - pivot;
     if (axis < 0) d = d * factor;
     else d[axis] *= factor;
-    obj->mesh.positions[v] = pivot + d;
+    mesh.positions[v] = pivot + d;
+    selected[v] = 1;
+  }
+  if (!proportionalEditing || proportionalRadius <= 1.0e-6f || factor <= 0.0f) return;
+  for (int v = 0; v < mesh.VertexCount(); ++v) {
+    if (selected[v]) continue;
+    const Vec3 d0 = mesh.positions[v] - pivot;
+    const float w = PropWeight(Length(d0), proportionalRadius);
+    if (w <= 0.0f) continue;
+    Vec3 d = d0;
+    if (axis < 0) d = d * std::pow(factor, w);
+    else d[axis] *= std::pow(factor, w);
+    mesh.positions[v] = pivot + d;
   }
 }
 
@@ -1677,6 +1822,8 @@ void Document::BuildSurface() {
     if (!object.visible) continue;
     const Mesh eval = EvaluateObject(object);
     if (eval.faces.empty()) continue;
+    const float objectCosLimit =
+        object.shading == 0 ? 2.0f : (object.shading == 2 ? -1.0f : cosLimit);
     const Topology topo = BuildTopology(eval);
     std::vector<Vec3> faceNormals(eval.FaceCount());
     for (int f = 0; f < eval.FaceCount(); ++f) faceNormals[f] = FaceNormal(eval, f);
@@ -1695,7 +1842,7 @@ void Document::BuildSurface() {
         const int v = face.v[i];
         Vec3 normalSum{0.0f, 0.0f, 0.0f};
         for (int g : topo.vertexFaces[v]) {
-          if (Dot(faceNormals[f], faceNormals[g]) >= cosLimit) normalSum += faceNormals[g];
+          if (Dot(faceNormals[f], faceNormals[g]) >= objectCosLimit) normalSum += faceNormals[g];
         }
         const Vec3 localNormal = LengthSq(normalSum) > 1.0e-10f ? Normalize(normalSum) : faceNormals[f];
         const Vec3 wp = WorldPoint(object, eval.positions[v]);
@@ -1828,6 +1975,7 @@ std::string Document::SceneJson() const {
   std::ostringstream out;
   out << "{";
   out << "\"name\":\"" << JsonEscape(name) << "\",";
+  out << "\"revision\":" << revision << ",";
   out << "\"active\":" << state.active << ",";
   out << "\"mode\":" << static_cast<int>(state.mode) << ",";
   out << "\"canUndo\":" << (CanUndo() ? "true" : "false") << ",";
@@ -1854,6 +2002,7 @@ std::string Document::SceneJson() const {
     out << "\"faces\":" << o.mesh.FaceCount() << ",";
     out << "\"pos\":[" << FormatFloat(o.position.x) << "," << FormatFloat(o.position.y) << ","
         << FormatFloat(o.position.z) << "],";
+    out << "\"shading\":" << o.shading << ",";
     const Vec3 euler = QuatToEulerDeg(o.rotation);
     out << "\"rot\":[" << FormatFloat(euler.x) << "," << FormatFloat(euler.y) << ","
         << FormatFloat(euler.z) << "],";

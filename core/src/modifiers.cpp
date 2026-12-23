@@ -140,7 +140,7 @@ Mesh CatmullClark(const Mesh& mesh, int levels) {
   return current;
 }
 
-static Mesh TriangulateMesh(const Mesh& mesh) {
+Mesh TriangulateMesh(const Mesh& mesh) {
   Mesh out = mesh;
   out.faces.clear();
   out.faces.reserve(mesh.FaceCount() * 2);
@@ -155,7 +155,7 @@ static Mesh TriangulateMesh(const Mesh& mesh) {
   return out;
 }
 
-static Mesh SolidifyMesh(const Mesh& mesh, float thickness) {
+Mesh SolidifyMesh(const Mesh& mesh, float thickness) {
   if (mesh.Empty() || std::fabs(thickness) < 1.0e-5f) return mesh;
   const int nv = mesh.VertexCount();
   std::vector<Vec3> normals(nv, Vec3{0.0f, 0.0f, 0.0f});

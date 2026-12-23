@@ -31,6 +31,8 @@ struct Object {
   Vec3 scale{1.0f, 1.0f, 1.0f};
   Material material;
   bool visible = true;
+  // 0 flat, 1 auto smooth (40 degree limit), 2 smooth.
+  int shading = 1;
   std::vector<Modifier> modifiers;
 
   bool HasEnabledModifiers() const {
@@ -82,6 +84,8 @@ enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, To
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
 
 Mesh EvaluateObject(const Object& object);
+Mesh SolidifyMesh(const Mesh& mesh, float thickness);
+Mesh TriangulateMesh(const Mesh& mesh);
 Mesh MirrorMesh(const Mesh& mesh, int axisMask);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
@@ -99,6 +103,9 @@ class Document {
   std::vector<UndoEntry> redoStack;
   TransformSession session;
   bool snapEnabled = false;
+  bool proportionalEditing = false;
+  float proportionalRadius = 1.0f;
+  uint64_t revision = 0;
   float viewportWidth = 1.0f;
   float viewportHeight = 1.0f;
 
@@ -153,10 +160,13 @@ class Document {
   void SetObjectColor(float r, float g, float b);
   void SetObjectMaterial(float roughness, float metalness);
   void RenameActiveObject(const std::string& newName);
+  void SetObjectShading(int mode);
   void ResetActiveTransform();
   void SetActiveTransform(const Vec3& position, const Vec3& rotationDeg, const Vec3& scale);
   bool AddModifier(int type);
   bool RemoveModifier(int index);
+  bool MoveModifier(int index, int delta);
+  bool ApplyModifiers();
   bool SetModifierParam(int index, int param, float value);
   bool SetModifierEnabled(int index, bool enabled);
 
@@ -176,6 +186,9 @@ class Document {
   bool DeleteSelection();
   bool DuplicateSelection();
   bool FlipNormals();
+  bool SmoothSelection();
+  bool SolidifyMeshOp(float thickness);
+  bool MergeByDistance(float tolerance);
 
   // Transforms.
   bool BeginTransform(int kind, int axis);
@@ -184,6 +197,13 @@ class Document {
   bool ApplyTransform(int kind, int axis, float value);
   void SetSnap(bool on) { snapEnabled = on; }
   bool SnapEnabled() const { return snapEnabled; }
+  void SetProportional(bool on, float radius) {
+    proportionalEditing = on;
+    proportionalRadius = Clamp(radius, 0.05f, 50.0f);
+  }
+  bool ProportionalEnabled() const { return proportionalEditing; }
+  float ProportionalRadius() const { return proportionalRadius; }
+  uint64_t Revision() const { return revision; }
   float TransformValue() const;
   Vec3 SelectionPivot(bool* visible) const;
   Vec3 SelectionCenterWorld(bool* visible) const;

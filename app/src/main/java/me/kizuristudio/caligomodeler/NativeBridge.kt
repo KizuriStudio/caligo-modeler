@@ -64,6 +64,14 @@ object NativeBridge {
     external fun setObjectMaterial(handle: Long, roughness: Float, metalness: Float)
     external fun renameActiveObject(handle: Long, name: String)
     external fun resetActiveTransform(handle: Long)
+    external fun smoothSelection(handle: Long): Boolean
+    external fun solidifyMesh(handle: Long, thickness: Float): Boolean
+    external fun mergeByDistance(handle: Long, tolerance: Float): Boolean
+    external fun setProportional(handle: Long, on: Boolean, radius: Float)
+    external fun setObjectShading(handle: Long, mode: Int)
+    external fun getRevision(handle: Long): Int
+    external fun moveModifier(handle: Long, index: Int, delta: Int): Boolean
+    external fun applyModifiers(handle: Long): Boolean
     external fun setActiveTransform(
         handle: Long,
         px: Float, py: Float, pz: Float,

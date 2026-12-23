@@ -52,6 +52,7 @@ data class ObjectUi(
     val pos: FloatArray,
     val rot: FloatArray,
     val scale: FloatArray,
+    val shading: Int,
     val modifiers: List<ModifierUi>
 )
 
@@ -71,6 +72,7 @@ data class SceneUi(
     val undoLabel: String = "",
     val redoLabel: String = "",
     val selected: Int = 0,
+    val revision: Int = 0,
     val objects: List<ObjectUi> = emptyList(),
     val stats: StatsUi = StatsUi()
 )
@@ -184,6 +186,7 @@ fun parseSceneJson(json: String): SceneUi {
                         pos = pos,
                         rot = rot,
                         scale = scale,
+                        shading = o.optInt("shading", 1),
                         modifiers = modifiers
                     )
                 )
@@ -205,6 +208,7 @@ fun parseSceneJson(json: String): SceneUi {
             undoLabel = root.optString("undoLabel", ""),
             redoLabel = root.optString("redoLabel", ""),
             selected = root.optInt("selected", 0),
+            revision = root.optInt("revision", 0),
             objects = objects,
             stats = stats
         )

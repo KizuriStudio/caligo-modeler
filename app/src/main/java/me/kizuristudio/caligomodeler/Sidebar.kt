@@ -332,6 +332,21 @@ private fun ObjectProperties(vm: EditorViewModel) {
         )
     }
     Spacer(Modifier.height(10.dp))
+    FieldLabel("Sombreamento")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        val shadingOptions = listOf("Plano", "Automático", "Suave")
+        shadingOptions.forEachIndexed { index, label ->
+            FlatButton(
+                text = label,
+                onClick = { vm.setShading(index) },
+                active = active.shading == index,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+    Spacer(Modifier.height(10.dp))
     FieldLabel("Cor do objeto")
     Spacer(Modifier.height(4.dp))
     var pickerOpen by remember { mutableStateOf(false) }
@@ -573,9 +588,19 @@ private fun ModifierProperties(vm: EditorViewModel) {
             modifier = Modifier.padding(bottom = 8.dp)
         )
     }
+    if (active.modifiers.isNotEmpty()) {
+        FlatButton(
+            text = "Aplicar todos os modificadores",
+            onClick = { vm.applyModifiers() },
+            icon = KIconKind.Check,
+            modifier = Modifier.fillMaxWidth(),
+            height = 24
+        )
+        Spacer(Modifier.height(6.dp))
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         active.modifiers.forEachIndexed { index, modifier ->
-            ModifierPanel(vm, index, modifier)
+            ModifierPanel(vm, index, modifier, active.modifiers.size)
         }
     }
     Spacer(Modifier.height(8.dp))
@@ -595,7 +620,7 @@ private fun ModifierProperties(vm: EditorViewModel) {
 }
 
 @Composable
-private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi) {
+private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi, count: Int) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -609,6 +634,25 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi)
                 color = if (modifier.enabled) Kz.Paper else Kz.Muted,
                 modifier = Modifier.weight(1f)
             )
+            IconButton(
+                kind = KIconKind.ArrowUp,
+                onClick = { vm.moveModifier(index, -1) },
+                enabled = index > 0,
+                boxSize = 20,
+                iconSize = 12,
+                tint = Kz.Muted,
+                label = "Mover para cima"
+            )
+            IconButton(
+                kind = KIconKind.ArrowDown,
+                onClick = { vm.moveModifier(index, 1) },
+                enabled = index < count - 1,
+                boxSize = 20,
+                iconSize = 12,
+                tint = Kz.Muted,
+                label = "Mover para baixo"
+            )
+            Spacer(Modifier.width(2.dp))
             KzCheckbox(
                 checked = modifier.enabled,
                 onCheckedChange = { vm.setModifierEnabled(index, it) }
@@ -950,6 +994,7 @@ fun ValueParamDialog(
     initial: Float,
     range: ClosedFloatingPointRange<Float>,
     confirmLabel: String = "Aplicar",
+    decimals: Int = 2,
     onConfirm: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -982,7 +1027,7 @@ fun ValueParamDialog(
                                 .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                text = formatDecimal(value, 2),
+                                text = formatDecimal(value, decimals),
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontFamily = PlexMono,
                                     fontWeight = FontWeight.SemiBold,
@@ -1251,7 +1296,7 @@ fun AboutDialog(onDismiss: () -> Unit) {
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = "Caligo Modeler 0.4.0-dev",
+                        text = "Caligo Modeler 0.5.0-dev",
                         style = MaterialTheme.typography.titleMedium,
                         color = Kz.Paper
                     )

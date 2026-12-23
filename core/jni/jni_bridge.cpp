@@ -295,6 +295,46 @@ JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_resetActi
   Get(handle)->ResetActiveTransform();
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_smoothSelection(JNIEnv*, jobject,
+                                                                                           jlong handle) {
+  return Get(handle)->SmoothSelection() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_solidifyMesh(JNIEnv*, jobject, jlong handle,
+                                                                                       jfloat thickness) {
+  return Get(handle)->SolidifyMeshOp(thickness) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_mergeByDistance(JNIEnv*, jobject,
+                                                                                          jlong handle,
+                                                                                          jfloat tolerance) {
+  return Get(handle)->MergeByDistance(tolerance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setProportional(JNIEnv*, jobject, jlong handle,
+                                                                                      jboolean on, jfloat radius) {
+  Get(handle)->SetProportional(on == JNI_TRUE, radius);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectShading(JNIEnv*, jobject,
+                                                                                       jlong handle, jint mode) {
+  Get(handle)->SetObjectShading(static_cast<int>(mode));
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getRevision(JNIEnv*, jobject, jlong handle) {
+  return static_cast<jint>(Get(handle)->Revision());
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_moveModifier(JNIEnv*, jobject, jlong handle,
+                                                                                       jint index, jint delta) {
+  return Get(handle)->MoveModifier(static_cast<int>(index), static_cast<int>(delta)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_applyModifiers(JNIEnv*, jobject,
+                                                                                         jlong handle) {
+  return Get(handle)->ApplyModifiers() ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setActiveTransform(
     JNIEnv*, jobject, jlong handle, jfloat px, jfloat py, jfloat pz, jfloat rx, jfloat ry, jfloat rz,
     jfloat sx, jfloat sy, jfloat sz) {

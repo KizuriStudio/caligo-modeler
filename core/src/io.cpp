@@ -15,7 +15,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 1;
+constexpr uint32_t kProjectVersion = 2;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -144,6 +144,8 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     WritePod(out, object.material.metalness);
     const uint8_t visible = object.visible ? 1 : 0;
     WritePod(out, visible);
+    const uint8_t shading = static_cast<uint8_t>(std::max(0, std::min(2, object.shading)));
+    WritePod(out, shading);
     const uint32_t modifierCount = static_cast<uint32_t>(object.modifiers.size());
     WritePod(out, modifierCount);
     for (const Modifier& modifier : object.modifiers) {
@@ -194,7 +196,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
   in.read(magic, sizeof(magic));
   if (!in || std::memcmp(magic, kProjectMagic, sizeof(kProjectMagic)) != 0) return false;
   uint32_t version = 0;
-  if (!ReadPod(in, version) || version != kProjectVersion) return false;
+  if (!ReadPod(in, version) || (version != 1 && version != kProjectVersion)) return false;
   DocumentState st;
   std::string docName;
   Camera cam;
@@ -217,6 +219,11 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
     uint8_t visible = 1;
     if (!ReadPod(in, visible)) return false;
     object.visible = visible != 0;
+    if (version >= 2) {
+      uint8_t shading = 1;
+      if (!ReadPod(in, shading)) return false;
+      object.shading = shading > 2 ? 1 : static_cast<int>(shading);
+    }
     uint32_t modifierCount = 0;
     if (!ReadPod(in, modifierCount) || modifierCount > 64) return false;
     object.modifiers.resize(modifierCount);
@@ -224,7 +231,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       uint32_t type = 0;
       uint8_t enabled = 1;
       if (!ReadPod(in, type) || !ReadPod(in, enabled)) return false;
-      if (type > 2) return false;
+      if (type > 4) return false;
       modifier.type = static_cast<ModifierType>(type);
       modifier.enabled = enabled != 0;
       for (float& p : modifier.params) {
