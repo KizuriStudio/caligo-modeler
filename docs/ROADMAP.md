@@ -17,11 +17,11 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.4.0-dev, código 19)
+## Estado atual (base 1.5.0-dev, código 20)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 700 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 838 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
 - Projetos salvos em arquivo próprio v4 com migração automática de arquivos v1 a v3, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
@@ -31,7 +31,8 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 - Hierarquia no Outliner em árvore, com expandir, recolher e recuo por nível, duplicar e apagar subárvores, importação e exportação GLB/GLTF com nós vazios e transformações locais, e transformação de objeto por matriz própria no renderizador.
 - Viewport para malhas densas: acima de 200 mil faces o wireframe vira caixa delimitadora no modo Objeto e só a seleção nos modos de edição, sem limite de geometria; exportação de modelos em segundo plano; seleção por BVH em cache.
 - Transformações com mover, girar, escalar, alças de eixo, valor exato, snap opcional e edição proporcional.
-- Operações de malha: extrudar, extrudar individual, inserir face, inserir região, bisel com segmentos, girar perfil, criar ponte, cortar com linha, subdividir, loop cut, loop na seleção, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, fundir por distância, inverter e recalcular normais.
+- Operações de malha: extrudar, extrudar individual, extrudar ao longo, inserir face, inserir região, inserir com profundidade, bisel com perfil, porcentagem e ângulo limite, girar perfil em eixo padrão ou personalizado, criar ponte entre faces e entre loops, Grid Fill, faca interativa, Knife Project, cortar com linha e por plano com preenchimento e escolha de lado, subdividir, loop cut com múltiplos cortes, loop na seleção, deslizar aresta ou vértice, transformar vértices (esfera, cisalhamento, achatamento, aleatorizar e suavizar), rasgar, dividir seleção, dividir por aresta, soldar, fundir por distância, remover degeneradas, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, inverter e recalcular normais.
+- Precisão de transformação e seleção: Cursor 3D como pivô e alvo de snap, pivôs alternativos, snap magnético em vértice, aresta, face, ponto médio, incremento e rotação, trava de eixo X, Y e Z no arraste, espelho de transformação, seleção por similaridade, contorno, não manifold, por lados e caminho mais curto, e ajuste dos últimos parâmetros da operação recente.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
 - Modificadores: Espelho, Array, Subdivisão Catmull-Clark, Solidificar, Triangular, Bisel, Booleano (união, diferença, interseção), Deformar simples (torção e afunilamento), Moldar em forma (esfera, cilindro, cubo), Deslocar, Fundir e Suavizar.
 - Cena com luzes de ponto, sol e spotlight, câmera da cena, até 8 luzes dinâmicas e exportação de PNG limpo em 1x, 2x e 4K.
@@ -41,8 +42,7 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 
 ### O que ainda falta para chegar ao nível Blender
 
-- Multiresolução, máscara de escultura, simetria em Y e Z, pressão e inclinação de caneta, topologia dinâmica e pincéis de detalhe.
-- Ferramentas de precisão para topologia: deslizar aresta e vértice, corte por faca, grid fill, bridge de loops, perfis de bisel, rip, split, seleção por similaridade, marcação de costuras e vincos.
+- Divisão explícita de trabalho em threads no núcleo durante escultura e remoção de detalhe na topologia dinâmica.
 - Modificadores mais usados em produção: Screw, Wireframe, Decimate, Remesh, Shrinkwrap, Lattice, Curve, Bend, Skin e Geometry Nodes.
 - UV: camadas, costuras, desdobramento automático e manual, empacotamento, editor de UV.
 - Materiais por face, múltiplos slots, texturas de imagem e procedurais, grafo de shaders, pintura de textura e de vértice.
@@ -73,7 +73,7 @@ Sem esta base, escultura, UV, texturas e animação ficam limitadas. É a fase m
 - Formato de projeto versionado com migração automática de arquivos antigos.
 - Testes de regressão para formato de arquivo, JNI e renderização.
 
-Status: base implementada na versão 1.3.0-dev (código 18) e ampliada na 1.4.0-dev (código 19), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4, migração v1 a v3 e escultura com patches esparsos.
+Status: base implementada na versão 1.3.0-dev (código 18), ampliada na 1.4.0-dev (código 19) e mantida na 1.5.0-dev (código 20), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4, migração v1 a v3 e escultura com patches esparsos.
 
 ### Fase 2: Escultura digital
 
@@ -118,6 +118,8 @@ Critério de aceite: esculpir uma cabeça ou criatura simples com dezenas de mil
 - Snap magnético em vértice, aresta, face, ponto médio, incremento e alinhamento de rotação.
 - Trava de eixo para X, Y e Z durante arraste e transformação com espelho de eixo.
 - Histórico de operações com ajuste dos últimos parâmetros.
+
+Status: implementada na versão 1.5.0-dev (código 20), com aba Precisão no painel lateral para cursor 3D, pivôs, snap magnético, trava de eixo, espelho, bisect e ajuste da última operação; faca interativa com pontos no viewport; diálogos para as operações do menu Malha; e testes de regressão no host cobrindo as operações, transformações espelhadas, histórico, faca e JSON da cena. A marcação e limpeza de costura, sharp, crease e peso de bisel continua acessível no modo Aresta.
 
 Critério de aceite: modelar uma peça mecânica detalhada com painéis, parafusos, furos, chanfros e simetria sem precisar de atalhos externos.
 
@@ -293,14 +295,13 @@ As versões abaixo são marcos internos, não datas. Cada uma vira build dev e s
 
 | Marco | Conteúdo principal | Resultado para quem modela |
 | --- | --- | --- |
-| 1.2 | Fase 1 (base de atributos, materiais por face e renderizador) e Fase 2 (escultura, remalhagem e multiresolução) | Formas orgânicas e detalhe esculpido direto no aplicativo |
-| 1.3 | Fase 3 (modelagem avançada e precisão) | Peças mecânicas e topologia limpa com ferramentas familiares do Blender |
-| 1.4 | Fase 4 (modificadores de produção) | Fluxo não destrutivo de verdade |
-| 1.5 | Fase 5 (UV) e Fase 6 (materiais, texturas e pintura) | Modelos com acabamento, cor, textura e normal map |
-| 1.6 | Fase 7 (viewport e renderização) | Apresentação e render final com qualidade |
-| 1.7 | Fase 8 (curvas, texto e superfícies) e Fase 9 (armadura e animação) | Logotipos, tubulações, personagens e robôs animados |
-| 1.8 | Fase 12 (interoperabilidade) e Fase 13 (experiência de trabalho) | Levar e trazer projetos de outros programas com conforto |
-| 2.0 | Fase 10 (simulação), Fase 11 (nós e scripting) e Fase 14 (maturidade) | Efeitos, geometria procedural, automação e base sólida para produção |
+| 1.2 e 1.4 | Fase 1 (base de atributos, materiais por face e renderizador) e Fase 2 (escultura, remalhagem e multiresolução) | Formas orgânicas e detalhe esculpido direto no aplicativo |
+| 1.5 | Fase 3 (modelagem avançada e precisão) | Peças mecânicas e topologia limpa com ferramentas familiares do Blender |
+| 1.6 | Fase 4 (modificadores de produção) | Fluxo não destrutivo de verdade |
+| 1.7 | Fase 5 (UV) e Fase 6 (materiais, texturas e pintura) | Modelos com acabamento, cor, textura e normal map |
+| 1.8 | Fase 7 (viewport e renderização) | Apresentação e render final com qualidade |
+| 1.9 | Fase 8 (curvas, texto e superfícies) e Fase 9 (armadura e animação) | Logotipos, tubulações, personagens e robôs animados |
+| 2.0 | Fases 10 a 14 (simulação, nós e scripting, interoperabilidade, experiência de trabalho e maturidade) | Efeitos, geometria procedural, automação e base sólida para produção |
 
 ## Dependências técnicas principais
 

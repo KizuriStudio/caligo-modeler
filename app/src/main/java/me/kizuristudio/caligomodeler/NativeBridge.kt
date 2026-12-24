@@ -193,6 +193,57 @@ object NativeBridge {
     external fun getLastError(handle: Long): String
     external fun getPivot(handle: Long): FloatArray
 
+    external fun setCursor3D(handle: Long, x: Float, y: Float, z: Float)
+    external fun getCursor3D(handle: Long): FloatArray
+    external fun setPivotMode(handle: Long, mode: Int)
+    external fun setSnapConfig(handle: Long, targets: Int, increment: Float, rotationDeg: Float)
+    external fun setAxisLock(handle: Long, axis: Int)
+    external fun setMirrorAxis(handle: Long, axis: Int)
+    external fun snapWorldAt(handle: Long, x: Float, y: Float): FloatArray
+    external fun adjustLastOperation(handle: Long, paramIndex: Int, value: Float): Boolean
+
+    external fun knifeBegin(handle: Long, x: Float, y: Float)
+    external fun knifeAddPoint(handle: Long, x: Float, y: Float)
+    external fun knifeFinish(handle: Long): Boolean
+    external fun knifeCancel(handle: Long)
+    external fun knifeProjectObject(handle: Long, cutterIndex: Int): Boolean
+
+    external fun extrudeAlong(
+        handle: Long, dx: Float, dy: Float, dz: Float, normalScale: Float, individual: Boolean
+    ): Boolean
+    external fun insetDepth(handle: Long, amount: Float, depth: Float, region: Boolean): Boolean
+    external fun bevelEx(
+        handle: Long, width: Float, segments: Int, profile: Float, percent: Float, angleLimitDeg: Float
+    ): Boolean
+    external fun spinEx(
+        handle: Long, ax: Float, ay: Float, az: Float, angleDeg: Float, steps: Int,
+        duplicate: Boolean, mergeEnds: Boolean
+    ): Boolean
+    external fun bisectPlane(
+        handle: Long, px: Float, py: Float, pz: Float, nx: Float, ny: Float, nz: Float,
+        fill: Boolean, keepSide: Int
+    ): Boolean
+    external fun bisectScreenEx(
+        handle: Long, x0: Float, y0: Float, x1: Float, y1: Float, fill: Boolean, keepSide: Int
+    ): Boolean
+    external fun slideSelection(handle: Long, factor: Float): Boolean
+    external fun loopCutSelectedEx(handle: Long, cuts: Int, slide: Float, selectRing: Boolean): Boolean
+    external fun gridFill(handle: Long): Boolean
+    external fun bridgeLoops(handle: Long, segments: Int, twist: Boolean): Boolean
+    external fun bridgeFacesEx(handle: Long, segments: Int, twist: Boolean): Boolean
+    external fun vertexTransform(handle: Long, op: Int, axis: Int, factor: Float): Boolean
+    external fun rip(handle: Long, dx: Float, dy: Float, dz: Float, factor: Float, fill: Boolean): Boolean
+    external fun splitSelection(handle: Long): Boolean
+    external fun splitByEdge(handle: Long): Boolean
+    external fun weldSelection(handle: Long, toCenter: Boolean): Boolean
+    external fun removeDoublesSelection(handle: Long, tolerance: Float): Boolean
+    external fun removeDegenerate(handle: Long, tolerance: Float): Boolean
+    external fun selectSimilar(handle: Long, criterion: Int, threshold: Float): Boolean
+    external fun selectBoundary(handle: Long): Boolean
+    external fun selectNonManifold(handle: Long): Boolean
+    external fun selectBySides(handle: Long, sides: Int): Boolean
+    external fun selectShortestPath(handle: Long): Boolean
+
     external fun saveProject(handle: Long, path: String): Boolean
     external fun loadProject(handle: Long, path: String): Boolean
     external fun exportModel(handle: Long, path: String, format: Int): Boolean

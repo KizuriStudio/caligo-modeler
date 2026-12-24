@@ -596,28 +596,50 @@ bool RecalculateNormals(Mesh& mesh) {
   return changed;
 }
 
-bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, bool selectionOnly) {
+bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, bool selectionOnly,
+                        float profile, float percent, float angleLimitDeg) {
   if (width <= 1.0e-5f || mesh.faces.empty()) return false;
   segments = ClampInt(segments, 1, 12);
+  profile = Clamp(profile, 0.0f, 1.0f);
   Topology t = BuildTopology(mesh);
   const int nf = static_cast<int>(mesh.faces.size());
   const int ne = static_cast<int>(t.edges.size());
+  if (percent > 0.0f) {
+    double totalLength = 0.0;
+    int count = 0;
+    for (int e = 0; e < ne; ++e) {
+      if (t.edgeFaces[e].size() != 2) continue;
+      totalLength += static_cast<double>(Length(mesh.positions[t.edges[e].a] - mesh.positions[t.edges[e].b]));
+      ++count;
+    }
+    if (count > 0) width = static_cast<float>(totalLength / count) * (percent / 100.0f);
+    if (width <= 1.0e-5f) return false;
+  }
+  auto angleAllowed = [&](int e) {
+    if (angleLimitDeg <= 1.0e-4f) return true;
+    if (t.edgeFaces[e].size() != 2) return false;
+    const Vec3 n0 = FaceNormal(mesh, t.edgeFaces[e][0]);
+    const Vec3 n1 = FaceNormal(mesh, t.edgeFaces[e][1]);
+    const float dot = Clamp(Dot(n0, n1), -1.0f, 1.0f);
+    const float deg = std::acos(dot) * 180.0f / kPi;
+    return deg >= angleLimitDeg - 1.0e-3f;
+  };
   std::vector<uint8_t> beveled(ne, 0);
   std::unordered_map<uint64_t, int> edgeIndex;
   edgeIndex.reserve(t.edges.size() * 2);
   for (int e = 0; e < ne; ++e) {
     edgeIndex.emplace(EdgeKey(t.edges[e].a, t.edges[e].b), e);
-    if (t.edgeFaces[e].size() == 2) beveled[e] = selectionOnly ? 0 : 1;
+    if (t.edgeFaces[e].size() == 2 && angleAllowed(e)) beveled[e] = selectionOnly ? 0 : 1;
   }
   if (selectionOnly) {
     if (!sel.edges.empty()) {
       for (int e = 0; e < ne; ++e) {
-        if (t.edgeFaces[e].size() != 2) continue;
+        if (t.edgeFaces[e].size() != 2 || !angleAllowed(e)) continue;
         if (sel.edges.count(EdgeKey(t.edges[e].a, t.edges[e].b))) beveled[e] = 1;
       }
     } else if (sel.faces.size() == mesh.faces.size()) {
       for (int e = 0; e < ne; ++e) {
-        if (t.edgeFaces[e].size() != 2) continue;
+        if (t.edgeFaces[e].size() != 2 || !angleAllowed(e)) continue;
         const bool f0 = sel.faces[t.edgeFaces[e][0]] != 0;
         const bool f1 = sel.faces[t.edgeFaces[e][1]] != 0;
         if (f0 != f1) beveled[e] = 1;
@@ -632,7 +654,7 @@ bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, b
     }
     if (!any) {
       for (int e = 0; e < ne; ++e) {
-        if (t.edgeFaces[e].size() == 2) beveled[e] = 1;
+        if (t.edgeFaces[e].size() == 2 && angleAllowed(e)) beveled[e] = 1;
       }
     }
   }
@@ -810,7 +832,7 @@ bool BevelSelectedEdges(Mesh& mesh, Selection& sel, float width, int segments, b
     ringB[segments] = bG;
     for (int s = 1; s < segments; ++s) {
       const float tt = static_cast<float>(s) / static_cast<float>(segments);
-      const float off = bulge * std::sin(kPi * tt);
+      const float off = bulge * std::sin(kPi * tt) * (profile * 2.0f);
       const Vec3 pa = Lerp(out.positions[aF], out.positions[aG], tt) + outward * off;
       const Vec3 pb = Lerp(out.positions[bF], out.positions[bG], tt) + outward * off;
       ringA[s] = static_cast<int>(out.positions.size());

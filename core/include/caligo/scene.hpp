@@ -195,6 +195,28 @@ class Document {
   bool snapEnabled = false;
   bool proportionalEditing = false;
   float proportionalRadius = 1.0f;
+  // Phase 3 precision state.
+  Vec3 cursor3D{0.0f, 0.0f, 0.0f};
+  int pivotMode = 0;  // 0 median, 1 3D cursor, 2 individual, 3 active, 4 bounding box, 5 object origin
+  int snapTargets = 0;  // bit 0 vertex, 1 edge, 2 face, 3 midpoint, 4 increment, 5 rotation
+  float snapIncrement = 0.25f;
+  float snapRotationDeg = 15.0f;
+  int axisLock = 0;  // 0 off, 1 X, 2 Y, 3 Z
+  int mirrorAxis = 0;  // 0 off, 1 X, 2 Y, 3 Z
+  bool knifeActive = false;
+  std::vector<Vec2> knifeScreen;
+  std::vector<Vec3> knifeWorld;
+  struct LastOperation {
+    bool valid = false;
+    std::string kind;
+    std::string label;
+    int paramCount = 0;
+    std::array<float, 12> params{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    DocumentState before;
+    uint64_t atRevision = 0;
+  };
+  LastOperation lastOp;
+  bool LastOperationValid() const { return lastOp.valid && lastOp.atRevision == revision; }
   uint64_t revision = 0;
   float viewportWidth = 1.0f;
   float viewportHeight = 1.0f;
@@ -281,6 +303,19 @@ class Document {
   int AddImageAsset(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes);
 
   // Attribute tools for the active object.
+  // Phase 3 precision, snapping and history.
+  void SetCursor3D(const Vec3& value);
+  void SetPivotMode(int mode);
+  void SetSnapConfig(int targets, float increment, float rotationDeg);
+  void SetAxisLock(int axis);
+  void SetMirrorAxis(int axis);
+  bool SnapWorldAt(float screenX, float screenY, Vec3* outWorld) const;
+  bool HasLastOperation() const { return LastOperationValid(); }
+  const LastOperation& LastOp() const { return lastOp; }
+  bool AdjustLastOperation(int paramIndex, float value);
+  void RecordLastOperation(const std::string& kind, const std::string& label,
+                           const std::array<float, 12>& params, int paramCount, const DocumentState& before);
+
   bool SetSelectedEdgesMark(uint8_t flag, bool enabled);
   bool SetSelectedEdgesCrease(float crease);
   bool SetSelectedEdgesBevelWeight(float weight);
@@ -318,6 +353,36 @@ class Document {
   bool BoxSelect(float x0, float y0, float x1, float y1, int op);
   bool LoopCutAt(float screenX, float screenY, float thresholdPx, float t);
   bool LoopCutSelected(float t);
+  bool LoopCutSelectedEx(int cuts, float slide, bool selectRing);
+
+  // Phase 3 mesh operations.
+  bool ExtrudeAlong(float dx, float dy, float dz, float normalScale, bool individual);
+  bool InsetDepth(float amount, float depth, bool region);
+  bool BevelEx(float width, int segments, float profile, float percent, float angleLimitDeg);
+  bool SpinEx(float ax, float ay, float az, float angleDeg, int steps, bool duplicate, bool mergeEnds);
+  bool BisectPlane(const Vec3& point, const Vec3& normal, bool fill, int keepSide);
+  bool BisectScreenEx(float x0, float y0, float x1, float y1, bool fill, int keepSide);
+  bool SlideSelectionOp(float factor);
+  bool GridFill();
+  bool BridgeLoops(int segments, bool twist);
+  bool BridgeFacesEx(int segments, bool twist);
+  bool VertexTransform(int op, int axis, float factor);
+  bool Rip(float dx, float dy, float dz, float factor, bool fill);
+  bool SplitSelection();
+  bool SplitByEdgeOp();
+  bool WeldSelection(bool toCenter);
+  bool RemoveDoublesInSelection(float tolerance);
+  bool RemoveDegenerate(float tolerance);
+  bool SelectSimilarOp(int criterion, float threshold);
+  bool SelectBoundaryOp();
+  bool SelectNonManifoldOp();
+  bool SelectBySides(int sides);
+  bool SelectShortestPathOp();
+  void KnifeBegin(float screenX, float screenY);
+  void KnifeAddPoint(float screenX, float screenY);
+  bool KnifeFinish();
+  void KnifeCancel();
+  bool KnifeProjectObject(int cutterIndex);
 
   // Mesh operations (use current selection mode).
   bool Extrude(float distance);
@@ -390,6 +455,7 @@ class Document {
   uint64_t Revision() const { return revision; }
   float TransformValue() const;
   Vec3 SelectionPivot(bool* visible) const;
+  int SculptAccelBuilds() const { return sculptAccelBuilds; }
   Vec3 SelectionCenterWorld(bool* visible) const;
 
   // IO.
@@ -443,6 +509,12 @@ class Document {
 
  private:
   bool CommitOp(const DocumentState& before, const std::string& label, bool ok);
+  Vec3 PivotLocal(const Object& object, const Mesh& mesh) const;
+  void ApplyMirrorCounterparts(const Object& object, Mesh& mesh, const std::vector<int>& selected,
+                               int kind, const Vec3& delta, float angle, const Vec3& axis, float factor,
+                               int scaleAxis, const Vec3& pivot);
+  bool ResolveKnifeWorld(float screenX, float screenY, Vec3* outWorld) const;
+  bool ExecuteLastOperation();
   void ApplyMove(const Vec3& delta);
   void ApplyRotate(float angle, const Vec3& axis);
   void ApplyScale(float factor, int axis);
@@ -464,6 +536,10 @@ class Document {
   void ResetMultiresCache();
   void ClearSculptStroke();
   void RefreshSculptSurface(const std::vector<int>& movedVerts);
+  void DeactivateSculptSurface();
+  bool SculptAccelCurrent(const Object& object, int objectIndex) const;
+  void EnsureSculptAccel(const Object& object, int objectIndex) const;
+  void CaptureSculptStrokeBase(const std::vector<int>& verts);
   bool sculptStrokeActive = false;
   bool sculptStrokeChanged = false;
   bool sculptTopologyChanged = false;
@@ -474,6 +550,8 @@ class Document {
   DocumentState sculptBase;
   std::vector<Vec3> sculptStrokeBasePositions;
   std::vector<float> sculptStrokeBaseMask;
+  std::vector<uint32_t> sculptBaseStamp;
+  uint32_t sculptBaseGeneration = 0;
   bool sculptStrokeHasMask = false;
   bool sculptDynamicTopology = false;
   float sculptDynamicDetail = 0.5f;
@@ -499,10 +577,13 @@ class Document {
   float sculptGrabWorldPerPixel = 0.001f;
   float sculptGrabDownX = 0.0f;
   float sculptGrabDownY = 0.0f;
-  std::vector<Vec3> sculptGrabBase;
   std::vector<int> sculptGrabTouched;
   mutable SculptAccel sculptAccel;
   mutable bool sculptAccelReady = false;
+  mutable int sculptAccelObject = -1;
+  mutable int sculptAccelVertexCount = -1;
+  mutable int sculptAccelFaceCount = -1;
+  mutable int sculptAccelBuilds = 0;
   Mat4 sculptSurfaceWorld = Mat4Identity();
   std::vector<int> sculptMovedScratch;
   std::vector<int> sculptAffectedScratch;

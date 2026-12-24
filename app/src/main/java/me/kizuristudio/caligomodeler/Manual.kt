@@ -143,10 +143,16 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "O cubo branco no centro do Escalar aumenta ou reduz tudo proporcionalmente, em todos os eixos.",
                 "O círculo central do Mover desloca no plano da tela e o anel externo do Girar gira livre.",
                 "O botão Valor abre a entrada numérica exata para a operação atual.",
-                "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport."
+                "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport.",
+                "Na aba Precisão do painel lateral, o Snap magnético tem alvos separados para vértice, aresta, face, meio, incremento e rotação, com ajuste do incremento e do passo de giro.",
+                "Ainda na aba Precisão ficam a trava de eixo X, Y ou Z para o arraste, o espelho de transformação em X, Y ou Z, o pivô de rotação e escala e o Cursor 3D.",
+                "O Cursor 3D pode ser digitado em X, Y e Z ou capturado no viewport pelo botão Capturar cursor. Com ele como pivô, giros e escalas acontecem ao redor do ponto marcado."
             ),
             paragraph(
                 "No painel Objeto, os campos de Posição, Rotação (em graus) e Escala também podem ser digitados diretamente. Use isso quando precisar de um número exato."
+            ),
+            paragraph(
+                "A seção Ajustar última operação, na aba Precisão, mostra controles numéricos para refazer a operação recente com outro valor, como distância da extrusão, largura e perfil do bisel, ângulo do giro, segmentos da ponte, fator do deslize ou parâmetros do rasgo."
             ),
             paragraph(
                 "Com hierarquia, mover, girar ou escalar o objeto pai move todos os filhos juntos. Selecionar um filho no Outliner e transformar age só naquele filho, mantendo a transformação local em relação ao pai."
@@ -172,13 +178,24 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Extrudar individual: cada face selecionada sobe na própria normal, separada das vizinhas.",
                 "Inserir face: cria um anel interno nas faces selecionadas, útil para dar bordas e painéis.",
                 "Inserir região: cria um anel apenas na borda externa da seleção de faces.",
-                "Bisel: chanfra as arestas selecionadas no modo Aresta, a borda das faces no modo Face ou a malha inteira quando não há seleção. Tem largura e de 1 a 8 segmentos.",
-                "Girar perfil: revolve a seleção ao redor de X, Y ou Z em um ângulo e número de passos, criando formas como taças, vasos e colunas.",
+                "Bisel: chanfra as arestas selecionadas no modo Aresta, a borda das faces no modo Face ou a malha inteira quando não há seleção. Tem largura, de 1 a 8 segmentos, perfil de -1 a 1, porcentagem de largura relativa e ângulo limite para incluir só arestas acima do ângulo.",
+                "Girar perfil: revolve a seleção ao redor de X, Y ou Z em um ângulo e número de passos, criando formas como taças, vasos e colunas. A versão de eixo personalizado aceita um vetor qualquer, duplicar o perfil original e fechar os extremos.",
                 "Criar face: fecha um contorno de vértices ou arestas selecionados com uma face nova, útil para tampar buracos.",
-                "Criar ponte: liga duas faces de mesmo número de vértices com um tubo de quads.",
-                "Cortar com linha: arraste uma linha sobre o objeto ativo para dividir as faces pelo plano que passa pela câmera e pela linha.",
+                "Extrudar ao longo e Extrudar ao longo individual: movem as faces por um vetor em X, Y ou Z, somando ainda um deslocamento na própria normal.",
+                "Inserir com profundidade: cria o anel interno e afunda ou levanta o miolo, com opção de região.",
+                "Criar ponte entre faces e Criar ponte entre loops: ligam duas faces ou dois loops abertos com segmentos intermediários e opção de torcer o alinhamento.",
+                "Grid Fill: preenche um contorno fechado de arestas com uma grade de quads.",
+                "Cortar com linha: arraste uma linha sobre o objeto ativo para dividir as faces pelo plano que passa pela câmera e pela linha. O painel Precisão escolhe se o corte é preenchido e qual lado permanece.",
+                "Cortar por plano: corta a malha por um plano definido por um ponto e um vetor normal digitados, com as mesmas opções de preenchimento e lado mantido.",
+                "Faca: ative Faca no menu Malha ou no topo do viewport e toque na malha para marcar pontos do corte. Os pontos grudam nos alvos magnéticos ativos. Use Concluir para aplicar ou Cancelar para descartar; dois dedos continuam girando e movendo a câmera.",
+                "Knife Project: escolha outro objeto visível como cortador e projeta o contorno dele sobre a malha ativa.",
                 "Subdividir: divide as faces selecionadas em partes menores para suavizar ou detalhar.",
-                "Loop cut: toque em uma aresta para inserir um corte paralelo ao redor da malha.",
+                "Loop cut: toque em uma aresta para inserir um corte paralelo ao redor da malha. Loop cut na aresta aceita vários cortes, deslize numérico e seleção do anel.",
+                "Deslizar aresta ou vértice: move a seleção ao longo das arestas vizinhas por um fator numérico.",
+                "Transformar vértices: aplica Esfera, Cisalhamento, Achatamento, Aleatorizar ou Suavizar à seleção, escolhendo eixo e fator.",
+                "Rasgar: abre a seleção ao longo das arestas ou vértices, afasta as bordas em X, Y ou Z e pode preencher o rasgo.",
+                "Dividir seleção e Dividir por aresta: separam a seleção em geometria própria ou dividem a malha ao longo da aresta escolhida.",
+                "Soldar no centro, Soldar no primeiro, Fundir seleção por distância e Remover faces degeneradas: limpam vértices duplicados, quase coincidentes e faces sem área.",
                 "Mesclar e Dissolver: juntam elementos selecionados removendo geometria interna desnecessária.",
                 "Suavizar vértices: relaxa os vértices selecionados para reduzir quinas.",
                 "Solidificar malha: dá espessura à superfície selecionada.",
@@ -191,6 +208,13 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Simetrizar em X: corta a malha no plano X zero, descarta o lado negativo e espelha o lado positivo para deixar o modelo simétrico.",
                 "Apagar: remove os elementos selecionados.",
                 "Inverter normais e Recalcular normais para fora: corrigem o lado visível das faces, importante para iluminação e exportação."
+            ),
+            titledSteps(
+                "Seleções inteligentes no menu Editar",
+                "Selecionar similares: usa o primeiro elemento selecionado como referência e marca os que combinam por lados, normal ou área nas faces, ou comprimento e ângulo entre faces nas arestas.",
+                "Selecionar contorno e Selecionar não manifold: marcam bordas abertas ou arestas com mais de duas faces.",
+                "Selecionar por lados: marca todas as faces com o número de lados escolhido.",
+                "Caminho mais curto: com dois pontos selecionados, marca o menor caminho de arestas entre eles."
             ),
             titledSteps(
                 "Operações do menu Objeto",
@@ -479,6 +503,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             bullets(
                 "O gizmo não aparece: ele só fica ativo nas ferramentas Mover, Girar e Escalar, com um objeto visível selecionado.",
                 "Uma operação não faz nada: confira o modo ativo e se há elementos selecionados. Bisel, Loop cut, Girar perfil e Ponte precisam de arestas ou faces selecionadas.",
+                "A Faca não marca pontos: toque diretamente sobre a malha ativa. Se o toque não encontrar a superfície, tente mais perto do centro de uma face.",
+                "O Cursor 3D não está onde você espera: use a aba Precisão para digitar a posição, capturar no viewport ou escolher Cursor 3D como pivô.",
                 "O modelo importado parece grande ou fora da tela: use Visualizar > Enquadrar tudo ou o botão de enquadramento no canto do viewport.",
                 "A importação foi recusada: o modelo não coube no orçamento de memória do aparelho. Feche outros aplicativos, reduza o modelo no aplicativo de origem ou tente em um aparelho com mais RAM.",
                 "Um modificador Booleano ficou sem efeito: escolha o objeto alvo no painel Modificadores. Se o alvo for apagado, o modificador é desligado.",

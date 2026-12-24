@@ -2518,6 +2518,529 @@ void TestPhase1Foundation() {
 
 }  // namespace
 
+void TestSculptUpdateRegression() {
+  auto setup = [](Document& doc) {
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.state.objects[0].mesh = MakeGrid(2.0f, 2.0f, 8);
+    doc.state.objects[0].position = {0.0f, 0.0f, 0.0f};
+    doc.state.active = 0;
+    doc.FrameAll();
+    doc.SetSculptMode(true);
+  };
+
+  // Retained surface mirror, sparse patches and cached sculpt acceleration across strokes.
+  {
+    Document doc;
+    setup(doc);
+    Mesh& mesh = doc.state.objects[0].mesh;
+    int center = -1;
+    for (int i = 0; i < mesh.VertexCount(); ++i) {
+      const Vec3& p = mesh.positions[i];
+      if (std::fabs(p.x) < 1.0e-3f && std::fabs(p.z) < 1.0e-3f) center = i;
+    }
+    Check(center >= 0, "regression grid center exists");
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, mesh.positions[center], &sx, &sy);
+    doc.BuildSurface();
+    Check(doc.sculptSurfaceActive, "regression sculpt fast surface active");
+    const size_t mirrorFloats = doc.surfaceVertices.size();
+    Check(!doc.surfaceVertices.empty(), "regression surface mirror populated");
+    const int buildsBefore = doc.SculptAccelBuilds();
+    const Vec3 beforeFirst = mesh.positions[center];
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 90.0f, 1.0f, false, 1),
+          "regression first stroke starts");
+    Check(doc.SculptAccelBuilds() == buildsBefore + 1, "regression first stroke builds sculpt accel once");
+    Check(doc.surfaceVertices.size() == mirrorFloats, "regression surface mirror retained during stroke");
+    Check(!doc.surfacePatchData.empty() && doc.surfacePatchMeta.size() % 3 == 0,
+          "regression stroke emits sparse patch records");
+    const Vec3 moved = mesh.positions[center];
+    Check(LengthSq(moved - beforeFirst) > 1.0e-8f, "regression draw stroke moves center vertex");
+    bool mirrorMoved = false;
+    for (size_t i = 0; i + static_cast<size_t>(Document::kSurfaceFloats) <= doc.surfaceVertices.size();
+         i += static_cast<size_t>(Document::kSurfaceFloats)) {
+      if (std::fabs(doc.surfaceVertices[i + 0] - moved.x) < 1.0e-5f &&
+          std::fabs(doc.surfaceVertices[i + 1] - moved.y) < 1.0e-5f &&
+          std::fabs(doc.surfaceVertices[i + 2] - moved.z) < 1.0e-5f) {
+        mirrorMoved = true;
+        break;
+      }
+    }
+    Check(mirrorMoved, "regression surface mirror receives sparse position update");
+    const int buildsAfterFirst = doc.SculptAccelBuilds();
+    Check(doc.EndSculptStroke(true), "regression first stroke commits");
+    Check(doc.surfaceVertices.size() == mirrorFloats, "regression surface mirror survives commit");
+    const Vec3 beforeCancel = mesh.positions[center];
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 60.0f, 1.0f, false, 1),
+          "regression second stroke starts");
+    Check(doc.SculptAccelBuilds() == buildsAfterFirst, "regression sculpt accel reused across strokes");
+    Check(doc.EndSculptStroke(false), "regression cancelling changed stroke reports change");
+    Check(LengthSq(mesh.positions[center] - beforeCancel) < 1.0e-10f,
+          "regression sparse base restores cancelled stroke");
+    Check(doc.SculptAccelBuilds() == buildsAfterFirst, "regression cancel keeps sculpt accel valid");
+    doc.SetSculptMode(false);
+  }
+
+  // Clearing the mirror or corrupting slots disables the fast path instead of leaving stale data.
+  {
+    Document doc;
+    setup(doc);
+    Mesh& mesh = doc.state.objects[0].mesh;
+    int center = -1;
+    for (int i = 0; i < mesh.VertexCount(); ++i) {
+      const Vec3& p = mesh.positions[i];
+      if (std::fabs(p.x) < 1.0e-3f && std::fabs(p.z) < 1.0e-3f) center = i;
+    }
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, mesh.positions[center], &sx, &sy);
+    doc.BuildSurface();
+    Check(doc.sculptSurfaceActive, "regression active before mirror clear");
+    doc.surfaceVertices.clear();
+    doc.surfaceVertices.shrink_to_fit();
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 60.0f, 1.0f, false, 1),
+          "regression stroke starts after mirror clear");
+    Check(!doc.sculptSurfaceActive && doc.sculptSlotStart.empty(), "regression missing mirror deactivates fast path");
+    Check(doc.EndSculptStroke(false), "regression stroke after mirror clear cancels");
+
+    doc.BuildSurface();
+    Check(doc.sculptSurfaceActive, "regression active before slot corruption");
+    for (int& slot : doc.sculptSlotIndices) slot = 1000000;
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 60.0f, 1.0f, false, 1),
+          "regression stroke starts with corrupt slots");
+    Check(!doc.sculptSurfaceActive && doc.sculptSlotStart.empty(), "regression invalid slots deactivate fast path");
+    Check(doc.EndSculptStroke(false), "regression stroke with corrupt slots cancels");
+    doc.SetSculptMode(false);
+  }
+
+  // Dynamic topology rebuilds the cached acceleration and full-state undo invalidates it.
+  {
+    Document doc;
+    setup(doc);
+    doc.SetSculptMode(false);
+    doc.SetMode(SelectionMode::Face);
+    doc.SelectAll();
+    Check(doc.TriangulateFaces(), "regression triangulates grid for dyntopo");
+    doc.SetMode(SelectionMode::Object);
+    doc.SetSculptMode(true);
+    Mesh& mesh = doc.state.objects[0].mesh;
+    int center = -1;
+    for (int i = 0; i < mesh.VertexCount(); ++i) {
+      const Vec3& p = mesh.positions[i];
+      if (std::fabs(p.x) < 1.0e-3f && std::fabs(p.z) < 1.0e-3f) center = i;
+    }
+    float sx = 0.0f;
+    float sy = 0.0f;
+    Project(doc, mesh.positions[center], &sx, &sy);
+    doc.BuildSurface();
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 60.0f, 0.4f, false, 1),
+          "regression warmup stroke starts");
+    Check(doc.EndSculptStroke(true), "regression warmup stroke commits");
+    const int buildsWarm = doc.SculptAccelBuilds();
+    doc.SetSculptDynamicTopology(true, 0.9f);
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 110.0f, 0.6f, false, 1),
+          "regression dyntopo stroke starts");
+    Check(doc.SculptAccelBuilds() > buildsWarm, "regression dyntopo rebuilds sculpt accel");
+    Check(doc.EndSculptStroke(true), "regression dyntopo stroke commits");
+    Check(doc.Undo(), "regression dyntopo undo restores topology");
+    const int buildsAfterUndo = doc.SculptAccelBuilds();
+    doc.SetSculptDynamicTopology(false, 0.5f);
+    Check(doc.BeginSculptStroke(sx, sy, static_cast<int>(SculptBrush::Draw), 60.0f, 0.4f, false, 1),
+          "regression stroke after undo starts");
+    Check(doc.SculptAccelBuilds() > buildsAfterUndo, "regression full undo forces accel rebuild");
+    Check(doc.EndSculptStroke(false), "regression stroke after undo cancels");
+    doc.SetSculptMode(false);
+  }
+}
+
+void TestPhase3Modeling() {
+  // Extrude along vector plus last-operation adjust.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    const Aabb before = MeshBounds(doc.state.objects[0].mesh);
+    Check(doc.ExtrudeAlong(0.0f, 1.0f, 0.0f, 0.0f, false), "phase3 extrude along runs");
+    Check(doc.UndoLabel() == "Extrudar ao longo", "phase3 extrude along label");
+    Check(doc.state.objects[0].mesh.FaceCount() == 10 && doc.state.objects[0].mesh.VertexCount() == 12,
+          "phase3 extrude along geometry");
+    Aabb after = MeshBounds(doc.state.objects[0].mesh);
+    Check(Near(after.max.y, before.max.y + 1.0f, 1.0e-3f), "phase3 extrude along offset");
+    Check(doc.HasLastOperation(), "phase3 last operation recorded");
+    Check(doc.AdjustLastOperation(1, 2.0f), "phase3 adjust last operation runs");
+    const Aabb adjusted = MeshBounds(doc.state.objects[0].mesh);
+    Check(Near(adjusted.max.y, before.max.y + 2.0f, 1.0e-3f), "phase3 adjusted extrude height");
+    Check(doc.HasLastOperation(), "phase3 adjust keeps operation adjustable");
+    Check(doc.AdjustLastOperation(1, 1.5f), "phase3 repeat adjust runs");
+    Check(Near(MeshBounds(doc.state.objects[0].mesh).max.y, before.max.y + 1.5f, 1.0e-3f),
+          "phase3 repeat adjust geometry");
+    Check(doc.Undo(), "phase3 adjust is undoable");
+    Check(doc.SceneJson().find("\"hasLastOp\"") != std::string::npos, "phase3 scene json last op");
+    Check(doc.SceneJson().find("\"cursor3D\"") != std::string::npos, "phase3 scene json cursor");
+  }
+  // Last-operation adjust must not survive unrelated edits or mode switches.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    Check(doc.ExtrudeAlong(0.0f, 0.5f, 0.0f, 0.0f, false), "phase3 stale setup extrude");
+    Check(doc.HasLastOperation(), "phase3 stale setup valid");
+    doc.SetActiveTransform({1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f});
+    Check(!doc.HasLastOperation(), "phase3 unrelated edit invalidates last op");
+    Check(!doc.AdjustLastOperation(1, 1.0f), "phase3 stale adjust rejected after edit");
+    Document mode;
+    mode.SetMode(SelectionMode::Face);
+    mode.state.sel.faces[4] = 1;
+    Check(mode.ExtrudeAlong(0.0f, 0.5f, 0.0f, 0.0f, false), "phase3 mode setup extrude");
+    mode.SetMode(SelectionMode::Object);
+    Check(!mode.HasLastOperation(), "phase3 mode switch invalidates last op");
+    Check(!mode.AdjustLastOperation(1, 1.0f), "phase3 stale adjust rejected after mode switch");
+    Document undone;
+    undone.SetMode(SelectionMode::Face);
+    undone.state.sel.faces[4] = 1;
+    Check(undone.ExtrudeAlong(0.0f, 0.5f, 0.0f, 0.0f, false), "phase3 undo setup extrude");
+    Check(undone.Undo(), "phase3 undo setup runs");
+    Check(!undone.HasLastOperation(), "phase3 undo invalidates last op");
+  }
+  // Inset with depth and region mode.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    Check(doc.InsetDepth(0.2f, 0.15f, false), "phase3 inset depth runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == 10, "phase3 inset depth faces");
+    Check(doc.UndoLabel().find("profundidade") != std::string::npos, "phase3 inset depth label");
+    Document region;
+    region.SetMode(SelectionMode::Face);
+    region.state.sel.faces[4] = 1;
+    region.state.sel.faces[5] = 1;
+    Check(region.InsetDepth(0.1f, 0.05f, true), "phase3 region inset depth runs");
+  }
+  // Bevel profile, percent and angle limit.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Edge);
+    doc.state.sel.faces.assign(doc.state.objects[0].mesh.faces.size(), 1);
+    Check(doc.BevelEx(0.08f, 2, 0.85f, 0.0f, 0.0f), "phase3 bevel profile runs");
+    Check(doc.state.objects[0].mesh.FaceCount() > 6 && IsClosedManifold(doc.state.objects[0].mesh),
+          "phase3 bevel profile manifold");
+    Check(doc.UndoLabel() == "Bisel", "phase3 bevel label");
+    Document percent;
+    percent.SetMode(SelectionMode::Edge);
+    percent.state.sel.faces.assign(percent.state.objects[0].mesh.faces.size(), 1);
+    Check(percent.BevelEx(0.05f, 1, 0.5f, 8.0f, 45.0f), "phase3 bevel percent angle limit runs");
+    Check(percent.state.objects[0].mesh.FaceCount() > 6, "phase3 bevel percent geometry");
+  }
+  // Spin with custom axis, duplicate and merge ends.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    Check(doc.SpinEx(0.0f, 1.0f, 0.0f, 360.0f, 8, false, true), "phase3 spin ex full turn runs");
+    Check(doc.state.objects[0].mesh.FaceCount() > 6, "phase3 spin ex full turn faces");
+    Document dup;
+    dup.SetMode(SelectionMode::Face);
+    dup.state.sel.faces[4] = 1;
+    Check(dup.SpinEx(0.0f, 1.0f, 0.0f, 90.0f, 2, true, false), "phase3 spin ex duplicate runs");
+    Check(dup.state.objects[0].mesh.FaceCount() > 8, "phase3 spin ex duplicate adds faces");
+  }
+  // Bisect plane fill and keep side.
+  {
+    Document doc;
+    Check(doc.BisectPlane({0.0f, 0.5f, 0.0f}, {0.0f, 1.0f, 0.0f}, true, 1), "phase3 bisect plane runs");
+    Check(doc.UndoLabel() == "Cortar malha", "phase3 bisect label");
+    const Aabb bounds = MeshBounds(doc.state.objects[0].mesh);
+    Check(bounds.min.y >= 0.49f, "phase3 bisect keeps positive side");
+    Check(doc.state.objects[0].mesh.FaceCount() >= 6 && IsClosedManifold(doc.state.objects[0].mesh),
+          "phase3 bisect fills cap");
+    Document screen;
+    screen.viewportWidth = 800.0f;
+    screen.viewportHeight = 600.0f;
+    screen.FrameAll();
+    Check(screen.BisectScreenEx(0.0f, 300.0f, 800.0f, 300.0f, true, 0), "phase3 bisect screen ex runs");
+    Check(screen.state.objects[0].mesh.FaceCount() > 6, "phase3 bisect screen geometry");
+  }
+  // Loop cut with multiple cuts, slide and ring selection.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Edge);
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    doc.state.sel.edges.insert(EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    Check(doc.LoopCutSelectedEx(3, 0.1f, false), "phase3 loop cut ex runs");
+    Check(doc.state.objects[0].mesh.FaceCount() > 6, "phase3 loop cut ex geometry");
+    Check(doc.state.sel.edges.size() >= 3, "phase3 loop cut ex selection");
+    Document slide;
+    slide.SetMode(SelectionMode::Edge);
+    const Topology stopo = BuildTopology(slide.state.objects[0].mesh);
+    slide.state.sel.edges.insert(EdgeKey(stopo.edges[0].a, stopo.edges[0].b));
+    Check(slide.SlideSelectionOp(0.3f), "phase3 edge slide runs");
+    Check(slide.UndoLabel() == "Deslizar", "phase3 slide label");
+  }
+  // Grid fill on a removed quad loop.
+  {
+    Document doc;
+    Mesh grid = MakeGrid(3.0f, 3.0f, 3);
+    const Face removed = grid.faces[4];
+    grid.faces.erase(grid.faces.begin() + 4);
+    doc.state.objects[0].mesh = grid;
+    doc.SetMode(SelectionMode::Edge);
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    std::unordered_set<int> rv(removed.v.begin(), removed.v.end());
+    for (const Edge& e : topo.edges) {
+      if (rv.count(e.a) && rv.count(e.b)) {
+        const int idx = topo.FindEdge(e.a, e.b);
+        if (idx >= 0 && topo.edgeFaces[idx].size() == 1) doc.state.sel.edges.insert(EdgeKey(e.a, e.b));
+      }
+    }
+    const int facesBefore = doc.state.objects[0].mesh.FaceCount();
+    Check(doc.GridFill(), "phase3 grid fill runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == facesBefore + 1, "phase3 grid fill adds quad");
+  }
+  // Bridge edge loops with segments and twist.
+  {
+    Document doc;
+    Mesh mesh;
+    auto addSquare = [&](float y) {
+      const int b = mesh.VertexCount();
+      mesh.positions.push_back({-0.5f, y, -0.5f});
+      mesh.positions.push_back({0.5f, y, -0.5f});
+      mesh.positions.push_back({0.5f, y, 0.5f});
+      mesh.positions.push_back({-0.5f, y, 0.5f});
+      mesh.faces.push_back({{b, b + 3, b + 2, b + 1}});
+    };
+    addSquare(0.0f);
+    addSquare(1.0f);
+    doc.state.objects[0].mesh = mesh;
+    doc.SetMode(SelectionMode::Edge);
+    const Topology topo = BuildTopology(mesh);
+    for (const Edge& e : topo.edges) doc.state.sel.edges.insert(EdgeKey(e.a, e.b));
+    Check(doc.BridgeLoops(2, false), "phase3 bridge loops runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == 10, "phase3 bridge loops faces");
+    Check(doc.UndoLabel() == "Criar ponte entre loops", "phase3 bridge loops label");
+  }
+  // Bridge selected faces.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    doc.state.sel.faces[5] = 1;
+    Check(doc.BridgeFacesEx(2, false), "phase3 bridge faces ex runs");
+    Check(doc.state.objects[0].mesh.FaceCount() == 12, "phase3 bridge faces ex count");
+    Check(doc.state.sel.FaceCount() == 8, "phase3 bridge faces selects strips");
+  }
+  // Vertex operations.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Vertex);
+    std::fill(doc.state.sel.verts.begin(), doc.state.sel.verts.end(), static_cast<uint8_t>(1));
+    Check(doc.VertexTransform(0, 1, 1.0f), "phase3 to sphere runs");
+    Check(doc.VertexTransform(1, 0, 0.5f), "phase3 shear runs");
+    Check(doc.VertexTransform(2, 1, 1.0f), "phase3 flatten runs");
+    const Aabb flat = MeshBounds(doc.state.objects[0].mesh);
+    Check(Near(flat.max.y, flat.min.y, 1.0e-3f), "phase3 flatten axis");
+    Check(doc.VertexTransform(3, 1, 0.1f), "phase3 randomize runs");
+    Check(doc.VertexTransform(4, 1, 0.5f), "phase3 smooth vertices runs");
+  }
+  // Rip, split, weld, remove doubles and degenerates.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Edge);
+    const Topology topo = BuildTopology(doc.state.objects[0].mesh);
+    doc.state.sel.edges.insert(EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    const int vertsBefore = doc.state.objects[0].mesh.VertexCount();
+    Check(doc.Rip(0.0f, 1.0f, 0.0f, 0.2f, true), "phase3 rip runs");
+    Check(doc.state.objects[0].mesh.VertexCount() > vertsBefore, "phase3 rip duplicates vertices");
+    Check(doc.UndoLabel() == "Rasgar", "phase3 rip label");
+
+    Document split;
+    split.SetMode(SelectionMode::Edge);
+    const Topology stopo = BuildTopology(split.state.objects[0].mesh);
+    split.state.sel.edges.insert(EdgeKey(stopo.edges[0].a, stopo.edges[0].b));
+    Check(split.SplitByEdgeOp(), "phase3 split by edge runs");
+    Check(split.UndoLabel() == "Dividir por aresta", "phase3 split edge label");
+
+    Document weld;
+    weld.SetMode(SelectionMode::Vertex);
+    weld.state.sel.verts[0] = 1;
+    weld.state.sel.verts[1] = 1;
+    Check(weld.WeldSelection(true), "phase3 weld selection runs");
+    Check(weld.state.objects[0].mesh.VertexCount() == 7, "phase3 weld reduces vertices");
+    Check(weld.state.sel.VertexCount() == 1, "phase3 weld selects result");
+
+    Document gen;
+    Mesh m = gen.state.objects[0].mesh;
+    m.faces.push_back({{0, 0, 1}});
+    gen.state.objects[0].mesh = m;
+    gen.SetMode(SelectionMode::Face);
+    Check(gen.RemoveDegenerate(0.001f), "phase3 remove degenerate runs");
+    Check(gen.state.objects[0].mesh.FaceCount() == 6, "phase3 remove degenerate drops face");
+  }
+  // Selection helpers.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Face);
+    doc.state.sel.faces[4] = 1;
+    Check(doc.SelectBySides(4), "phase3 select by sides runs");
+    Check(doc.state.sel.FaceCount() == 6, "phase3 select by sides selects quads");
+    doc.state.sel.Clear();
+    doc.state.sel.faces[4] = 1;
+    Check(doc.SelectSimilarOp(0, 1.0f), "phase3 select similar sides runs");
+    Check(doc.state.sel.FaceCount() == 6, "phase3 select similar selects matching sides");
+    doc.state.sel.Clear();
+    doc.state.sel.faces[4] = 1;
+    Check(doc.SelectSimilarOp(1, 5.0f), "phase3 select similar normal runs");
+    Check(doc.state.sel.FaceCount() == 1, "phase3 select similar normal picks parallel");
+
+    Document edges;
+    edges.SetMode(SelectionMode::Edge);
+    const Topology topo = BuildTopology(edges.state.objects[0].mesh);
+    edges.state.sel.edges.insert(EdgeKey(topo.edges[0].a, topo.edges[0].b));
+    Check(edges.SelectSimilarOp(2, 5.0f), "phase3 select similar edge length runs");
+    Check(edges.state.sel.EdgeCount() == 12, "phase3 select similar edges picks equal lengths");
+
+    Document path;
+    path.SetMode(SelectionMode::Vertex);
+    const Topology ptopo = BuildTopology(path.state.objects[0].mesh);
+    int far = 0;
+    float farDist = -1.0f;
+    for (int v = 0; v < path.state.objects[0].mesh.VertexCount(); ++v) {
+      const float d = LengthSq(path.state.objects[0].mesh.positions[v] - path.state.objects[0].mesh.positions[0]);
+      if (d > farDist) {
+        farDist = d;
+        far = v;
+      }
+    }
+    (void)ptopo;
+    path.state.sel.verts[0] = 1;
+    path.state.sel.verts[far] = 1;
+    Check(path.SelectShortestPathOp(), "phase3 select shortest path runs");
+    Check(path.state.sel.VertexCount() >= 4, "phase3 shortest path includes intermediate vertices");
+
+    Document open;
+    open.state.objects[0].mesh = MakePlane();
+    open.SetMode(SelectionMode::Edge);
+    Check(open.SelectBoundaryOp(), "phase3 select boundary runs");
+    Check(open.state.sel.EdgeCount() == 4, "phase3 boundary edge count");
+    Check(open.SelectNonManifoldOp(), "phase3 select non manifold runs");
+  }
+  // Precision: cursor pivot, snap, axis lock and mirror axis transform.
+  {
+    Document doc;
+    doc.SetMode(SelectionMode::Vertex);
+    std::fill(doc.state.sel.verts.begin(), doc.state.sel.verts.end(), static_cast<uint8_t>(1));
+    doc.SetCursor3D({1.0f, 0.0f, 0.0f});
+    doc.SetPivotMode(1);
+    Check(doc.ApplyTransform(2, 1, 2.0f), "phase3 cursor pivot scale runs");
+    const Aabb scaled = MeshBounds(doc.state.objects[0].mesh);
+    Check(Near(scaled.min.x, -2.0f, 1.0e-3f) && Near(scaled.max.x, 0.0f, 1.0e-3f),
+          "phase3 cursor pivot scales around cursor");
+
+    Document locked;
+    locked.SetAxisLock(1);
+    Check(locked.BeginTransform(0, 0), "phase3 axis lock transform begins");
+    locked.DragTransform(35.0f, 20.0f);
+    locked.EndTransform(true);
+    const Aabb movedObj = MeshBounds(locked.state.objects[0].mesh);
+    Check(Near(movedObj.min.x, MeshBounds(MakeBox()).min.x, 1.0e-5f), "phase3 edit transform keeps local mesh");
+    Check(locked.state.objects[0].position.x != 0.0f &&
+              Near(locked.state.objects[0].position.y, 0.0f) && Near(locked.state.objects[0].position.z, 0.0f),
+          "phase3 axis lock restricts drag to X");
+
+    Document snapped;
+    snapped.viewportWidth = 800.0f;
+    snapped.viewportHeight = 600.0f;
+    snapped.FrameAll();
+    snapped.SetCursor3D({0.0f, 0.0f, 0.0f});
+    snapped.SetSnapConfig(1, 0.25f, 15.0f);
+    float sx = 0.0f;
+    float sy = 0.0f;
+    const Vec3 target = snapped.state.objects[0].mesh.positions[0];
+    Project(snapped, target, &sx, &sy);
+    Vec3 hit{0.0f, 0.0f, 0.0f};
+    Check(snapped.SnapWorldAt(sx, sy, &hit), "phase3 snap to vertex finds target");
+    Check(Length(hit - target) < 1.0e-2f, "phase3 snap returns vertex position");
+    Check(snapped.SceneJson().find("\"snapTargets\":1") != std::string::npos, "phase3 scene json snap config");
+
+    Document mirror;
+    mirror.SetMode(SelectionMode::Vertex);
+    int rightVert = -1;
+    int leftVert = -1;
+    for (int v = 0; v < mirror.state.objects[0].mesh.VertexCount(); ++v) {
+      const Vec3& p = mirror.state.objects[0].mesh.positions[v];
+      if (p.x > 0.49f && std::fabs(p.y) < 0.01f && p.z > 0.49f) rightVert = v;
+      if (p.x < -0.49f && std::fabs(p.y) < 0.01f && p.z > 0.49f) leftVert = v;
+    }
+    if (rightVert < 0 || leftVert < 0) {
+      for (int v = 0; v < mirror.state.objects[0].mesh.VertexCount(); ++v) {
+        const Vec3& p = mirror.state.objects[0].mesh.positions[v];
+        if (p.x > 0.49f && rightVert < 0) rightVert = v;
+        if (p.x < -0.49f && leftVert < 0) leftVert = v;
+      }
+    }
+    mirror.SetMirrorAxis(1);
+    mirror.state.sel.verts[rightVert] = 1;
+    const float leftBefore = mirror.state.objects[0].mesh.positions[leftVert].y;
+    Check(mirror.ApplyTransform(0, 2, 0.5f), "phase3 mirror axis transform runs");
+    Check(Near(mirror.state.objects[0].mesh.positions[rightVert].y, 0.5f, 1.0e-3f),
+          "phase3 mirror moves selected vertex");
+    Check(Near(mirror.state.objects[0].mesh.positions[leftVert].y, leftBefore + 0.5f, 1.0e-3f),
+          "phase3 mirror moves counterpart vertex");
+
+    Document cursorOverlay;
+    cursorOverlay.viewportWidth = 800.0f;
+    cursorOverlay.viewportHeight = 600.0f;
+    cursorOverlay.FrameAll();
+    cursorOverlay.SetCursor3D({5.0f, 0.0f, 0.0f});
+    cursorOverlay.BuildOverlay();
+    bool markerNearCursor = false;
+    for (size_t i = 0; i + 6 < cursorOverlay.overlayVertices.size(); i += 7) {
+      if (std::fabs(cursorOverlay.overlayVertices[i] - 5.0f) < 0.5f &&
+          std::fabs(cursorOverlay.overlayVertices[i + 1]) < 0.5f &&
+          std::fabs(cursorOverlay.overlayVertices[i + 2]) < 0.5f) {
+        markerNearCursor = true;
+        break;
+      }
+    }
+    Check(markerNearCursor, "phase3 cursor overlay marker follows cursor position");
+  }
+  // Knife cut and Knife Project.
+  {
+    Document doc;
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.FrameAll();
+    const Vec3 a{-0.5f, 0.0f, 0.5f};
+    const Vec3 b{0.5f, 1.0f, 0.5f};
+    float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+    Project(doc, a, &ax, &ay);
+    Project(doc, b, &bx, &by);
+    doc.KnifeBegin(ax, ay);
+    doc.KnifeAddPoint((ax + bx) * 0.5f, (ay + by) * 0.5f);
+    doc.KnifeAddPoint(bx, by);
+    Check(doc.SceneJson().find("\"knifeActive\":true") != std::string::npos, "phase3 knife session exposed");
+    Check(doc.KnifeFinish(), "phase3 knife cut runs");
+    Check(doc.UndoLabel() == "Faca", "phase3 knife label");
+    Check(doc.state.objects[0].mesh.FaceCount() > 6, "phase3 knife splits faces");
+    doc.KnifeBegin(100.0f, 100.0f);
+    doc.KnifeCancel();
+    Check(doc.SceneJson().find("\"knifeActive\":false") != std::string::npos, "phase3 knife cancel clears session");
+
+    Document proj;
+    proj.viewportWidth = 800.0f;
+    proj.viewportHeight = 600.0f;
+    proj.FrameAll();
+    Object cutter;
+    cutter.name = "Cortador";
+    cutter.mesh = MakeSphere(0.2f, 12, 6);
+    cutter.position = {0.0f, 0.5f, 0.0f};
+    proj.state.objects.push_back(cutter);
+    Check(proj.KnifeProjectObject(1), "phase3 knife project runs");
+    Check(proj.UndoLabel() == "Knife Project", "phase3 knife project label");
+    Check(proj.state.objects[0].mesh.FaceCount() > 6, "phase3 knife project cuts mesh");
+  }
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -2541,6 +3064,8 @@ int main() {
   TestSculpting();
   TestPhase1Foundation();
   TestPhase2SculptAndHierarchy();
+  TestSculptUpdateRegression();
+  TestPhase3Modeling();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

@@ -61,7 +61,7 @@ val OBJECT_PALETTE = listOf(
     "#8CD627", "#45B08C", "#E9C46A", "#E05252", "#9B6BCC", "#EDEDED"
 )
 
-enum class PropTab { OBJECT, MODIFIERS, SCENE, FILE }
+enum class PropTab { OBJECT, MODIFIERS, SCENE, PRECISION, FILE }
 
 // ---- Outliner --------------------------------------------------------------
 
@@ -329,6 +329,7 @@ fun PropertiesPanel(
     onManual: () -> Unit,
     onUpdates: () -> Unit,
     onExportPng: () -> Unit,
+    onOpenOp: (ValueOp) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var tab by remember { mutableStateOf(PropTab.OBJECT) }
@@ -357,6 +358,7 @@ fun PropertiesPanel(
                     PropTabButton(KIconKind.Sliders, "Objeto", tab == PropTab.OBJECT) { tab = PropTab.OBJECT }
                     PropTabButton(KIconKind.Layers, "Modificadores", tab == PropTab.MODIFIERS) { tab = PropTab.MODIFIERS }
                     PropTabButton(KIconKind.Target, "Cena e luzes", tab == PropTab.SCENE) { tab = PropTab.SCENE }
+                    PropTabButton(KIconKind.Move, "Precisão, cursor e snap", tab == PropTab.PRECISION) { tab = PropTab.PRECISION }
                     PropTabButton(KIconKind.Folder, "Arquivo", tab == PropTab.FILE) { tab = PropTab.FILE }
                 }
                 Column(
@@ -369,6 +371,7 @@ fun PropertiesPanel(
                         PropTab.OBJECT -> ObjectProperties(vm)
                         PropTab.MODIFIERS -> ModifierProperties(vm)
                         PropTab.SCENE -> SceneProperties(vm)
+                        PropTab.PRECISION -> PrecisionProperties(vm, onOpenOp)
                         PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates, onExportPng)
                     }
                 }
@@ -2188,6 +2191,289 @@ fun KzAlert(
     }
 }
 
+private data class AdjustField(
+    val label: String,
+    val index: Int,
+    val range: ClosedFloatingPointRange<Float>,
+    val decimals: Int = 2
+)
+
+private fun adjustFields(kind: String): List<AdjustField> = when (kind) {
+    "extrude", "extrude_individual" -> listOf(AdjustField("Distância", 0, -2f..2f))
+    "inset", "inset_region" -> listOf(AdjustField("Inserir", 0, 0.01f..0.45f))
+    "inset_depth" -> listOf(
+        AdjustField("Inserir", 0, 0.01f..0.45f),
+        AdjustField("Profundidade", 1, -1f..1f)
+    )
+    "bevel" -> listOf(
+        AdjustField("Largura", 0, 0.01f..0.3f, 3),
+        AdjustField("Segmentos", 1, 1f..8f, 0),
+        AdjustField("Perfil", 2, -1f..1f),
+        AdjustField("Porcentagem", 3, 0f..50f, 1),
+        AdjustField("Ângulo", 4, 0f..60f, 0)
+    )
+    "spin_axis" -> listOf(
+        AdjustField("Ângulo", 1, -360f..360f, 0),
+        AdjustField("Passos", 2, 1f..48f, 0)
+    )
+    "spin" -> listOf(
+        AdjustField("Ângulo", 6, -360f..360f, 0),
+        AdjustField("Passos", 7, 1f..48f, 0)
+    )
+    "extrude_along", "extrude_along_individual" -> listOf(
+        AdjustField("Delta X", 0, -2f..2f),
+        AdjustField("Delta Y", 1, -2f..2f),
+        AdjustField("Delta Z", 2, -2f..2f),
+        AdjustField("Normal", 3, -2f..2f)
+    )
+    "slide" -> listOf(AdjustField("Fator", 0, -1f..1f))
+    "bridge_loops", "bridge_faces" -> listOf(AdjustField("Segmentos", 0, 1f..16f, 0))
+    "vertex_transform" -> listOf(AdjustField("Fator", 2, -2f..2f))
+    "rip" -> listOf(AdjustField("Fator", 3, -1f..1f))
+    else -> emptyList()
+}
+
+@Composable
+private fun AdjustSlider(field: AdjustField, value: Float, onCommit: (Float) -> Unit) {
+    var local by remember(field.index, value) {
+        mutableFloatStateOf(value.coerceIn(field.range.start, field.range.endInclusive))
+    }
+    LabeledSlider(
+        label = field.label,
+        value = local,
+        valueRange = field.range,
+        display = { formatDecimal(it, field.decimals) },
+        onValueChange = { local = it },
+        onCommit = { onCommit(local) }
+    )
+}
+
+@Composable
+private fun PrecisionProperties(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
+    val scene = vm.scene
+    FieldLabel("Ajustar última operação")
+    Spacer(Modifier.height(3.dp))
+    if (scene.hasLastOp) {
+        Text(
+            text = scene.lastOpLabel.ifBlank { "Operação recente" },
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+            color = Kz.Paper
+        )
+        val fields = adjustFields(scene.lastOpKind)
+        if (fields.isEmpty()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = "Esta operação não tem parâmetros numéricos para reajustar. Use Desfazer para voltar.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted
+            )
+        } else {
+            Spacer(Modifier.height(2.dp))
+            for (field in fields) {
+                val current = scene.lastOpParams.getOrElse(field.index) { field.range.start }
+                AdjustSlider(field, current) { vm.adjustLastOperation(field.index, it) }
+            }
+            Text(
+                text = "Cada ajuste refaz a operação a partir do estado anterior e cria um passo no desfazer.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted
+            )
+        }
+    } else {
+        Text(
+            text = "Nenhuma operação recente. Aplique extrusão, bisel, loop cut, girar perfil ou outra operação para ajustar o valor aqui.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Cursor 3D")
+    Spacer(Modifier.height(3.dp))
+    val cursor = scene.cursor3D
+    Text(
+        text = "X ${formatDecimal(cursor.getOrElse(0) { 0f }, 2)}  Y ${formatDecimal(cursor.getOrElse(1) { 0f }, 2)}  Z ${formatDecimal(cursor.getOrElse(2) { 0f }, 2)}",
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+        color = Kz.PaperDim
+    )
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = "Editar posição do cursor",
+        onClick = { onOpenOp(ValueOp.CURSOR_3D) },
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = if (vm.cursorPickArmed) "Capturar cursor: toque no viewport" else "Capturar cursor no viewport",
+        onClick = { vm.toggleCursorPick() },
+        active = vm.cursorPickArmed,
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
+    Spacer(Modifier.height(4.dp))
+    FlatButton(
+        text = "Usar cursor como pivô",
+        onClick = { vm.setPivotMode(1) },
+        active = scene.pivotMode == 1,
+        modifier = Modifier.fillMaxWidth(),
+        height = 24
+    )
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Pivô de transformação")
+    Spacer(Modifier.height(4.dp))
+    val pivots = listOf(0 to "Mediana", 1 to "Cursor 3D", 3 to "Ativo", 4 to "Caixa", 5 to "Origem")
+    for (row in 0 until 3) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (col in 0..1) {
+                val entry = pivots.getOrNull(row * 2 + col)
+                if (entry != null) {
+                    FlatButton(
+                        text = entry.second,
+                        onClick = { vm.setPivotMode(entry.first) },
+                        active = scene.pivotMode == entry.first,
+                        modifier = Modifier.weight(1f),
+                        height = 24
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+        if (row < 2) Spacer(Modifier.height(4.dp))
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Snap magnético")
+    Spacer(Modifier.height(4.dp))
+    val bits = listOf(1, 2, 4, 8, 16, 32)
+    for (row in 0 until 3) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (col in 0..1) {
+                val idx = row * 2 + col
+                val bit = bits[idx]
+                FlatButton(
+                    text = SNAP_TARGET_NAMES[idx],
+                    onClick = { vm.toggleSnapTarget(bit) },
+                    active = (scene.snapTargets and bit) != 0,
+                    modifier = Modifier.weight(1f),
+                    height = 24
+                )
+            }
+        }
+        if (row < 2) Spacer(Modifier.height(4.dp))
+    }
+    Spacer(Modifier.height(4.dp))
+    var increment by remember(scene.snapIncrement) { mutableFloatStateOf(scene.snapIncrement) }
+    LabeledSlider(
+        label = "Incremento",
+        value = increment,
+        valueRange = 0.05f..2f,
+        display = { formatDecimal(it, 2) },
+        onValueChange = { increment = it },
+        onCommit = { vm.setSnapIncrement(increment) }
+    )
+    Spacer(Modifier.height(4.dp))
+    var rotation by remember(scene.snapRotation) { mutableFloatStateOf(scene.snapRotation) }
+    LabeledSlider(
+        label = "Rotação",
+        value = rotation,
+        valueRange = 1f..90f,
+        display = { "${it.roundToInt()}°" },
+        onValueChange = { rotation = it },
+        onCommit = { vm.setSnapRotation(rotation) }
+    )
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Trava de eixo")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (axisIndex in 0..3) {
+            FlatButton(
+                text = AXIS_NAMES[axisIndex],
+                onClick = { vm.setAxisLock(axisIndex) },
+                active = scene.axisLock == axisIndex,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Espelho de transformação")
+    Spacer(Modifier.height(4.dp))
+    val mirrorNames = listOf("Off", "X", "Y", "Z")
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (axisIndex in 0..3) {
+            FlatButton(
+                text = mirrorNames[axisIndex],
+                onClick = { vm.setMirrorAxis(axisIndex) },
+                active = scene.mirrorAxis == axisIndex,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Bisect")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Preencher",
+            onClick = { vm.toggleBisectFill() },
+            active = vm.bisectFill,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Manter: " + listOf("Ambos", "Positivo", "Negativo")[vm.bisectKeepSide.coerceIn(0, 2)],
+            onClick = { vm.cycleBisectKeepSide() },
+            active = vm.bisectKeepSide != 0,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Faca e Knife Project")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = if (vm.knifeArmed) "Desarmar faca" else "Ativar faca",
+            onClick = { vm.toggleKnife() },
+            active = vm.knifeArmed,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Knife Project",
+            onClick = { onOpenOp(ValueOp.KNIFE_PROJECT) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    if (scene.knifeActive) {
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatButton(
+                text = "Concluir corte",
+                onClick = { vm.finishKnife() },
+                active = true,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+            FlatButton(
+                text = "Cancelar",
+                onClick = { vm.cancelKnife() },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+}
+
 @Composable
 fun ValueParamDialog(
     title: String,
@@ -2564,14 +2850,16 @@ fun HelpDialog(onDismiss: () -> Unit) {
                             "O cubo branco no centro do Escalar aumenta ou reduz tudo proporcionalmente, em todos os eixos.",
                             "O círculo central do Mover desloca no plano da tela e o anel externo do Girar gira livre.",
                             "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport.",
-                            "Valor abre a entrada numérica exata. No painel Objeto, os campos de Posição, Rotação e Escala também podem ser digitados."
+                            "Valor abre a entrada numérica exata. No painel Objeto, os campos de Posição, Rotação e Escala também podem ser digitados.",
+                            "Na aba Precisão ficam o Cursor 3D, os pivôs, o snap magnético por vértice, aresta, face, meio, incremento e rotação, a trava de eixo e o espelho de transformação. A mesma aba ajusta os parâmetros da última operação."
                         )
                     )
                     HelpBlock(
                         "Modelar",
                         listOf(
                             "O menu Adicionar cria cubo, esfera, cilindro, cone, toro e plano.",
-                            "O menu Malha reúne Extrudar, Extrudar individual (cada face sobe na própria normal), Inserir face, Inserir região (anel na borda da seleção), Bisel com largura e segmentos (chanfra as arestas selecionadas no modo Aresta, a borda das faces selecionadas no modo Face ou a malha inteira quando não há seleção), Girar perfil (cria uma revolução ao redor de X, Y ou Z), Subdividir, Loop cut, Mesclar, Dissolver, Criar ponte entre faces (liga duas faces de mesmo número de vértices com um tubo de quads), Cortar com linha (arraste uma linha no viewport para dividir as faces do objeto ativo pelo plano da linha), Suavizar vértices, Solidificar malha, Fundir por distância, Apagar, Inverter normais e Recalcular normais para fora.",
+                            "O menu Malha reúne extrusão, inserção com profundidade, bisel com perfil, porcentagem e ângulo limite, girar perfil em eixo padrão ou personalizado, ponte entre faces e loops, Grid Fill, faca interativa, Knife Project, cortar com linha ou por plano com preenchimento e escolha de lado, loop cut com vários cortes e deslize, deslizar aresta ou vértice, transformar vértices, rasgar, dividir, soldar, fundir, remover degeneradas, subdividir, mesclar, dissolver, suavizar, solidificar, preencher buracos, separar seleção, simetrizar, inverter e recalcular normais.",
+                            "A Faca marca pontos sobre a malha com snap magnético e tem Concluir e Cancelar no topo do viewport; dois dedos continuam girando e movendo a câmera. O menu Editar traz seleções por similaridade, contorno, não manifold, por lados e caminho mais curto.",
                             "Com Prop. ativo no modo Selecionar, Mover, Girar e Escalar puxam os vértices vizinhos com queda suave; o botão R ajusta o raio.",
                             "O menu Objeto adiciona modificadores (Espelho com opção de cortar no plano, Array, Subdivisão, Solidificar, Triangular, Bisel com largura e segmentos e Booleano de união, diferença ou interseção com outro objeto). No painel Modificadores, as setas reordenam, o quadrado ativa ou desativa e Aplicar todos grava o resultado na malha.",
                             "Na lista Cena do painel, toque e segure um objeto para abrir as ações de duplicar, ocultar, aplicar modificadores e apagar."
@@ -2591,7 +2879,7 @@ fun HelpDialog(onDismiss: () -> Unit) {
                         listOf(
                             "Arquivo > Salvar guarda o projeto no aparelho e ele aparece na aba Arquivo do painel.",
                             "Importar modelo aceita OBJ, STL, GLB e GLTF (com buffers embutidos). O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
-                            "A importação roda em segundo plano com aviso de progresso. Arquivos acima de 384 MB, malhas com mais de 2 milhões de vértices ou 1,5 milhão de triângulos são recusados com um aviso claro, sem fechar o aplicativo.",
+                            "A importação roda em segundo plano com aviso de progresso, sem limite artificial de vértices, triângulos ou faces. O limite é a memória disponível no aparelho; se a operação passar do orçamento, o aplicativo explica o motivo e mantém a cena atual sem fechar.",
                             "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
                             "Exportar PNG renderiza a cena sem grade, gizmo, marcadores ou contornos de seleção, com fundo escuro ou transparente, e grava em Downloads/CaligoModeler.",
                             "O menu Editar mostra os últimos passos do histórico para voltar ou avançar vários de uma vez.",

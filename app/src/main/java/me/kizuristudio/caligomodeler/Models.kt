@@ -69,6 +69,16 @@ val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar")
 val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
+val PIVOT_MODE_NAMES = mapOf(
+    0 to "Mediana",
+    1 to "Cursor 3D",
+    2 to "Mediana",
+    3 to "Ativo",
+    4 to "Caixa delimitadora",
+    5 to "Origem do objeto"
+)
+val SNAP_TARGET_NAMES = listOf("Vértice", "Aresta", "Face", "Meio", "Incremento", "Rotação")
+val VERTEX_OP_NAMES = listOf("Esfera", "Cisalhamento", "Achatamento", "Aleatorizar", "Suavizar")
 
 data class ModifierUi(
     val type: Int,
@@ -170,7 +180,20 @@ data class SceneUi(
     val sceneCamera: SceneCameraUi = SceneCameraUi(),
     val stats: StatsUi = StatsUi(),
     val collections: List<CollectionUi> = listOf(CollectionUi()),
-    val imageCount: Int = 0
+    val imageCount: Int = 0,
+    val cursor3D: FloatArray = floatArrayOf(0f, 0f, 0f),
+    val pivotMode: Int = 0,
+    val snapTargets: Int = 0,
+    val snapIncrement: Float = 0.25f,
+    val snapRotation: Float = 15f,
+    val axisLock: Int = 0,
+    val mirrorAxis: Int = 0,
+    val knifeActive: Boolean = false,
+    val knifePoints: FloatArray = FloatArray(0),
+    val hasLastOp: Boolean = false,
+    val lastOpLabel: String = "",
+    val lastOpKind: String = "",
+    val lastOpParams: FloatArray = FloatArray(0)
 )
 
 data class RenderPacket(
@@ -418,6 +441,20 @@ fun parseSceneJson(json: String): SceneUi {
             ortho = camJson?.optBoolean("ortho", false) ?: false
         )
         val dims = floatVec3(root.optJSONArray("dims"), floatArrayOf(0f, 0f, 0f))
+        val cursor3D = floatVec3(root.optJSONArray("cursor3D"), floatArrayOf(0f, 0f, 0f))
+        val knifeList = ArrayList<Float>()
+        root.optJSONArray("knifePoints")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val p = arr.optJSONArray(i) ?: continue
+                knifeList.add(p.optDouble(0, 0.0).toFloat())
+                knifeList.add(p.optDouble(1, 0.0).toFloat())
+            }
+        }
+        val knifePoints = knifeList.toFloatArray()
+        val lastParamsJson = root.optJSONArray("lastOpParams")
+        val lastOpParams = FloatArray(lastParamsJson?.length() ?: 0) { i ->
+            lastParamsJson?.optDouble(i, 0.0)?.toFloat() ?: 0f
+        }
         val collections = ArrayList<CollectionUi>()
         root.optJSONArray("collections")?.let { arr ->
             for (i in 0 until arr.length()) {
@@ -451,7 +488,20 @@ fun parseSceneJson(json: String): SceneUi {
             sceneCamera = sceneCamera,
             stats = stats,
             collections = collections,
-            imageCount = root.optInt("imageCount", 0)
+            imageCount = root.optInt("imageCount", 0),
+            cursor3D = cursor3D,
+            pivotMode = root.optInt("pivotMode", 0),
+            snapTargets = root.optInt("snapTargets", 0),
+            snapIncrement = root.optDouble("snapIncrement", 0.25).toFloat(),
+            snapRotation = root.optDouble("snapRotation", 15.0).toFloat(),
+            axisLock = root.optInt("axisLock", 0),
+            mirrorAxis = root.optInt("mirrorAxis", 0),
+            knifeActive = root.optBoolean("knifeActive", false),
+            knifePoints = knifePoints,
+            hasLastOp = root.optBoolean("hasLastOp", false),
+            lastOpLabel = root.optString("lastOpLabel", ""),
+            lastOpKind = root.optString("lastOpKind", ""),
+            lastOpParams = lastOpParams
         )
     } catch (e: Exception) {
         SceneUi()

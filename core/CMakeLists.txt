@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 add_library(caligo_core STATIC
   src/mesh.cpp
   src/ops.cpp
+  src/ops_phase3.cpp
   src/modifiers.cpp
   src/scene.cpp
   src/sculpt.cpp

@@ -42,6 +42,14 @@ jobject TakeDirectBuffer(JNIEnv* env, std::vector<T>& values) {
   return buffer;
 }
 
+// Copies without releasing the source. The sculpt fast path keeps the native
+// surface mirror alive so sparse patches can update it between uploads.
+template <typename T>
+jobject CopyDirectBuffer(JNIEnv* env, const std::vector<T>& values) {
+  const size_t bytes = values.size() * sizeof(T);
+  return MakeDirectBuffer(env, values.empty() ? nullptr : values.data(), bytes);
+}
+
 std::string ToStd(JNIEnv* env, jstring value) {
   if (!value) return {};
   const char* chars = env->GetStringUTFChars(value, nullptr);
@@ -728,7 +736,11 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
   if (!result) return nullptr;
   try {
     doc->BuildSurface();
-    env->SetObjectArrayElement(result, 0, TakeDirectBuffer(env, doc->surfaceVertices));
+    if (doc->sculptSurfaceActive) {
+      env->SetObjectArrayElement(result, 0, CopyDirectBuffer(env, doc->surfaceVertices));
+    } else {
+      env->SetObjectArrayElement(result, 0, TakeDirectBuffer(env, doc->surfaceVertices));
+    }
     env->SetObjectArrayElement(result, 1, TakeDirectBuffer(env, doc->surfaceIndices));
     doc->BuildLines();
     env->SetObjectArrayElement(result, 2, TakeDirectBuffer(env, doc->lineVertices));
@@ -775,6 +787,17 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
     JNIEnv* env, jobject, jlong handle) {
   Document* doc = Get(handle);
   if (!doc->sculptSurfaceActive) return nullptr;
+  const caligo::Object* active = doc->ActiveObject();
+  if (!active || doc->surfaceVertices.empty() ||
+      doc->sculptSlotStart.size() != active->mesh.positions.size() + 1) {
+    // Without the retained surface mirror the sparse patch cannot be applied;
+    // the Kotlin side then falls back to a full geometry rebuild.
+    doc->sculptSurfaceActive = false;
+    doc->sculptSlotStart.clear();
+    doc->sculptSlotIndices.clear();
+    doc->sculptSlotOfVertex.clear();
+    return nullptr;
+  }
   jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
   if (!bufferClass) return nullptr;
   jobjectArray result = env->NewObjectArray(3, bufferClass, nullptr);
@@ -1008,6 +1031,207 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_impor
     Get(handle)->lastError = "Falha inesperada ao importar o modelo";
     return JNI_FALSE;
   }
+}
+
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setCursor3D(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jfloat z) {
+  Get(handle)->SetCursor3D({x, y, z});
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getCursor3D(
+    JNIEnv* env, jobject, jlong handle) {
+  const caligo::Vec3 c = Get(handle)->cursor3D;
+  jfloatArray arr = env->NewFloatArray(3);
+  if (arr) {
+    const jfloat values[3] = {c.x, c.y, c.z};
+    env->SetFloatArrayRegion(arr, 0, 3, values);
+  }
+  return arr;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setPivotMode(
+    JNIEnv*, jobject, jlong handle, jint mode) {
+  Get(handle)->SetPivotMode(static_cast<int>(mode));
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setSnapConfig(
+    JNIEnv*, jobject, jlong handle, jint targets, jfloat increment, jfloat rotationDeg) {
+  Get(handle)->SetSnapConfig(static_cast<int>(targets), increment, rotationDeg);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setAxisLock(
+    JNIEnv*, jobject, jlong handle, jint axis) {
+  Get(handle)->SetAxisLock(static_cast<int>(axis));
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setMirrorAxis(
+    JNIEnv*, jobject, jlong handle, jint axis) {
+  Get(handle)->SetMirrorAxis(static_cast<int>(axis));
+}
+
+JNIEXPORT jfloatArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_snapWorldAt(
+    JNIEnv* env, jobject, jlong handle, jfloat x, jfloat y) {
+  caligo::Vec3 world{0.0f, 0.0f, 0.0f};
+  const bool ok = Get(handle)->SnapWorldAt(x, y, &world);
+  jfloatArray arr = env->NewFloatArray(4);
+  if (arr) {
+    const jfloat values[4] = {world.x, world.y, world.z, ok ? 1.0f : 0.0f};
+    env->SetFloatArrayRegion(arr, 0, 4, values);
+  }
+  return arr;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_adjustLastOperation(
+    JNIEnv*, jobject, jlong handle, jint paramIndex, jfloat value) {
+  return Get(handle)->AdjustLastOperation(static_cast<int>(paramIndex), value) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_knifeBegin(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y) {
+  Get(handle)->KnifeBegin(x, y);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_knifeAddPoint(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y) {
+  Get(handle)->KnifeAddPoint(x, y);
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_knifeFinish(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->KnifeFinish() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_knifeCancel(
+    JNIEnv*, jobject, jlong handle) {
+  Get(handle)->KnifeCancel();
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_knifeProjectObject(
+    JNIEnv*, jobject, jlong handle, jint cutterIndex) {
+  return Get(handle)->KnifeProjectObject(static_cast<int>(cutterIndex)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_extrudeAlong(
+    JNIEnv*, jobject, jlong handle, jfloat dx, jfloat dy, jfloat dz, jfloat normalScale, jboolean individual) {
+  return Get(handle)->ExtrudeAlong(dx, dy, dz, normalScale, individual == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_insetDepth(
+    JNIEnv*, jobject, jlong handle, jfloat amount, jfloat depth, jboolean region) {
+  return Get(handle)->InsetDepth(amount, depth, region == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bevelEx(
+    JNIEnv*, jobject, jlong handle, jfloat width, jint segments, jfloat profile, jfloat percent,
+    jfloat angleLimitDeg) {
+  return Get(handle)->BevelEx(width, static_cast<int>(segments), profile, percent, angleLimitDeg) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_spinEx(
+    JNIEnv*, jobject, jlong handle, jfloat ax, jfloat ay, jfloat az, jfloat angleDeg, jint steps,
+    jboolean duplicate, jboolean mergeEnds) {
+  return Get(handle)->SpinEx(ax, ay, az, angleDeg, static_cast<int>(steps), duplicate == JNI_TRUE,
+                             mergeEnds == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bisectPlane(
+    JNIEnv*, jobject, jlong handle, jfloat px, jfloat py, jfloat pz, jfloat nx, jfloat ny, jfloat nz,
+    jboolean fill, jint keepSide) {
+  return Get(handle)->BisectPlane({px, py, pz}, {nx, ny, nz}, fill == JNI_TRUE, static_cast<int>(keepSide))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bisectScreenEx(
+    JNIEnv*, jobject, jlong handle, jfloat x0, jfloat y0, jfloat x1, jfloat y1, jboolean fill, jint keepSide) {
+  return Get(handle)->BisectScreenEx(x0, y0, x1, y1, fill == JNI_TRUE, static_cast<int>(keepSide)) ? JNI_TRUE
+                                                                                                  : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_slideSelection(
+    JNIEnv*, jobject, jlong handle, jfloat factor) {
+  return Get(handle)->SlideSelectionOp(factor) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_loopCutSelectedEx(
+    JNIEnv*, jobject, jlong handle, jint cuts, jfloat slide, jboolean selectRing) {
+  return Get(handle)->LoopCutSelectedEx(static_cast<int>(cuts), slide, selectRing == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_gridFill(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->GridFill() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bridgeLoops(
+    JNIEnv*, jobject, jlong handle, jint segments, jboolean twist) {
+  return Get(handle)->BridgeLoops(static_cast<int>(segments), twist == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bridgeFacesEx(
+    JNIEnv*, jobject, jlong handle, jint segments, jboolean twist) {
+  return Get(handle)->BridgeFacesEx(static_cast<int>(segments), twist == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_vertexTransform(
+    JNIEnv*, jobject, jlong handle, jint op, jint axis, jfloat factor) {
+  return Get(handle)->VertexTransform(static_cast<int>(op), static_cast<int>(axis), factor) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_rip(
+    JNIEnv*, jobject, jlong handle, jfloat dx, jfloat dy, jfloat dz, jfloat factor, jboolean fill) {
+  return Get(handle)->Rip(dx, dy, dz, factor, fill == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_splitSelection(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SplitSelection() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_splitByEdge(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SplitByEdgeOp() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_weldSelection(
+    JNIEnv*, jobject, jlong handle, jboolean toCenter) {
+  return Get(handle)->WeldSelection(toCenter == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_removeDoublesSelection(
+    JNIEnv*, jobject, jlong handle, jfloat tolerance) {
+  return Get(handle)->RemoveDoublesInSelection(tolerance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_removeDegenerate(
+    JNIEnv*, jobject, jlong handle, jfloat tolerance) {
+  return Get(handle)->RemoveDegenerate(tolerance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectSimilar(
+    JNIEnv*, jobject, jlong handle, jint criterion, jfloat threshold) {
+  return Get(handle)->SelectSimilarOp(static_cast<int>(criterion), threshold) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectBoundary(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SelectBoundaryOp() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectNonManifold(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SelectNonManifoldOp() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectBySides(
+    JNIEnv*, jobject, jlong handle, jint sides) {
+  return Get(handle)->SelectBySides(static_cast<int>(sides)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectShortestPath(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->SelectShortestPathOp() ? JNI_TRUE : JNI_FALSE;
 }
 
 }  // extern "C"

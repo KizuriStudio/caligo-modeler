@@ -24,10 +24,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
@@ -71,6 +73,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -81,7 +84,10 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 enum class ValueOp {
-    EXTRUDE, EXTRUDE_INDIVIDUAL, INSET, INSET_REGION, BEVEL, SPIN, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL, INFLATE, RESIZE
+    EXTRUDE, EXTRUDE_INDIVIDUAL, INSET, INSET_REGION, BEVEL, SPIN, LOOPCUT, SOLIDIFY, MERGE, PROPORTIONAL,
+    INFLATE, RESIZE, EXTRUDE_ALONG, INSET_DEPTH, SPIN_EX, LOOPCUT_EX, SLIDE, BRIDGE_FACES, BRIDGE_LOOPS,
+    VERTEX_OP, RIP, SELECT_SIMILAR, SELECT_SIDES, REMOVE_DOUBLES, REMOVE_DEGENERATE, BISECT_PLANE, CURSOR_3D,
+    KNIFE_PROJECT
 }
 
 @Composable
@@ -108,6 +114,9 @@ fun EditorScreen(vm: EditorViewModel) {
     var solidifyValue by remember { mutableFloatStateOf(0.1f) }
     var mergeValue by remember { mutableFloatStateOf(0.02f) }
     var inflateValue by remember { mutableFloatStateOf(0.06f) }
+    var bevelProfile by remember { mutableFloatStateOf(0.5f) }
+    var bevelPercent by remember { mutableFloatStateOf(0f) }
+    var bevelAngle by remember { mutableFloatStateOf(0f) }
 
     val context = LocalContext.current
     val prefs = remember {
@@ -209,6 +218,20 @@ fun EditorScreen(vm: EditorViewModel) {
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 62.dp)
                             )
+                        } else if (vm.knifeArmed) {
+                            ViewHint(
+                                text = "Faca: toque para marcar pontos · Concluir no topo · 2 dedos giram e movem",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
+                        } else if (vm.cursorPickArmed) {
+                            ViewHint(
+                                text = "Cursor 3D: toque em um ponto magnético",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
                         } else if (vm.bisectArmed) {
                             ViewHint(
                                 text = "Cortar: arraste uma linha sobre a malha",
@@ -244,6 +267,13 @@ fun EditorScreen(vm: EditorViewModel) {
                                     modifier = Modifier.matchParentSize()
                                 )
                             }
+                        }
+
+                        if (vm.scene.knifeActive && vm.scene.knifePoints.size >= 2) {
+                            KnifeOverlay(
+                                points = vm.scene.knifePoints,
+                                modifier = Modifier.matchParentSize()
+                            )
                         }
 
                         Text(
@@ -363,6 +393,7 @@ fun EditorScreen(vm: EditorViewModel) {
                                 onManual = { showManual = true },
                                 onUpdates = openUpdates,
                                 onExportPng = openExportPng,
+                                onOpenOp = { opDialog = it },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f - safeSplit)
@@ -483,10 +514,16 @@ fun EditorScreen(vm: EditorViewModel) {
             ValueOp.BEVEL -> BevelDialog(
                 initialWidth = bevelValue,
                 initialSegments = bevelSegments,
-                onConfirm = { width, segments ->
+                initialProfile = bevelProfile,
+                initialPercent = bevelPercent,
+                initialAngle = bevelAngle,
+                onConfirm = { width, segments, profile, percent, angle ->
                     bevelValue = width
                     bevelSegments = segments
-                    vm.bevelWithSegments(width, segments)
+                    bevelProfile = profile
+                    bevelPercent = percent
+                    bevelAngle = angle
+                    vm.bevelEx(width, segments, profile, percent, angle)
                     opDialog = null
                 },
                 onDismiss = { opDialog = null }
@@ -577,6 +614,246 @@ fun EditorScreen(vm: EditorViewModel) {
                 },
                 onDismiss = { opDialog = null }
             )
+            ValueOp.EXTRUDE_ALONG -> MultiParamDialog(
+                title = "Extrudar ao longo",
+                description = "Move as faces selecionadas por um vetor em coordenadas globais. Preencha um eixo para extrudar reto ou combine X, Y e Z para uma direção qualquer, como a de outra aresta. O valor Normal empurra cada face na própria normal.",
+                params = listOf(
+                    DialogParam("Delta X", 0f, -2f..2f),
+                    DialogParam("Delta Y", 0.25f, -2f..2f),
+                    DialogParam("Delta Z", 0f, -2f..2f),
+                    DialogParam("Normal", 0f, -2f..2f)
+                ),
+                flags = listOf(DialogFlag("Individual", false)),
+                onConfirm = { values, _, flags ->
+                    vm.extrudeAlong(values[0], values[1], values[2], values[3], flags[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.INSET_DEPTH -> MultiParamDialog(
+                title = "Inserir com profundidade",
+                description = "Cria um anel interno e move o miolo para dentro ou para fora. A opção Região trabalha apenas na borda externa da seleção.",
+                params = listOf(
+                    DialogParam("Inserir", 0.15f, 0.01f..0.45f),
+                    DialogParam("Profundidade", 0.1f, -1f..1f)
+                ),
+                flags = listOf(DialogFlag("Região", false)),
+                onConfirm = { values, _, flags ->
+                    vm.insetDepth(values[0], values[1], flags[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.SPIN_EX -> MultiParamDialog(
+                title = "Girar perfil (eixo personalizado)",
+                description = "Revoluciona as faces selecionadas em torno de um vetor qualquer. Duplicar mantém o perfil original e Fechar extremos une as pontas.",
+                params = listOf(
+                    DialogParam("Eixo X", 0f, -1f..1f),
+                    DialogParam("Eixo Y", 1f, -1f..1f),
+                    DialogParam("Eixo Z", 0f, -1f..1f),
+                    DialogParam("Ângulo", 180f, -360f..360f, 0),
+                    DialogParam("Passos", 12f, 1f..48f, 0)
+                ),
+                flags = listOf(DialogFlag("Duplicar", false), DialogFlag("Fechar extremos", false)),
+                onConfirm = { values, _, flags ->
+                    vm.spinEx(
+                        values[0], values[1], values[2], values[3],
+                        values[4].roundToInt(), flags[0], flags[1]
+                    )
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.LOOPCUT_EX -> MultiParamDialog(
+                title = "Loop cut na aresta",
+                description = "Adiciona vários cortes paralelos a partir da aresta selecionada, com deslize e opção de selecionar o anel.",
+                params = listOf(
+                    DialogParam("Cortes", 2f, 1f..16f, 0),
+                    DialogParam("Deslize", 0f, -0.45f..0.45f)
+                ),
+                flags = listOf(DialogFlag("Anel", false)),
+                onConfirm = { values, _, flags ->
+                    vm.loopCutSelectedEx(values[0].roundToInt(), values[1], flags[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.SLIDE -> ValueParamDialog(
+                title = "Deslizar",
+                description = "Move arestas ou vértices selecionados ao longo das arestas vizinhas.",
+                label = "fator",
+                initial = 0.3f,
+                range = -1f..1f,
+                onConfirm = { value ->
+                    vm.slideSelection(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.BRIDGE_FACES -> MultiParamDialog(
+                title = "Criar ponte entre faces",
+                description = "Conecta duas faces selecionadas com segmentos intermediários. Torcer alterna o alinhamento dos vértices.",
+                params = listOf(DialogParam("Segmentos", 1f, 1f..16f, 0)),
+                flags = listOf(DialogFlag("Torcer", false)),
+                onConfirm = { values, _, flags ->
+                    vm.bridgeFacesEx(values[0].roundToInt(), flags[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.BRIDGE_LOOPS -> MultiParamDialog(
+                title = "Criar ponte entre loops",
+                description = "Conecta dois loops de arestas abertos com segmentos intermediários. Torcer alterna o alinhamento dos vértices.",
+                params = listOf(DialogParam("Segmentos", 1f, 1f..16f, 0)),
+                flags = listOf(DialogFlag("Torcer", false)),
+                onConfirm = { values, _, flags ->
+                    vm.bridgeLoops(values[0].roundToInt(), flags[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.VERTEX_OP -> MultiParamDialog(
+                title = "Transformar vértices",
+                description = "Aplica uma operação de vértice à seleção atual, usando o eixo escolhido e um fator.",
+                params = listOf(DialogParam("Fator", 0.5f, -2f..2f)),
+                choices = listOf(
+                    DialogChoice("Operação", VERTEX_OP_NAMES, 0),
+                    DialogChoice("Eixo", listOf("X", "Y", "Z"), 1)
+                ),
+                onConfirm = { values, chosen, _ ->
+                    vm.vertexTransform(chosen[0], chosen[1], values[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.RIP -> MultiParamDialog(
+                title = "Rasgar",
+                description = "Separa a seleção ao longo da aresta ou dos vértices escolhidos e afasta as bordas pelo eixo indicado. Preencher fecha o rasgo com faces.",
+                params = listOf(DialogParam("Fator", 0.2f, 0f..1f)),
+                choices = listOf(DialogChoice("Direção", listOf("X", "Y", "Z"), 1)),
+                flags = listOf(DialogFlag("Preencher", true)),
+                onConfirm = { values, chosen, flags ->
+                    val dx = if (chosen[0] == 0) 1f else 0f
+                    val dy = if (chosen[0] == 1) 1f else 0f
+                    val dz = if (chosen[0] == 2) 1f else 0f
+                    vm.rip(dx, dy, dz, values[0], flags[0])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.SELECT_SIMILAR -> {
+                val faceMode = vm.scene.mode == MODE_FACE
+                val labels = if (faceMode) listOf("Lados", "Normal", "Área") else listOf("Comprimento", "Ângulo entre faces")
+                val ids = if (faceMode) listOf(0, 1, 3) else listOf(2, 4)
+                MultiParamDialog(
+                    title = "Selecionar similares",
+                    description = "Usa o primeiro elemento selecionado como referência e marca os demais que combinam com o critério. O limite é o ângulo ou a porcentagem de tolerância.",
+                    params = listOf(DialogParam("Limite", 5f, 0f..100f, 1)),
+                    choices = listOf(DialogChoice("Critério", labels, 0)),
+                    onConfirm = { values, chosen, _ ->
+                        vm.selectSimilar(ids.getOrElse(chosen[0]) { 0 }, values[0])
+                        opDialog = null
+                    },
+                    onDismiss = { opDialog = null }
+                )
+            }
+            ValueOp.SELECT_SIDES -> MultiParamDialog(
+                title = "Selecionar por lados",
+                description = "Marca todas as faces da malha ativa com o número de lados indicado.",
+                params = listOf(DialogParam("Lados", 4f, 3f..12f, 0)),
+                onConfirm = { values, _, _ ->
+                    vm.selectBySides(values[0].roundToInt())
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.REMOVE_DOUBLES -> ValueParamDialog(
+                title = "Fundir seleção por distância",
+                description = "Une vértices selecionados que estejam mais próximos que a tolerância.",
+                label = "unid.",
+                initial = 0.01f,
+                range = 0.0001f..0.1f,
+                decimals = 4,
+                onConfirm = { value ->
+                    vm.removeDoublesSelection(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.REMOVE_DEGENERATE -> ValueParamDialog(
+                title = "Remover degenerados",
+                description = "Remove faces sem área, com vértices repetidos ou com lados insuficientes.",
+                label = "unid.",
+                initial = 0.001f,
+                range = 0.0001f..0.1f,
+                decimals = 4,
+                onConfirm = { value ->
+                    vm.removeDegenerate(value)
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.BISECT_PLANE -> MultiParamDialog(
+                title = "Cortar por plano",
+                description = "Corta a malha ativa com um plano em coordenadas de mundo, definido por um ponto e um vetor normal. Escolha o lado mantido e se o corte deve ser preenchido.",
+                params = listOf(
+                    DialogParam("Ponto X", 0f, -10f..10f),
+                    DialogParam("Ponto Y", 0f, -10f..10f),
+                    DialogParam("Ponto Z", 0f, -10f..10f),
+                    DialogParam("Normal X", 0f, -1f..1f),
+                    DialogParam("Normal Y", 1f, -1f..1f),
+                    DialogParam("Normal Z", 0f, -1f..1f)
+                ),
+                choices = listOf(DialogChoice("Manter", listOf("Ambos", "Positivo", "Negativo"), 0)),
+                flags = listOf(DialogFlag("Preencher", true)),
+                confirmLabel = "Cortar",
+                onConfirm = { values, chosen, flags ->
+                    vm.bisectPlane(
+                        values[0], values[1], values[2], values[3], values[4], values[5],
+                        flags[0], chosen[0]
+                    )
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.CURSOR_3D -> MultiParamDialog(
+                title = "Cursor 3D",
+                description = "Define a posição do cursor 3D em coordenadas de mundo. Ele pode ser usado como pivô de transformação e como alvo de snap.",
+                params = listOf(
+                    DialogParam("X", vm.scene.cursor3D.getOrElse(0) { 0f }, -100f..100f, 3),
+                    DialogParam("Y", vm.scene.cursor3D.getOrElse(1) { 0f }, -100f..100f, 3),
+                    DialogParam("Z", vm.scene.cursor3D.getOrElse(2) { 0f }, -100f..100f, 3)
+                ),
+                onConfirm = { values, _, _ ->
+                    vm.setCursor3D(values[0], values[1], values[2])
+                    opDialog = null
+                },
+                onDismiss = { opDialog = null }
+            )
+            ValueOp.KNIFE_PROJECT -> {
+                val cutters = vm.scene.objects.withIndex().filter {
+                    it.index != vm.scene.active && it.value.visible
+                }
+                MultiParamDialog(
+                    title = "Knife Project",
+                    description = if (cutters.isEmpty()) {
+                        "Adicione outro objeto visível diferente do ativo para usar como cortador."
+                    } else {
+                        "Projeta o contorno do objeto escolhido sobre a malha ativa, cortando ao longo das arestas visíveis."
+                    },
+                    choices = if (cutters.isEmpty()) emptyList() else {
+                        listOf(DialogChoice("Objeto cortador", cutters.map { it.value.name }, 0))
+                    },
+                    confirmLabel = "Projetar",
+                    onConfirm = { _, chosen, _ ->
+                        if (cutters.isNotEmpty() && chosen.isNotEmpty()) {
+                            vm.knifeProject(cutters[chosen[0]].index)
+                        }
+                        opDialog = null
+                    },
+                    onDismiss = { opDialog = null }
+                )
+            }
         }
     }
 
@@ -705,15 +982,178 @@ private fun ResizeDialog(
     }
 }
 
+data class DialogParam(
+    val label: String,
+    val initial: Float,
+    val range: ClosedFloatingPointRange<Float>,
+    val decimals: Int = 2
+)
+
+data class DialogChoice(
+    val label: String,
+    val options: List<String>,
+    val initial: Int = 0
+)
+
+data class DialogFlag(
+    val label: String,
+    val initial: Boolean = false
+)
+
+@Composable
+private fun MultiParamDialog(
+    title: String,
+    description: String,
+    params: List<DialogParam> = emptyList(),
+    choices: List<DialogChoice> = emptyList(),
+    flags: List<DialogFlag> = emptyList(),
+    confirmLabel: String = "Aplicar",
+    onConfirm: (List<Float>, List<Int>, List<Boolean>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var values by remember {
+        mutableStateOf(params.map { it.initial.coerceIn(it.range.start, it.range.endInclusive) })
+    }
+    var chosen by remember { mutableStateOf(choices.map { it.initial.coerceIn(0, maxOf(0, it.options.size - 1)) }) }
+    var toggles by remember { mutableStateOf(flags.map { it.initial }) }
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = FlatShape,
+            color = Kz.Panel,
+            border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+            modifier = Modifier.width(340.dp)
+        ) {
+            Column {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Kz.InkLift)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                }
+                HDivider()
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(12.dp)
+                ) {
+                    Text(description, style = MaterialTheme.typography.bodySmall, color = Kz.Muted)
+                    for (ci in choices.indices) {
+                        val choice = choices[ci]
+                        Spacer(Modifier.height(8.dp))
+                        FieldLabel(choice.label)
+                        Spacer(Modifier.height(4.dp))
+                        val count = choice.options.size
+                        if (count <= 3) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (oi in 0 until count) {
+                                    FlatButton(
+                                        text = choice.options[oi],
+                                        onClick = {
+                                            chosen = chosen.toMutableList().also { it[ci] = oi }
+                                        },
+                                        active = chosen.getOrElse(ci) { 0 } == oi,
+                                        modifier = Modifier.weight(1f),
+                                        height = 24
+                                    )
+                                }
+                            }
+                        } else {
+                            val rows = (count + 1) / 2
+                            for (row in 0 until rows) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    for (col in 0..1) {
+                                        val oi = row * 2 + col
+                                        if (oi < count) {
+                                            FlatButton(
+                                                text = choice.options[oi],
+                                                onClick = {
+                                                    chosen = chosen.toMutableList().also { it[ci] = oi }
+                                                },
+                                                active = chosen.getOrElse(ci) { 0 } == oi,
+                                                modifier = Modifier.weight(1f),
+                                                height = 24
+                                            )
+                                        } else {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+                                if (row < rows - 1) Spacer(Modifier.height(4.dp))
+                            }
+                        }
+                    }
+                    for (pi in params.indices) {
+                        val param = params[pi]
+                        Spacer(Modifier.height(6.dp))
+                        val current = values.getOrElse(pi) { param.range.start }
+                        LabeledSlider(
+                            label = param.label,
+                            value = current.coerceIn(param.range.start, param.range.endInclusive),
+                            valueRange = param.range,
+                            display = { formatDecimal(it, param.decimals) },
+                            onValueChange = { v ->
+                                values = values.toMutableList().also { it[pi] = v }
+                            },
+                            onCommit = {}
+                        )
+                    }
+                    if (flags.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (fi in flags.indices) {
+                                FlatButton(
+                                    text = flags[fi].label,
+                                    onClick = {
+                                        toggles = toggles.toMutableList().also {
+                                            it[fi] = !toggles.getOrElse(fi) { false }
+                                        }
+                                    },
+                                    active = toggles.getOrElse(fi) { false },
+                                    modifier = Modifier.weight(1f),
+                                    height = 24
+                                )
+                            }
+                        }
+                    }
+                }
+                HDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    FlatButton(text = "Cancelar", onClick = onDismiss)
+                    Spacer(Modifier.width(6.dp))
+                    FlatButton(
+                        text = confirmLabel,
+                        onClick = { onConfirm(values.toList(), chosen.toList(), toggles.toList()) },
+                        primary = true
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun BevelDialog(
     initialWidth: Float,
     initialSegments: Int,
-    onConfirm: (Float, Int) -> Unit,
+    initialProfile: Float,
+    initialPercent: Float,
+    initialAngle: Float,
+    onConfirm: (Float, Int, Float, Float, Float) -> Unit,
     onDismiss: () -> Unit
 ) {
     var width by remember { mutableFloatStateOf(initialWidth.coerceIn(0.01f, 0.3f)) }
     var segments by remember { mutableIntStateOf(initialSegments.coerceIn(1, 8)) }
+    var profile by remember { mutableFloatStateOf(initialProfile.coerceIn(-1f, 1f)) }
+    var percent by remember { mutableFloatStateOf(initialPercent.coerceIn(0f, 50f)) }
+    var angle by remember { mutableFloatStateOf(initialAngle.coerceIn(0f, 60f)) }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = FlatShape,
@@ -733,7 +1173,7 @@ private fun BevelDialog(
                 HDivider()
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(
-                        text = "Chanfra as arestas selecionadas no modo Aresta ou a borda das faces selecionadas no modo Face. Sem seleção, chanfra a malha inteira.",
+                        text = "Chanfra as arestas selecionadas no modo Aresta ou a borda das faces selecionadas no modo Face. Sem seleção, chanfra a malha inteira. O perfil controla a curvatura, a porcentagem usa a largura relativa e o ângulo limita quais arestas entram.",
                         style = MaterialTheme.typography.bodySmall,
                         color = Kz.Muted
                     )
@@ -757,6 +1197,33 @@ private fun BevelDialog(
                             canPlus = segments < 8
                         )
                     }
+                    Spacer(Modifier.height(4.dp))
+                    LabeledSlider(
+                        label = "Perfil",
+                        value = profile,
+                        valueRange = -1f..1f,
+                        display = { formatDecimal(it, 2) },
+                        onValueChange = { profile = it },
+                        onCommit = {}
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LabeledSlider(
+                        label = "Porcento",
+                        value = percent,
+                        valueRange = 0f..50f,
+                        display = { "${it.roundToInt()}%" },
+                        onValueChange = { percent = it },
+                        onCommit = {}
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    LabeledSlider(
+                        label = "Ângulo",
+                        value = angle,
+                        valueRange = 0f..60f,
+                        display = { "${it.roundToInt()}°" },
+                        onValueChange = { angle = it },
+                        onCommit = {}
+                    )
                     Spacer(Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -766,7 +1233,7 @@ private fun BevelDialog(
                         Spacer(Modifier.width(6.dp))
                         FlatButton(
                             text = "Aplicar",
-                            onClick = { onConfirm(width, segments) },
+                            onClick = { onConfirm(width, segments, profile, percent, angle) },
                             primary = true
                         )
                     }
@@ -970,6 +1437,23 @@ private fun MenuBar(
                 MenuAction("Encolher seleção", enabled = meshMode, onClick = { close(); vm.selectLess() })
                 MenuAction("Loop de arestas", enabled = vm.scene.mode == MODE_EDGE, onClick = { close(); vm.selectEdgeLoop() })
                 MenuAction("Anel de arestas", enabled = vm.scene.mode == MODE_EDGE, onClick = { close(); vm.selectEdgeRing() })
+                MenuAction(
+                    text = "Selecionar similares...",
+                    enabled = meshMode && vm.scene.selected > 0 && vm.scene.mode != MODE_VERTEX,
+                    onClick = { close(); onOpenOp(ValueOp.SELECT_SIMILAR) }
+                )
+                MenuAction("Selecionar contorno", enabled = meshMode, onClick = { close(); vm.selectBoundary() })
+                MenuAction("Selecionar não manifold", enabled = meshMode, onClick = { close(); vm.selectNonManifold() })
+                MenuAction(
+                    text = "Selecionar por lados...",
+                    enabled = vm.scene.mode == MODE_FACE,
+                    onClick = { close(); onOpenOp(ValueOp.SELECT_SIDES) }
+                )
+                MenuAction(
+                    text = "Caminho mais curto",
+                    enabled = meshMode && vm.scene.selected >= 2,
+                    onClick = { close(); vm.selectShortestPath() }
+                )
             }
         }
 
@@ -1021,16 +1505,38 @@ private fun MenuBar(
             ) {
                 MenuAction("Extrudar...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.EXTRUDE) })
                 MenuAction("Extrudar individual...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.EXTRUDE_INDIVIDUAL) })
+                MenuAction("Extrudar ao longo...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.EXTRUDE_ALONG) })
                 MenuAction("Inserir face...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET) })
                 MenuAction("Inserir região...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET_REGION) })
+                MenuAction("Inserir com profundidade...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INSET_DEPTH) })
                 MenuAction("Bisel...", enabled = (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE), onClick = { close(); onOpenOp(ValueOp.BEVEL) })
                 MenuAction("Girar perfil...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SPIN) })
+                MenuAction("Girar perfil (eixo personalizado)...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SPIN_EX) })
                 MenuAction("Criar face", enabled = (vm.scene.mode == MODE_VERTEX || vm.scene.mode == MODE_EDGE) && vm.scene.selected > 0, onClick = { close(); vm.fillFace() })
-                MenuAction("Criar ponte entre faces", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected == 2, onClick = { close(); vm.bridgeFaces() })
+                MenuAction("Criar ponte entre faces...", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected == 2, onClick = { close(); onOpenOp(ValueOp.BRIDGE_FACES) })
+                MenuAction("Criar ponte entre loops...", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.BRIDGE_LOOPS) })
+                MenuAction("Grid Fill", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.gridFill() })
                 MenuAction("Cortar com linha (arrastar no viewport)", enabled = vm.scene.active >= 0, onClick = { close(); vm.armBisect() })
+                MenuAction("Cortar por plano...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.BISECT_PLANE) })
+                MenuAction(
+                    text = if (vm.knifeArmed) "Faca (ativa): desarmar" else "Faca (cortes interativos)",
+                    enabled = meshMode,
+                    onClick = { close(); vm.toggleKnife() }
+                )
+                MenuAction("Knife Project...", enabled = vm.scene.active >= 0 && vm.scene.objects.size > 1, onClick = { close(); onOpenOp(ValueOp.KNIFE_PROJECT) })
                 MenuAction("Subdividir", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 0, onClick = { close(); vm.subdivide() })
                 MenuAction("Loop cut", enabled = meshMode, onClick = { close(); vm.toggleLoop() })
+                MenuAction("Loop cut na aresta...", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.LOOPCUT_EX) })
                 MenuAction("Loop na seleção", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.loopCutSelected() })
+                MenuAction("Deslizar aresta ou vértice...", enabled = (vm.scene.mode == MODE_EDGE || vm.scene.mode == MODE_VERTEX) && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.SLIDE) })
+                MenuAction("Transformar vértices...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.VERTEX_OP) })
+                MenuAction("Rasgar...", enabled = (vm.scene.mode == MODE_EDGE || vm.scene.mode == MODE_VERTEX) && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.RIP) })
+                MenuAction("Dividir seleção", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.splitSelection() })
+                MenuAction("Dividir por aresta", enabled = vm.scene.mode == MODE_EDGE && vm.scene.selected > 0, onClick = { close(); vm.splitByEdge() })
+                MenuAction("Soldar no centro", enabled = meshMode && vm.scene.selected > 1, onClick = { close(); vm.weldSelection(true) })
+                MenuAction("Soldar no primeiro", enabled = meshMode && vm.scene.selected > 1, onClick = { close(); vm.weldSelection(false) })
+                MenuAction("Fundir seleção por distância...", enabled = meshMode && vm.scene.selected > 1, onClick = { close(); onOpenOp(ValueOp.REMOVE_DOUBLES) })
+                MenuAction("Remover faces degeneradas...", enabled = vm.scene.active >= 0, onClick = { close(); onOpenOp(ValueOp.REMOVE_DEGENERATE) })
                 MenuAction("Mesclar", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); vm.mergeSelection() })
                 MenuAction("Dissolver", enabled = vm.scene.mode == MODE_FACE && vm.scene.selected > 1, onClick = { close(); vm.dissolveSelection() })
                 MenuAction("Inflar ou encolher...", enabled = meshMode && vm.scene.selected > 0, onClick = { close(); onOpenOp(ValueOp.INFLATE) })
@@ -1465,6 +1971,16 @@ private fun ToolOptions(
             HeaderToggle("Subdividir", false, onClick = { vm.subdivideSculpt() })
         } else {
             HeaderToggle("Cortar", vm.bisectArmed, onClick = { vm.toggleBisect() })
+            if (vm.knifeArmed || vm.scene.knifeActive) {
+                if (vm.scene.knifeActive) {
+                    HeaderToggle("Concluir", true, onClick = { vm.finishKnife() })
+                    HeaderToggle("Cancelar", false, onClick = { vm.cancelKnife() })
+                } else {
+                    HeaderToggle("Faca", true, onClick = { vm.toggleKnife() })
+                }
+            } else {
+                HeaderToggle("Faca", false, onClick = { vm.toggleKnife() })
+            }
             if (vm.tool == TOOL_SELECT) {
                 HeaderToggle("Caixa", vm.marqueeArmed, onClick = { vm.toggleMarquee() })
                 val selLabel = listOf("Substituir", "Somar", "Subtrair")[vm.selectionOp.coerceIn(0, 2)]
@@ -1931,6 +2447,33 @@ private fun CutLineOverlay(line: MarqueeRect, modifier: Modifier = Modifier) {
         drawLine(color = Kz.Ember, start = a, end = b, strokeWidth = 1.5.dp.toPx())
         drawCircle(color = Kz.Ember, radius = 3.dp.toPx(), center = a)
         drawCircle(color = Kz.Ember, radius = 3.dp.toPx(), center = b)
+    }
+}
+
+@Composable
+private fun KnifeOverlay(points: FloatArray, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val count = points.size / 2
+        for (i in 0 until count - 1) {
+            val a = Offset(
+                points[i * 2].coerceIn(0f, size.width),
+                points[i * 2 + 1].coerceIn(0f, size.height)
+            )
+            val b = Offset(
+                points[(i + 1) * 2].coerceIn(0f, size.width),
+                points[(i + 1) * 2 + 1].coerceIn(0f, size.height)
+            )
+            drawLine(color = Kz.Ember.copy(alpha = 0.35f), start = a, end = b, strokeWidth = 4.dp.toPx())
+            drawLine(color = Kz.Ember, start = a, end = b, strokeWidth = 1.5.dp.toPx())
+        }
+        for (i in 0 until count) {
+            val p = Offset(
+                points[i * 2].coerceIn(0f, size.width),
+                points[i * 2 + 1].coerceIn(0f, size.height)
+            )
+            drawCircle(color = Kz.Paper, radius = 3.5.dp.toPx(), center = p)
+            drawCircle(color = Kz.Ember, radius = 2.dp.toPx(), center = p)
+        }
     }
 }
 

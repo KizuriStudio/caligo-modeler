@@ -77,6 +77,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var bisectArmed by mutableStateOf(false)
         private set
+    var knifeArmed by mutableStateOf(false)
+        private set
+    var cursorPickArmed by mutableStateOf(false)
+        private set
+    var bisectFill by mutableStateOf(true)
+        private set
+    var bisectKeepSide by mutableIntStateOf(0)
+        private set
     var isTransforming by mutableStateOf(false)
         private set
     var activeDragAxis by mutableIntStateOf(-1)
@@ -345,6 +353,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             selectionMode = scene.mode,
             highlightAxis = activeDragAxis
         )
+        // RENDERMODE_WHEN_DIRTY means every state change must wake the GL thread.
+        // The Compose effect is only a backup for cases where the view is recreated.
+        attachedRenderer?.onRenderRequested?.invoke()
     }
 
     private fun refreshSceneOnly(): SceneUi {
@@ -598,6 +609,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (value != TOOL_SELECT) {
             marqueeArmed = false
             bisectArmed = false
+            knifeArmed = false
+            cursorPickArmed = false
+            NativeBridge.knifeCancel(handle)
         }
         publish()
     }
@@ -607,11 +621,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         publish()
     }
 
+    private fun disarmPrecisionModes(except: Int) {
+        if (except != 1) marqueeArmed = false
+        if (except != 2) loopArmed = false
+        if (except != 3) bisectArmed = false
+        if (except != 4) cursorPickArmed = false
+        if (except != 5) {
+            if (knifeArmed) NativeBridge.knifeCancel(handle)
+            knifeArmed = false
+        }
+    }
+
     fun toggleMarquee() {
         if (!marqueeArmed) {
             tool = TOOL_SELECT
-            loopArmed = false
-            bisectArmed = false
+            disarmPrecisionModes(1)
         }
         marqueeArmed = !marqueeArmed
         publish()
@@ -620,8 +644,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleLoop() {
         if (!loopArmed) {
             tool = TOOL_SELECT
-            marqueeArmed = false
-            bisectArmed = false
+            disarmPrecisionModes(2)
             loopT = 0.5f
         }
         loopArmed = !loopArmed
@@ -631,8 +654,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun toggleBisect() {
         if (!bisectArmed) {
             tool = TOOL_SELECT
-            marqueeArmed = false
-            loopArmed = false
+            disarmPrecisionModes(3)
         }
         bisectArmed = !bisectArmed
         publish()
@@ -643,7 +665,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun bisect(x0: Float, y0: Float, x1: Float, y1: Float) {
-        val ok = NativeBridge.bisectScreen(handle, x0, y0, x1, y1)
+        val ok = NativeBridge.bisectScreenEx(handle, x0, y0, x1, y1, bisectFill, bisectKeepSide)
         if (ok) {
             bisectArmed = false
             refresh()
@@ -651,6 +673,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             showMessage("Trace uma linha sobre o objeto ativo")
         }
+    }
+
+    fun toggleBisectFill() {
+        bisectFill = !bisectFill
+        showMessage(if (bisectFill) "Bisect preenche o corte" else "Bisect deixa o corte aberto")
+    }
+
+    fun setBisectKeepSide(side: Int) {
+        bisectKeepSide = side.coerceIn(0, 2)
+        val label = listOf("ambos os lados", "lado positivo", "lado negativo")[bisectKeepSide]
+        showMessage("Bisect mantém: $label")
+    }
+
+    fun cycleBisectKeepSide() {
+        setBisectKeepSide((bisectKeepSide + 1) % 3)
     }
 
     fun updateLoopT(value: Float) {
@@ -665,6 +702,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             sculptMode = false
         }
         loopArmed = false
+        marqueeArmed = false
+        bisectArmed = false
+        cursorPickArmed = false
+        if (knifeArmed) NativeBridge.knifeCancel(handle)
+        knifeArmed = false
         NativeBridge.setSelectionMode(handle, mode)
         refresh()
     }
@@ -682,6 +724,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             marqueeArmed = false
             loopArmed = false
             bisectArmed = false
+            cursorPickArmed = false
+            if (knifeArmed) NativeBridge.knifeCancel(handle)
+            knifeArmed = false
         }
         refresh()
         publish()
@@ -1346,6 +1391,338 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         return hypot(px - cx, py - cy)
     }
 
+    // ---- Phase 3: precision, snapping and history --------------------------
+
+    private fun ensureSnapTargets() {
+        if (scene.snapTargets == 0) {
+            NativeBridge.setSnapConfig(handle, 1 or 2 or 4 or 8 or 16, scene.snapIncrement, scene.snapRotation)
+            refreshSceneOnly()
+        }
+    }
+
+    fun toggleKnife() {
+        if (sculptMode) return
+        if (!knifeArmed) {
+            tool = TOOL_SELECT
+            disarmPrecisionModes(5)
+            knifeArmed = true
+            showMessage("Faca: toque na malha para marcar pontos e use Concluir")
+        } else {
+            NativeBridge.knifeCancel(handle)
+            knifeArmed = false
+            refreshSceneOnly()
+        }
+        publish()
+    }
+
+    fun knifeTap(x: Float, y: Float) {
+        if (!knifeArmed || sculptMode) return
+        if (scene.knifeActive) NativeBridge.knifeAddPoint(handle, x, y)
+        else NativeBridge.knifeBegin(handle, x, y)
+        refreshSceneOnly()
+    }
+
+    fun finishKnife() {
+        val ok = NativeBridge.knifeFinish(handle)
+        if (ok) {
+            knifeArmed = false
+            refresh()
+            showMessage("Corte de faca aplicado")
+        } else {
+            refreshSceneOnly()
+            showMessage("Marque ao menos dois pontos sobre a malha")
+        }
+    }
+
+    fun cancelKnife() {
+        NativeBridge.knifeCancel(handle)
+        knifeArmed = false
+        refreshSceneOnly()
+        publish()
+        showMessage("Faca cancelada")
+    }
+
+    fun knifeProject(cutterIndex: Int): Boolean {
+        return report(
+            NativeBridge.knifeProjectObject(handle, cutterIndex),
+            "Knife Project aplicado",
+            "Escolha um objeto cortador visível diferente do ativo"
+        )
+    }
+
+    fun toggleCursorPick() {
+        if (sculptMode) return
+        if (!cursorPickArmed) {
+            tool = TOOL_SELECT
+            disarmPrecisionModes(4)
+            ensureSnapTargets()
+            cursorPickArmed = true
+            showMessage("Cursor 3D: toque em um alvo magnético no viewport")
+        } else {
+            cursorPickArmed = false
+        }
+        refreshSceneOnly()
+        publish()
+    }
+
+    fun placeCursorAt(x: Float, y: Float) {
+        ensureSnapTargets()
+        val hit = NativeBridge.snapWorldAt(handle, x, y)
+        if (hit.size >= 4 && hit[3] > 0.5f) {
+            NativeBridge.setCursor3D(handle, hit[0], hit[1], hit[2])
+            cursorPickArmed = false
+            refreshSceneOnly()
+            publish()
+            showMessage(
+                "Cursor 3D em ${formatDecimal(hit[0], 2)}, ${formatDecimal(hit[1], 2)}, ${formatDecimal(hit[2], 2)}"
+            )
+        } else {
+            showMessage("Nenhum alvo magnético sob o toque")
+        }
+    }
+
+    fun setCursor3D(x: Float, y: Float, z: Float) {
+        NativeBridge.setCursor3D(handle, x, y, z)
+        refreshSceneOnly()
+        publish()
+        showMessage("Cursor 3D atualizado")
+    }
+
+    fun setPivotMode(mode: Int) {
+        val safe = mode.coerceIn(0, 5)
+        NativeBridge.setPivotMode(handle, safe)
+        refreshSceneOnly()
+        publish()
+        showMessage("Pivô: ${PIVOT_MODE_NAMES[safe] ?: "Mediana"}")
+        if (safe == 1 && scene.snapTargets == 0) ensureSnapTargets()
+    }
+
+    fun setSnapTargets(mask: Int) {
+        NativeBridge.setSnapConfig(handle, mask and 63, scene.snapIncrement, scene.snapRotation)
+        refreshSceneOnly()
+    }
+
+    fun toggleSnapTarget(bit: Int) {
+        setSnapTargets(scene.snapTargets xor bit)
+    }
+
+    fun setSnapIncrement(value: Float) {
+        NativeBridge.setSnapConfig(handle, scene.snapTargets, value.coerceIn(0.001f, 100f), scene.snapRotation)
+        refreshSceneOnly()
+    }
+
+    fun setSnapRotation(value: Float) {
+        NativeBridge.setSnapConfig(handle, scene.snapTargets, scene.snapIncrement, value.coerceIn(0.1f, 180f))
+        refreshSceneOnly()
+    }
+
+    fun setAxisLock(axis: Int) {
+        val safe = axis.coerceIn(0, 3)
+        NativeBridge.setAxisLock(handle, safe)
+        refreshSceneOnly()
+        publish()
+        showMessage("Trava de eixo: ${AXIS_NAMES[safe]}")
+    }
+
+    fun setMirrorAxis(axis: Int) {
+        val safe = axis.coerceIn(0, 3)
+        NativeBridge.setMirrorAxis(handle, safe)
+        refreshSceneOnly()
+        showMessage(if (safe == 0) "Espelho de transformação desligado" else "Espelho de transformação em ${AXIS_NAMES[safe]}")
+    }
+
+    fun adjustLastOperation(paramIndex: Int, value: Float): Boolean {
+        val ok = NativeBridge.adjustLastOperation(handle, paramIndex, value)
+        if (ok) refresh()
+        return ok
+    }
+
+    // ---- Phase 3: mesh operations ------------------------------------------
+
+    fun extrudeAlong(dx: Float, dy: Float, dz: Float, normalScale: Float, individual: Boolean): Boolean {
+        return report(
+            NativeBridge.extrudeAlong(handle, dx, dy, dz, normalScale, individual),
+            if (individual) "Extrusão individual ao longo do vetor" else "Extrusão ao longo do vetor",
+            "Selecione faces para extrudar ao longo"
+        )
+    }
+
+    fun insetDepth(amount: Float, depth: Float, region: Boolean): Boolean {
+        return report(
+            NativeBridge.insetDepth(handle, amount, depth, region),
+            if (region) "Região inserida com profundidade" else "Face inserida com profundidade",
+            "Selecione faces para inserir com profundidade"
+        )
+    }
+
+    fun bevelEx(width: Float, segments: Int, profile: Float, percent: Float, angleLimitDeg: Float): Boolean {
+        return report(
+            NativeBridge.bevelEx(handle, width, segments.coerceIn(1, 12), profile, percent, angleLimitDeg),
+            "Bisel aplicado com perfil ${formatDecimal(profile, 2)}",
+            "Selecione a malha ou arestas para aplicar o bisel"
+        )
+    }
+
+    fun spinEx(
+        ax: Float, ay: Float, az: Float, angleDeg: Float, steps: Int,
+        duplicate: Boolean, mergeEnds: Boolean
+    ): Boolean {
+        return report(
+            NativeBridge.spinEx(handle, ax, ay, az, angleDeg, steps.coerceIn(1, 96), duplicate, mergeEnds),
+            "Perfil girado em torno do eixo personalizado",
+            "Selecione faces e informe um eixo de rotação válido"
+        )
+    }
+
+    fun bisectPlane(
+        px: Float, py: Float, pz: Float, nx: Float, ny: Float, nz: Float,
+        fill: Boolean, keepSide: Int
+    ): Boolean {
+        return report(
+            NativeBridge.bisectPlane(handle, px, py, pz, nx, ny, nz, fill, keepSide),
+            "Malha cortada pelo plano",
+            "O plano não cruza a malha ativa"
+        )
+    }
+
+    fun slideSelection(factor: Float): Boolean {
+        return report(
+            NativeBridge.slideSelection(handle, factor),
+            "Deslize aplicado (${formatSigned(factor, 2)})",
+            "Selecione arestas ou vértices para deslizar"
+        )
+    }
+
+    fun loopCutSelectedEx(cuts: Int, slide: Float, selectRing: Boolean): Boolean {
+        return report(
+            NativeBridge.loopCutSelectedEx(handle, cuts.coerceIn(1, 32), slide, selectRing),
+            "Loop cut aplicado com ${cuts.coerceIn(1, 32)} corte(s)",
+            "Selecione uma aresta na borda do corte"
+        )
+    }
+
+    fun gridFill(): Boolean {
+        return report(
+            NativeBridge.gridFill(handle),
+            "Grid Fill aplicado",
+            "Selecione um contorno fechado em loop no modo Aresta"
+        )
+    }
+
+    fun bridgeLoops(segments: Int, twist: Boolean): Boolean {
+        return report(
+            NativeBridge.bridgeLoops(handle, segments.coerceIn(1, 16), twist),
+            "Ponte criada entre os loops",
+            "Selecione dois loops de arestas abertos"
+        )
+    }
+
+    fun bridgeFacesEx(segments: Int, twist: Boolean): Boolean {
+        return report(
+            NativeBridge.bridgeFacesEx(handle, segments.coerceIn(1, 16), twist),
+            "Ponte criada entre as faces com ${segments.coerceIn(1, 16)} segmento(s)",
+            "Selecione exatamente duas faces com o mesmo número de vértices"
+        )
+    }
+
+    fun vertexTransform(op: Int, axis: Int, factor: Float): Boolean {
+        val name = VERTEX_OP_NAMES.getOrElse(op) { "Vértices" }
+        return report(
+            NativeBridge.vertexTransform(handle, op, axis, factor),
+            "$name aplicado",
+            "Selecione vértices, arestas ou faces para transformar"
+        )
+    }
+
+    fun rip(dx: Float, dy: Float, dz: Float, factor: Float, fill: Boolean): Boolean {
+        return report(
+            NativeBridge.rip(handle, dx, dy, dz, factor, fill),
+            if (fill) "Rasgo criado com preenchimento" else "Rasgo criado",
+            "Selecione arestas ou vértices para rasgar"
+        )
+    }
+
+    fun splitSelection(): Boolean {
+        return report(
+            NativeBridge.splitSelection(handle),
+            "Seleção dividida",
+            "Selecione faces ou arestas para dividir"
+        )
+    }
+
+    fun splitByEdge(): Boolean {
+        return report(
+            NativeBridge.splitByEdge(handle),
+            "Malha dividida pela aresta",
+            "Selecione uma aresta no modo Aresta"
+        )
+    }
+
+    fun weldSelection(toCenter: Boolean): Boolean {
+        return report(
+            NativeBridge.weldSelection(handle, toCenter),
+            if (toCenter) "Vértices soldados no centro" else "Vértices soldados no primeiro selecionado",
+            "Selecione ao menos dois vértices"
+        )
+    }
+
+    fun removeDoublesSelection(tolerance: Float): Boolean {
+        return report(
+            NativeBridge.removeDoublesSelection(handle, tolerance),
+            "Vértices próximos fundidos",
+            "Nenhum vértice dentro da distância"
+        )
+    }
+
+    fun removeDegenerate(tolerance: Float): Boolean {
+        return report(
+            NativeBridge.removeDegenerate(handle, tolerance),
+            "Faces degeneradas removidas",
+            "Nenhuma face degenerada encontrada"
+        )
+    }
+
+    fun selectSimilar(criterion: Int, threshold: Float): Boolean {
+        return report(
+            NativeBridge.selectSimilar(handle, criterion, threshold),
+            "Seleção similar aplicada",
+            "Selecione um elemento de referência"
+        )
+    }
+
+    fun selectBoundary(): Boolean {
+        return report(
+            NativeBridge.selectBoundary(handle),
+            "Contorno selecionado",
+            "A malha não tem bordas abertas"
+        )
+    }
+
+    fun selectNonManifold(): Boolean {
+        return report(
+            NativeBridge.selectNonManifold(handle),
+            "Arestas não manifold selecionadas",
+            "Nenhuma aresta não manifold encontrada"
+        )
+    }
+
+    fun selectBySides(sides: Int): Boolean {
+        val safe = sides.coerceIn(3, 12)
+        return report(
+            NativeBridge.selectBySides(handle, safe),
+            "Faces com $safe lados selecionadas",
+            "Nenhuma face com esse número de lados"
+        )
+    }
+
+    fun selectShortestPath(): Boolean {
+        return report(
+            NativeBridge.selectShortestPath(handle),
+            "Caminho mais curto selecionado",
+            "Selecione dois pontos de partida e chegada"
+        )
+    }
+
     // ---- Transforms --------------------------------------------------------
 
     fun beginTransform(kind: Int, axisValue: Int): Boolean {
@@ -1401,7 +1778,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun formatLiveTransform(kind: Int, axisValue: Int, value: Float): String {
-        val axisName = when (axisValue) {
+        val effectiveAxis = if (scene.axisLock in 1..3) scene.axisLock else axisValue
+        val axisName = when (effectiveAxis) {
             1 -> "X"
             2 -> "Y"
             3 -> "Z"
@@ -1409,15 +1787,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         return when (kind) {
             0 -> {
-                if (axisValue in 1..3) "$axisName ${formatSigned(value, 2)} u"
+                if (effectiveAxis in 1..3) "$axisName ${formatSigned(value, 2)} u"
                 else "Livre ${formatDecimal(kotlin.math.abs(value), 2)} u"
             }
             1 -> {
-                val name = if (axisValue in 1..3) axisName else "Câmera"
+                val name = if (effectiveAxis in 1..3) axisName else "Câmera"
                 "$name ${formatSigned(value, 1)}°"
             }
             else -> {
-                if (axisValue in 1..3) "$axisName ${formatDecimal(value, 2)}x"
+                if (effectiveAxis in 1..3) "$axisName ${formatDecimal(value, 2)}x"
                 else "Uniforme ${formatDecimal(value, 2)}x"
             }
         }
@@ -1807,6 +2185,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun selectLight(index: Int) {
         NativeBridge.selectLight(handle, index)
         refreshSceneOnly()
+        rebuildOverlays()
+        rebuildView()
     }
 
     fun deleteLight(index: Int) {
@@ -1959,6 +2339,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         loopArmed = false
         marqueeArmed = false
         bisectArmed = false
+        knifeArmed = false
+        cursorPickArmed = false
         refresh()
         markSaved()
         showMessage("Novo projeto")
@@ -2017,6 +2399,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             loopArmed = false
             marqueeArmed = false
             bisectArmed = false
+            knifeArmed = false
+            cursorPickArmed = false
             refresh()
             markSaved()
             showMessage("Projeto aberto: ${info.title}")

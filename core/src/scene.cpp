@@ -9,6 +9,7 @@
 #include <new>
 #include <queue>
 #include <sstream>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "io_internal.hpp"
@@ -304,6 +305,25 @@ void Document::NewDocument() {
   sculptMode = false;
   sculptCursorVisible = false;
   ClearSculptStroke();
+  sculptAccel = SculptAccel{};
+  sculptAccelReady = false;
+  sculptAccelObject = -1;
+  sculptAccelVertexCount = -1;
+  sculptAccelFaceCount = -1;
+  snapEnabled = false;
+  proportionalEditing = false;
+  proportionalRadius = 1.0f;
+  cursor3D = {0.0f, 0.0f, 0.0f};
+  pivotMode = 0;
+  snapTargets = 0;
+  snapIncrement = 0.25f;
+  snapRotationDeg = 15.0f;
+  axisLock = 0;
+  mirrorAxis = 0;
+  knifeActive = false;
+  knifeScreen.clear();
+  knifeWorld.clear();
+  lastOp = LastOperation{};
   revision = 0;
   lastError.clear();
   InvalidateStatsCache();
@@ -434,11 +454,16 @@ void Document::PushUndo(const DocumentState& before, const std::string& label) {
 }
 
 bool Document::Undo() {
+  lastOp.valid = false;
   if (undoStack.empty()) return false;
   UndoEntry entry = std::move(undoStack.back());
   undoStack.pop_back();
   if (entry.vertexDelta) {
     ApplyUndoEntryToMesh(entry, state.objects, true);
+    if (sculptAccelReady && entry.objectIndex == state.active && state.active >= 0 &&
+        state.active < static_cast<int>(state.objects.size())) {
+      RefitSculptAccel(state.objects[static_cast<size_t>(state.active)].mesh, sculptAccel, entry.verts);
+    }
     redoStack.push_back(std::move(entry));
   } else {
     UndoEntry inverse;
@@ -446,6 +471,8 @@ bool Document::Undo() {
     inverse.label = entry.label;
     redoStack.push_back(std::move(inverse));
     state = std::move(entry.state);
+    sculptAccelReady = false;
+    sculptAccel.valid = false;
   }
   session.active = false;
   InvalidateEvaluation();
@@ -456,11 +483,16 @@ bool Document::Undo() {
 }
 
 bool Document::Redo() {
+  lastOp.valid = false;
   if (redoStack.empty()) return false;
   UndoEntry entry = std::move(redoStack.back());
   redoStack.pop_back();
   if (entry.vertexDelta) {
     ApplyUndoEntryToMesh(entry, state.objects, false);
+    if (sculptAccelReady && entry.objectIndex == state.active && state.active >= 0 &&
+        state.active < static_cast<int>(state.objects.size())) {
+      RefitSculptAccel(state.objects[static_cast<size_t>(state.active)].mesh, sculptAccel, entry.verts);
+    }
     undoStack.push_back(std::move(entry));
   } else {
     UndoEntry inverse;
@@ -468,6 +500,8 @@ bool Document::Redo() {
     inverse.label = entry.label;
     undoStack.push_back(std::move(inverse));
     state = std::move(entry.state);
+    sculptAccelReady = false;
+    sculptAccel.valid = false;
   }
   session.active = false;
   InvalidateEvaluation();
@@ -720,6 +754,7 @@ void Document::SyncSelectionCounts() {
 
 void Document::SetMode(SelectionMode mode) {
   if (mode == state.mode) return;
+  lastOp.valid = false;
   const Object* obj = ActiveObject();
   const SelectionMode old = state.mode;
   state.mode = mode;
@@ -1181,6 +1216,7 @@ int Document::AddPrimitive(int type) {
 
 void Document::SelectObject(int index) {
   if (index < 0 || index >= static_cast<int>(state.objects.size())) return;
+  if (index != state.active) lastOp.valid = false;
   state.active = index;
   state.sel.Resize(state.objects[index].mesh);
 }
@@ -2193,6 +2229,7 @@ bool Document::Pick(float screenX, float screenY, int op, float thresholdPx) {
   if (state.mode == SelectionMode::Object) {
     const int index = PickObjectIndex(screenX, screenY);
     if (index < 0) return false;
+    if (index != state.active) lastOp.valid = false;
     state.active = index;
     state.sel.Resize(state.objects[index].mesh);
     return true;
@@ -2268,6 +2305,7 @@ bool Document::BoxSelect(float x0, float y0, float x1, float y1, int op) {
     if (op == 2) return false;
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
       if (ObjectIsVisible(i) && inside(state.objects[i].position)) {
+        if (i != state.active) lastOp.valid = false;
         state.active = i;
         state.sel.Resize(state.objects[i].mesh);
         return true;
@@ -2328,7 +2366,13 @@ bool Document::Extrude(float distance) {
   bool ok = false;
   if (state.mode == SelectionMode::Face) ok = ExtrudeFaces(obj->mesh, state.sel, distance);
   else ok = ExtrudeEdges(obj->mesh, state.sel, distance);
-  return CommitOp(before, "Extrudar", ok);
+  const bool committed = CommitOp(before, "Extrudar", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = distance;
+    RecordLastOperation("extrude", "Extrudar", params, 1, before);
+  }
+  return committed;
 }
 
 bool Document::ExtrudeIndividual(float distance) {
@@ -2337,7 +2381,13 @@ bool Document::ExtrudeIndividual(float distance) {
   SyncSelectionCounts();
   const DocumentState before = state;
   const bool ok = ExtrudeFacesIndividual(obj->mesh, state.sel, distance);
-  return CommitOp(before, "Extrudar individual", ok);
+  const bool committed = CommitOp(before, "Extrudar individual", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = distance;
+    RecordLastOperation("extrude_individual", "Extrudar individual", params, 1, before);
+  }
+  return committed;
 }
 
 bool Document::Inset(float amount) {
@@ -2346,7 +2396,13 @@ bool Document::Inset(float amount) {
   SyncSelectionCounts();
   const DocumentState before = state;
   const bool ok = InsetFaces(obj->mesh, state.sel, amount);
-  return CommitOp(before, "Inserir face", ok);
+  const bool committed = CommitOp(before, "Inserir face", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = amount;
+    RecordLastOperation("inset", "Inserir face", params, 1, before);
+  }
+  return committed;
 }
 
 bool Document::InsetRegion(float amount) {
@@ -2355,7 +2411,13 @@ bool Document::InsetRegion(float amount) {
   SyncSelectionCounts();
   const DocumentState before = state;
   const bool ok = InsetRegionFaces(obj->mesh, state.sel, amount);
-  return CommitOp(before, "Inserir regi\u00e3o", ok);
+  const bool committed = CommitOp(before, "Inserir regi\u00e3o", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = amount;
+    RecordLastOperation("inset_region", "Inserir regi\u00e3o", params, 1, before);
+  }
+  return committed;
 }
 
 bool Document::Bevel(float width, int segments) {
@@ -2365,7 +2427,15 @@ bool Document::Bevel(float width, int segments) {
   const DocumentState before = state;
   const bool selectionOnly = state.mode == SelectionMode::Edge || state.mode == SelectionMode::Face;
   const bool ok = BevelSelectedEdges(obj->mesh, state.sel, width, segments, selectionOnly);
-  return CommitOp(before, "Bisel", ok);
+  const bool committed = CommitOp(before, "Bisel", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = width;
+    params[1] = static_cast<float>(segments);
+    params[2] = 0.5f;
+    RecordLastOperation("bevel", "Bisel", params, 3, before);
+  }
+  return committed;
 }
 
 bool Document::Spin(int axis, float angleDeg, int steps) {
@@ -2374,7 +2444,15 @@ bool Document::Spin(int axis, float angleDeg, int steps) {
   SyncSelectionCounts();
   const DocumentState before = state;
   const bool ok = SpinFaces(obj->mesh, state.sel, axis, angleDeg, steps);
-  return CommitOp(before, "Girar perfil", ok);
+  const bool committed = CommitOp(before, "Girar perfil", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = static_cast<float>(axis);
+    params[1] = angleDeg;
+    params[2] = static_cast<float>(steps);
+    RecordLastOperation("spin_axis", "Girar perfil", params, 3, before);
+  }
+  return committed;
 }
 
 bool Document::RecalculateNormals() {
@@ -2845,20 +2923,60 @@ void Document::ClearSculptStroke() {
   sculptStrokeChanged = false;
   sculptTopologyChanged = false;
   sculptStrokeTouched.clear();
-  sculptStrokeBasePositions.clear();
-  sculptStrokeBaseMask.clear();
   sculptStrokeHasMask = false;
   sculptGrab = false;
   sculptBase = DocumentState{};
-  sculptGrabBase.clear();
-  sculptGrabBase.shrink_to_fit();
   sculptGrabTouched.clear();
-  sculptGrabTouched.shrink_to_fit();
-  sculptAccelReady = false;
-  sculptAccel.valid = false;
   sculptPatchValid = false;
   surfacePatchMeta.clear();
   surfacePatchData.clear();
+}
+
+void Document::DeactivateSculptSurface() {
+  sculptSurfaceActive = false;
+  sculptSlotOfVertex.clear();
+  sculptSlotStart.clear();
+  sculptSlotIndices.clear();
+  sculptPatchValid = false;
+  surfacePatchMeta.clear();
+  surfacePatchData.clear();
+}
+
+bool Document::SculptAccelCurrent(const Object& object, int objectIndex) const {
+  const int verts = object.mesh.VertexCount();
+  const int faces = object.mesh.FaceCount();
+  return sculptAccel.valid && sculptAccelReady && sculptAccelObject == objectIndex &&
+         sculptAccelVertexCount == verts && sculptAccelFaceCount == faces &&
+         static_cast<int>(sculptAccel.faceStart.size()) == verts + 1;
+}
+
+void Document::EnsureSculptAccel(const Object& object, int objectIndex) const {
+  if (SculptAccelCurrent(object, objectIndex)) return;
+  BuildSculptAccel(object.mesh, sculptAccel);
+  sculptAccelReady = true;
+  sculptAccelObject = objectIndex;
+  sculptAccelVertexCount = object.mesh.VertexCount();
+  sculptAccelFaceCount = object.mesh.FaceCount();
+  ++sculptAccelBuilds;
+}
+
+void Document::CaptureSculptStrokeBase(const std::vector<int>& verts) {
+  Object* obj = ActiveObject();
+  if (!obj) return;
+  Mesh& mesh = obj->mesh;
+  const size_t n = mesh.positions.size();
+  if (sculptStrokeBasePositions.size() != n) sculptStrokeBasePositions.resize(n);
+  if (sculptStrokeBaseMask.size() != n) sculptStrokeBaseMask.resize(n);
+  if (sculptBaseStamp.size() != n) sculptBaseStamp.assign(n, 0u);
+  const bool hasMask = mesh.mask.size() == n;
+  for (int v : verts) {
+    if (v < 0 || static_cast<size_t>(v) >= n) continue;
+    const size_t index = static_cast<size_t>(v);
+    if (sculptBaseStamp[index] == sculptBaseGeneration) continue;
+    sculptBaseStamp[index] = sculptBaseGeneration;
+    sculptStrokeBasePositions[index] = mesh.positions[index];
+    sculptStrokeBaseMask[index] = hasMask ? mesh.mask[index] : 0.0f;
+  }
 }
 
 void Document::SetSculptMode(bool on) {
@@ -2866,6 +2984,13 @@ void Document::SetSculptMode(bool on) {
   if (sculptStrokeActive) EndSculptStroke(true);
   sculptMode = on;
   sculptCursorVisible = false;
+  if (!on) {
+    sculptAccel = SculptAccel{};
+    sculptAccelReady = false;
+    sculptAccelObject = -1;
+    sculptAccelVertexCount = -1;
+    sculptAccelFaceCount = -1;
+  }
 }
 
 void Document::ResetMultiresCache() {
@@ -2900,8 +3025,13 @@ void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
   if (!obj) return;
   const Mesh& mesh = obj->mesh;
   const int vertexCount = mesh.VertexCount();
-  if (!sculptAccel.valid || static_cast<int>(sculptAccel.faceStart.size()) != vertexCount + 1) return;
-  if (static_cast<int>(sculptSlotStart.size()) != vertexCount + 1 || sculptSlotIndices.empty()) return;
+  const int slotCount = static_cast<int>(surfaceVertices.size() / static_cast<size_t>(kSurfaceFloats));
+  if (!sculptAccel.valid || static_cast<int>(sculptAccel.faceStart.size()) != vertexCount + 1 ||
+      static_cast<int>(sculptSlotStart.size()) != vertexCount + 1 || sculptSlotIndices.empty() ||
+      slotCount <= 0) {
+    DeactivateSculptSurface();
+    return;
+  }
   if (++sculptMarkStamp == 0) {
     std::fill(sculptMovedMark.begin(), sculptMovedMark.end(), 0u);
     std::fill(sculptAffectedMark.begin(), sculptAffectedMark.end(), 0u);
@@ -2950,9 +3080,11 @@ void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
     const int end = sculptSlotStart[static_cast<size_t>(v) + 1];
     for (int si = begin; si < end; ++si) {
       const int slot = sculptSlotIndices[static_cast<size_t>(si)];
-      if (slot < 0) continue;
+      if (slot < 0 || slot >= slotCount) {
+        DeactivateSculptSurface();
+        return;
+      }
       const size_t base = static_cast<size_t>(slot) * static_cast<size_t>(kSurfaceFloats);
-      if (base + static_cast<size_t>(kSurfaceFloats) > surfaceVertices.size()) continue;
       if (posChanged) {
         surfaceVertices[base + 0] = mesh.positions[static_cast<size_t>(v)].x;
         surfaceVertices[base + 1] = mesh.positions[static_cast<size_t>(v)].y;
@@ -2980,7 +3112,10 @@ void Document::RefreshSculptSurface(const std::vector<int>& movedVerts) {
       sculptPrevMask[static_cast<size_t>(v)] = newMask;
     }
   }
-  if (sculptSlotsScratch.empty()) return;
+  if (sculptSlotsScratch.empty()) {
+    DeactivateSculptSurface();
+    return;
+  }
   std::sort(sculptSlotsScratch.begin(), sculptSlotsScratch.end());
   sculptSlotsScratch.erase(std::unique(sculptSlotsScratch.begin(), sculptSlotsScratch.end()), sculptSlotsScratch.end());
   size_t i = 0;
@@ -3012,10 +3147,7 @@ bool Document::SculptPick(const Object& object, float x, float y, Vec3* localPoi
   Vec3 origin;
   Vec3 dir;
   if (!MakeRay(x, y, &origin, &dir)) return false;
-  if (!sculptAccel.valid || sculptAccel.faceStart.size() != object.mesh.positions.size() + 1) {
-    BuildSculptAccel(object.mesh, sculptAccel);
-    sculptAccelReady = true;
-  }
+  EnsureSculptAccel(object, state.active);
   const Mat4 world = ObjectWorldMatrix(object, state.objects);
   Mat4 inv;
   if (!Mat4InvertAffine(world, &inv)) return false;
@@ -3072,8 +3204,16 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
       sculptGrabWorldPerPixel = wpp;
       sculptGrabDownX = x;
       sculptGrabDownY = y;
-      sculptGrabBase = obj->mesh.positions;
       sculptGrabTouched.clear();
+      std::vector<Vec3> grabSigns;
+      BuildSymmetrySigns(symmetryMask, grabSigns);
+      std::vector<int> nearby;
+      for (const Vec3& s : grabSigns) {
+        nearby.clear();
+        const Vec3 anchor{sculptGrabAnchor.x * s.x, sculptGrabAnchor.y * s.y, sculptGrabAnchor.z * s.z};
+        GatherNearbyVertices(sculptAccel, anchor, sculptGrabRadius, nearby);
+        CaptureSculptStrokeBase(nearby);
+      }
     }
     UpdateSculptGrab(x, y, symmetryMask);
     return true;
@@ -3091,10 +3231,13 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
     const int added = DynamicSubdivideMesh(obj->mesh, lp, radiusLocal, maxEdge, 1);
     if (added > 0) {
       sculptTopologyChanged = true;
-      sculptSurfaceActive = false;
-      sculptPatchValid = false;
+      DeactivateSculptSurface();
       BuildSculptAccel(obj->mesh, sculptAccel);
       sculptAccelReady = true;
+      sculptAccelObject = state.active;
+      sculptAccelVertexCount = obj->mesh.VertexCount();
+      sculptAccelFaceCount = obj->mesh.FaceCount();
+      ++sculptAccelBuilds;
     }
   }
 
@@ -3102,6 +3245,15 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
   const Vec3 tiltedCenter = lp + Vec3{sculptTiltX * radiusLocal * 0.25f, sculptTiltY * radiusLocal * 0.25f, 0.0f};
   std::vector<Vec3> signs;
   BuildSymmetrySigns(symmetryMask, signs);
+  {
+    std::vector<int> nearby;
+    for (const Vec3& s : signs) {
+      nearby.clear();
+      const Vec3 center{tiltedCenter.x * s.x, tiltedCenter.y * s.y, tiltedCenter.z * s.z};
+      GatherNearbyVertices(sculptAccel, center, radiusLocal, nearby);
+      CaptureSculptStrokeBase(nearby);
+    }
+  }
   bool moved = false;
   for (const Vec3& s : signs) {
     const Vec3 center{tiltedCenter.x * s.x, tiltedCenter.y * s.y, tiltedCenter.z * s.z};
@@ -3124,15 +3276,15 @@ bool Document::ApplySculptDab(bool first, float x, float y, int brush, float rad
 void Document::UpdateSculptGrab(float x, float y, int symmetryMask) {
   Object* obj = ActiveObject();
   if (!obj || !sculptGrab) return;
-  if (sculptGrabBase.size() != obj->mesh.positions.size()) return;
+  if (sculptStrokeBasePositions.size() != obj->mesh.positions.size()) return;
   surfacePatchMeta.clear();
   surfacePatchData.clear();
   sculptPatchValid = false;
   sculptMovedScratch.clear();
   // Reset vertices touched by the previous drag step before applying the new delta.
   for (int v : sculptGrabTouched) {
-    if (v >= 0 && v < obj->mesh.VertexCount() && v < static_cast<int>(sculptGrabBase.size())) {
-      obj->mesh.positions[static_cast<size_t>(v)] = sculptGrabBase[static_cast<size_t>(v)];
+    if (v >= 0 && v < obj->mesh.VertexCount() && v < static_cast<int>(sculptStrokeBasePositions.size())) {
+      obj->mesh.positions[static_cast<size_t>(v)] = sculptStrokeBasePositions[static_cast<size_t>(v)];
       sculptMovedScratch.push_back(v);
     }
   }
@@ -3160,7 +3312,7 @@ void Document::UpdateSculptGrab(float x, float y, int symmetryMask) {
   for (const Vec3& s : signs) {
     const Vec3 anchor{sculptGrabAnchor.x * s.x, sculptGrabAnchor.y * s.y, sculptGrabAnchor.z * s.z};
     const Vec3 delta{localDelta.x * s.x, localDelta.y * s.y, localDelta.z * s.z};
-    ApplySculptGrabLocal(obj->mesh, sculptAccel, sculptGrabBase, anchor, anchor, sculptGrabRadius, delta,
+    ApplySculptGrabLocal(obj->mesh, sculptAccel, sculptStrokeBasePositions, anchor, anchor, sculptGrabRadius, delta,
                          Vec3{0.0f, 0.0f, 0.0f}, false, &sculptMovedScratch);
   }
   std::sort(sculptMovedScratch.begin(), sculptMovedScratch.end());
@@ -3182,8 +3334,8 @@ void Document::PushSculptDelta(int objectIndex, const std::string& label) {
   if (objectIndex < 0 || objectIndex >= static_cast<int>(state.objects.size())) return;
   Object& obj = state.objects[static_cast<size_t>(objectIndex)];
   Mesh& mesh = obj.mesh;
-  const bool baseSizeOk = sculptStrokeBasePositions.size() == mesh.positions.size();
-  if (!baseSizeOk && !sculptStrokeHasMask) return;
+  const size_t n = mesh.positions.size();
+  const bool baseSizeOk = sculptStrokeBasePositions.size() == n && sculptBaseStamp.size() == n;
   std::sort(sculptStrokeTouched.begin(), sculptStrokeTouched.end());
   sculptStrokeTouched.erase(std::unique(sculptStrokeTouched.begin(), sculptStrokeTouched.end()),
                             sculptStrokeTouched.end());
@@ -3191,33 +3343,26 @@ void Document::PushSculptDelta(int objectIndex, const std::string& label) {
   entry.vertexDelta = true;
   entry.objectIndex = objectIndex;
   entry.label = label;
-  const bool maskOk = sculptStrokeHasMask && mesh.mask.size() == mesh.positions.size();
+  const bool maskOk = sculptStrokeHasMask && mesh.mask.size() == n;
   if (maskOk && sculptPrevMask.size() != mesh.mask.size()) sculptPrevMask.assign(mesh.mask.size(), 0.0f);
   for (int v : sculptStrokeTouched) {
     if (v < 0 || v >= mesh.VertexCount()) continue;
-    bool changed = false;
-    if (baseSizeOk && LengthSq(mesh.positions[static_cast<size_t>(v)] -
-                               sculptStrokeBasePositions[static_cast<size_t>(v)]) > 1.0e-14f) {
-      changed = true;
-    }
+    const size_t index = static_cast<size_t>(v);
+    const bool haveBase = baseSizeOk && sculptBaseStamp[index] == sculptBaseGeneration;
+    const Vec3& beforePos = haveBase ? sculptStrokeBasePositions[index] : mesh.positions[index];
+    const Vec3& afterPos = mesh.positions[index];
+    bool changed = haveBase && LengthSq(afterPos - beforePos) > 1.0e-14f;
     float beforeMask = 0.0f;
     float afterMask = 0.0f;
     if (maskOk) {
-      beforeMask = v < static_cast<int>(sculptStrokeBaseMask.size())
-                       ? sculptStrokeBaseMask[static_cast<size_t>(v)]
-                       : 0.0f;
-      afterMask = mesh.mask[static_cast<size_t>(v)];
+      beforeMask = haveBase && index < sculptStrokeBaseMask.size() ? sculptStrokeBaseMask[index] : 0.0f;
+      afterMask = mesh.mask[index];
       if (std::fabs(beforeMask - afterMask) > 1.0e-5f) changed = true;
     }
     if (!changed) continue;
     entry.verts.push_back(v);
-    if (baseSizeOk) {
-      entry.beforePositions.push_back(sculptStrokeBasePositions[static_cast<size_t>(v)]);
-      entry.afterPositions.push_back(mesh.positions[static_cast<size_t>(v)]);
-    } else {
-      entry.beforePositions.push_back(mesh.positions[static_cast<size_t>(v)]);
-      entry.afterPositions.push_back(mesh.positions[static_cast<size_t>(v)]);
-    }
+    entry.beforePositions.push_back(beforePos);
+    entry.afterPositions.push_back(afterPos);
     if (maskOk) {
       entry.beforeMask.push_back(beforeMask);
       entry.afterMask.push_back(afterMask);
@@ -3249,21 +3394,22 @@ bool Document::BeginSculptStroke(float x, float y, int brush, float radiusPx, fl
   // Dynamic topology can replace the mesh; keep a full snapshot only when it is enabled.
   if (sculptDynamicTopology) sculptBase = state;
   else sculptBase = DocumentState{};
-  sculptStrokeBasePositions = obj->mesh.positions;
+  ++sculptBaseGeneration;
+  if (sculptBaseGeneration == 0) {
+    std::fill(sculptBaseStamp.begin(), sculptBaseStamp.end(), 0u);
+    sculptBaseGeneration = 1;
+  }
+  const size_t vertexCount = obj->mesh.positions.size();
+  if (sculptBaseStamp.size() != vertexCount) sculptBaseStamp.assign(vertexCount, 0u);
+  if (sculptStrokeBasePositions.size() != vertexCount) sculptStrokeBasePositions.resize(vertexCount);
+  if (sculptStrokeBaseMask.size() != vertexCount) sculptStrokeBaseMask.resize(vertexCount);
   sculptStrokeHasMask = brush == static_cast<int>(SculptBrush::Mask);
-  if (obj->mesh.mask.size() == obj->mesh.positions.size()) {
+  if (obj->mesh.mask.size() == obj->mesh.positions.size() && !obj->mesh.mask.empty()) {
     sculptPrevMask = obj->mesh.mask;
   } else {
-    sculptPrevMask.assign(obj->mesh.positions.size(), 0.0f);
+    sculptPrevMask.clear();
   }
-  if (sculptStrokeHasMask) {
-    sculptStrokeBaseMask = obj->mesh.mask;
-    sculptStrokeBaseMask.resize(obj->mesh.positions.size(), 0.0f);
-  } else {
-    sculptStrokeBaseMask.clear();
-  }
-  BuildSculptAccel(obj->mesh, sculptAccel);
-  sculptAccelReady = true;
+  EnsureSculptAccel(*obj, state.active);
   if (!ApplySculptDab(true, x, y, brush, radiusPx, strength, subtract, symmetryMask)) {
     ClearSculptStroke();
     return false;
@@ -3291,12 +3437,8 @@ bool Document::EndSculptStroke(bool commit) {
   Object* obj = ActiveObject();
   if (sculptStrokeActive) {
     if (commit && changed && obj) {
-      if (sculptTopologyChanged || sculptStrokeBasePositions.size() != obj->mesh.positions.size()) {
-        if (!sculptBase.objects.empty()) {
-          PushUndo(sculptBase, "Esculpir");
-        } else {
-          PushSculptDelta(state.active, "Esculpir");
-        }
+      if (sculptTopologyChanged && !sculptBase.objects.empty()) {
+        PushUndo(sculptBase, "Esculpir");
       } else {
         PushSculptDelta(state.active, "Esculpir");
       }
@@ -3307,18 +3449,32 @@ bool Document::EndSculptStroke(bool commit) {
         InvalidateEvaluation();
         InvalidateStatsCache();
         ++revision;
-      } else if (sculptStrokeBasePositions.size() == obj->mesh.positions.size()) {
-        obj->mesh.positions = sculptStrokeBasePositions;
-        if (sculptStrokeHasMask) {
-          if (sculptStrokeBaseMask.size() == obj->mesh.positions.size()) obj->mesh.mask = sculptStrokeBaseMask;
-          else obj->mesh.mask.clear();
+      } else {
+        std::sort(sculptStrokeTouched.begin(), sculptStrokeTouched.end());
+        sculptStrokeTouched.erase(std::unique(sculptStrokeTouched.begin(), sculptStrokeTouched.end()),
+                                  sculptStrokeTouched.end());
+        const size_t n = obj->mesh.positions.size();
+        const bool cacheOk = sculptStrokeBasePositions.size() == n && sculptBaseStamp.size() == n;
+        const bool maskOk = sculptStrokeHasMask && obj->mesh.mask.size() == n && sculptStrokeBaseMask.size() == n;
+        if (cacheOk || maskOk) {
+          bool restored = false;
+          for (int v : sculptStrokeTouched) {
+            if (v < 0 || static_cast<size_t>(v) >= n) continue;
+            const size_t index = static_cast<size_t>(v);
+            if (!cacheOk || sculptBaseStamp[index] != sculptBaseGeneration) continue;
+            obj->mesh.positions[index] = sculptStrokeBasePositions[index];
+            if (maskOk) obj->mesh.mask[index] = sculptStrokeBaseMask[index];
+            restored = true;
+          }
+          if (restored) {
+            if (sculptAccelReady) {
+              RefitSculptAccel(obj->mesh, sculptAccel, sculptStrokeTouched);
+            }
+            InvalidateEvaluation();
+            InvalidateStatsCache();
+            ++revision;
+          }
         }
-        if (sculptAccelReady) {
-          RefitSculptAccel(obj->mesh, sculptAccel, sculptStrokeTouched);
-        }
-        InvalidateEvaluation();
-        InvalidateStatsCache();
-        ++revision;
       }
     }
   }
@@ -3574,6 +3730,188 @@ bool Document::LoopCutSelected(float t) {
   return CommitOp(before, "Loop cut", any);
 }
 
+namespace {
+
+struct MirrorCell {
+  int x = 0;
+  int y = 0;
+  int z = 0;
+  bool operator==(const MirrorCell& other) const { return x == other.x && y == other.y && z == other.z; }
+};
+
+struct MirrorCellHash {
+  size_t operator()(const MirrorCell& c) const {
+    uint64_t h = static_cast<uint64_t>(static_cast<uint32_t>(c.x)) * 73856093ull;
+    h ^= static_cast<uint64_t>(static_cast<uint32_t>(c.y)) * 19349663ull;
+    h ^= static_cast<uint64_t>(static_cast<uint32_t>(c.z)) * 83492791ull;
+    return static_cast<size_t>(h);
+  }
+};
+
+Vec3 MirrorVec(const Vec3& p, int axis) {
+  Vec3 r = p;
+  r[axis] = -r[axis];
+  return r;
+}
+
+bool RayTriangleLocal(const Vec3& origin, const Vec3& dir, const Vec3& a, const Vec3& b, const Vec3& c,
+                      float* tOut) {
+  const Vec3 e1 = b - a;
+  const Vec3 e2 = c - a;
+  const Vec3 pv = Cross(dir, e2);
+  const float det = Dot(e1, pv);
+  if (std::fabs(det) < 1.0e-9f) return false;
+  const float inv = 1.0f / det;
+  const Vec3 tv = origin - a;
+  const float u = Dot(tv, pv) * inv;
+  if (u < -1.0e-5f || u > 1.0f + 1.0e-5f) return false;
+  const Vec3 qv = Cross(tv, e1);
+  const float v = Dot(dir, qv) * inv;
+  if (v < -1.0e-5f || u + v > 1.0f + 1.0e-5f) return false;
+  const float t = Dot(e2, qv) * inv;
+  if (t <= 1.0e-5f) return false;
+  if (tOut) *tOut = t;
+  return true;
+}
+
+bool RayMeshHitLocal(const Mesh& mesh, const Vec3& origin, const Vec3& dir, Vec3* outLocal) {
+  float best = std::numeric_limits<float>::infinity();
+  Vec3 hit{0.0f, 0.0f, 0.0f};
+  bool found = false;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Face& face = mesh.faces[static_cast<size_t>(f)];
+    if (face.v.size() < 3) continue;
+    const Vec3& a = mesh.positions[static_cast<size_t>(face.v[0])];
+    for (size_t i = 1; i + 1 < face.v.size(); ++i) {
+      float t = 0.0f;
+      if (RayTriangleLocal(origin, dir, a, mesh.positions[static_cast<size_t>(face.v[i])],
+                           mesh.positions[static_cast<size_t>(face.v[i + 1])], &t) &&
+          t < best) {
+        best = t;
+        hit = origin + dir * t;
+        found = true;
+      }
+    }
+  }
+  if (found && outLocal) *outLocal = hit;
+  return found;
+}
+
+Quat InverseRotation(const Quat& q) {
+  Quat n = QuatNormalize(q);
+  return {-n.x, -n.y, -n.z, n.w};
+}
+
+}  // namespace
+
+Vec3 Document::PivotLocal(const Object& object, const Mesh& mesh) const {
+  if (state.mode == SelectionMode::Object) return {0.0f, 0.0f, 0.0f};
+  if (pivotMode == 5) return {0.0f, 0.0f, 0.0f};
+  if (pivotMode == 1) {
+    Mat4 inv;
+    if (Mat4InvertAffine(ObjectWorldMatrix(object, state.objects), &inv)) {
+      const Vec4 p = Mat4MulVec4(inv, {cursor3D.x, cursor3D.y, cursor3D.z, 1.0f});
+      return {p.x, p.y, p.z};
+    }
+    return {0.0f, 0.0f, 0.0f};
+  }
+  const std::vector<int> verts = SelectedVertexIndices();
+  if (verts.empty()) return {0.0f, 0.0f, 0.0f};
+  if (pivotMode == 3) {
+    const int v = verts.back();
+    if (v >= 0 && v < mesh.VertexCount()) return mesh.positions[static_cast<size_t>(v)];
+  }
+  if (pivotMode == 4) {
+    Vec3 lo = mesh.positions[static_cast<size_t>(verts[0])];
+    Vec3 hi = lo;
+    for (int v : verts) {
+      const Vec3& p = mesh.positions[static_cast<size_t>(v)];
+      lo.x = std::min(lo.x, p.x);
+      lo.y = std::min(lo.y, p.y);
+      lo.z = std::min(lo.z, p.z);
+      hi.x = std::max(hi.x, p.x);
+      hi.y = std::max(hi.y, p.y);
+      hi.z = std::max(hi.z, p.z);
+    }
+    return (lo + hi) * 0.5f;
+  }
+  Vec3 center{0.0f, 0.0f, 0.0f};
+  for (int v : verts) center += mesh.positions[static_cast<size_t>(v)];
+  return center / static_cast<float>(verts.size());
+}
+
+void Document::ApplyMirrorCounterparts(const Object& object, Mesh& mesh, const std::vector<int>& selected,
+                                       int kind, const Vec3& delta, float angle, const Vec3& axis, float factor,
+                                       int scaleAxis, const Vec3& pivot) {
+  (void)object;
+  if (mirrorAxis < 1 || mirrorAxis > 3) return;
+  const int axisIndex = mirrorAxis - 1;
+  const int n = mesh.VertexCount();
+  if (n <= 0) return;
+  std::vector<uint8_t> selectedMask(static_cast<size_t>(n), 0);
+  for (int v : selected) {
+    if (v >= 0 && v < n) selectedMask[static_cast<size_t>(v)] = 1;
+  }
+  const float cell = 0.002f;
+  auto makeCell = [&](const Vec3& p) {
+    MirrorCell c;
+    c.x = static_cast<int>(std::floor(p.x / cell));
+    c.y = static_cast<int>(std::floor(p.y / cell));
+    c.z = static_cast<int>(std::floor(p.z / cell));
+    return c;
+  };
+  std::unordered_map<MirrorCell, std::vector<int>, MirrorCellHash> cells;
+  cells.reserve(static_cast<size_t>(n));
+  for (int i = 0; i < n; ++i) {
+    if (selectedMask[static_cast<size_t>(i)]) continue;
+    cells[makeCell(mesh.positions[static_cast<size_t>(i)])].push_back(i);
+  }
+  auto findNear = [&](const Vec3& p) -> int {
+    const MirrorCell base = makeCell(p);
+    int best = -1;
+    float bestDist = 0.0025f;
+    for (int dx = -1; dx <= 1; ++dx) {
+      for (int dy = -1; dy <= 1; ++dy) {
+        for (int dz = -1; dz <= 1; ++dz) {
+          const MirrorCell c{base.x + dx, base.y + dy, base.z + dz};
+          auto it = cells.find(c);
+          if (it == cells.end()) continue;
+          for (int v : it->second) {
+            const float d = Length(mesh.positions[static_cast<size_t>(v)] - p);
+            if (d < bestDist) {
+              bestDist = d;
+              best = v;
+            }
+          }
+        }
+      }
+    }
+    return best;
+  };
+  const Vec3 pivotM = MirrorVec(pivot, axisIndex);
+  const Vec3 deltaM = MirrorVec(delta, axisIndex);
+  const Vec3 axisM = MirrorVec(axis, axisIndex);
+  for (int v : selected) {
+    if (v < 0 || v >= n) continue;
+    const Vec3 p = mesh.positions[static_cast<size_t>(v)];
+    const Vec3 target = MirrorVec(p, axisIndex);
+    const int c = findNear(target);
+    if (c < 0 || c == v) continue;
+    if (kind == 0) {
+      mesh.positions[static_cast<size_t>(c)] += deltaM;
+    } else if (kind == 1) {
+      const Quat q = QuatFromAxisAngle(axisM, -angle);
+      mesh.positions[static_cast<size_t>(c)] =
+          pivotM + QuatRotate(q, mesh.positions[static_cast<size_t>(c)] - pivotM);
+    } else if (kind == 2) {
+      Vec3 d = mesh.positions[static_cast<size_t>(c)] - pivotM;
+      if (scaleAxis < 0) d = d * factor;
+      else d[scaleAxis] *= factor;
+      mesh.positions[static_cast<size_t>(c)] = pivotM + d;
+    }
+  }
+}
+
 bool Document::BeginTransform(int kind, int axis) {
   Object* obj = ActiveObject();
   if (!obj) return false;
@@ -3597,19 +3935,20 @@ void Document::ApplyMove(const Vec3& delta) {
   const std::vector<int> verts = SelectedVertexIndices();
   if (verts.empty()) return;
   Mesh& mesh = obj->mesh;
-  Vec3 pivot{0.0f, 0.0f, 0.0f};
-  for (int v : verts) pivot += mesh.positions[v];
-  pivot = pivot / static_cast<float>(verts.size());
+  const Vec3 pivot = PivotLocal(*obj, mesh);
+  if (mirrorAxis >= 1 && mirrorAxis <= 3) {
+    ApplyMirrorCounterparts(*obj, mesh, verts, 0, delta, 0.0f, {0.0f, 0.0f, 0.0f}, 0.0f, -1, pivot);
+  }
   std::vector<uint8_t> selected(mesh.positions.size(), 0);
   for (int v : verts) {
-    mesh.positions[v] += delta;
-    selected[v] = 1;
+    mesh.positions[static_cast<size_t>(v)] += delta;
+    selected[static_cast<size_t>(v)] = 1;
   }
   if (!proportionalEditing || proportionalRadius <= 1.0e-6f) return;
   for (int v = 0; v < mesh.VertexCount(); ++v) {
-    if (selected[v]) continue;
-    const float w = PropWeight(Length(mesh.positions[v] - pivot), proportionalRadius);
-    if (w > 0.0f) mesh.positions[v] += delta * w;
+    if (selected[static_cast<size_t>(v)]) continue;
+    const float w = PropWeight(Length(mesh.positions[static_cast<size_t>(v)] - pivot), proportionalRadius);
+    if (w > 0.0f) mesh.positions[static_cast<size_t>(v)] += delta * w;
   }
 }
 
@@ -3617,28 +3956,36 @@ void Document::ApplyRotate(float angle, const Vec3& axis) {
   Object* obj = ActiveObject();
   if (!obj) return;
   if (state.mode == SelectionMode::Object) {
-    obj->rotation = QuatNormalize(QuatMultiply(QuatFromAxisAngle(axis, angle), obj->rotation));
+    const Quat q = QuatFromAxisAngle(axis, angle);
+    if (pivotMode == 1) {
+      const Vec3 rel = obj->position - cursor3D;
+      obj->position = cursor3D + QuatRotate(q, rel);
+    }
+    obj->rotation = QuatNormalize(QuatMultiply(q, obj->rotation));
     return;
   }
   const std::vector<int> verts = SelectedVertexIndices();
   if (verts.empty()) return;
   Mesh& mesh = obj->mesh;
-  Vec3 pivot{0.0f, 0.0f, 0.0f};
-  for (int v : verts) pivot += mesh.positions[v];
-  pivot = pivot / static_cast<float>(verts.size());
+  const Vec3 pivot = PivotLocal(*obj, mesh);
+  if (mirrorAxis >= 1 && mirrorAxis <= 3) {
+    ApplyMirrorCounterparts(*obj, mesh, verts, 1, {0.0f, 0.0f, 0.0f}, angle, axis, 0.0f, -1, pivot);
+  }
   const Quat q = QuatFromAxisAngle(axis, angle);
   std::vector<uint8_t> selected(mesh.positions.size(), 0);
   for (int v : verts) {
-    mesh.positions[v] = pivot + QuatRotate(q, mesh.positions[v] - pivot);
-    selected[v] = 1;
+    mesh.positions[static_cast<size_t>(v)] =
+        pivot + QuatRotate(q, mesh.positions[static_cast<size_t>(v)] - pivot);
+    selected[static_cast<size_t>(v)] = 1;
   }
   if (!proportionalEditing || proportionalRadius <= 1.0e-6f) return;
   for (int v = 0; v < mesh.VertexCount(); ++v) {
-    if (selected[v]) continue;
-    const float w = PropWeight(Length(mesh.positions[v] - pivot), proportionalRadius);
+    if (selected[static_cast<size_t>(v)]) continue;
+    const float w = PropWeight(Length(mesh.positions[static_cast<size_t>(v)] - pivot), proportionalRadius);
     if (w > 0.0f) {
       const Quat qw = QuatFromAxisAngle(axis, angle * w);
-      mesh.positions[v] = pivot + QuatRotate(qw, mesh.positions[v] - pivot);
+      mesh.positions[static_cast<size_t>(v)] =
+          pivot + QuatRotate(qw, mesh.positions[static_cast<size_t>(v)] - pivot);
     }
   }
 }
@@ -3647,6 +3994,12 @@ void Document::ApplyScale(float factor, int axis) {
   Object* obj = ActiveObject();
   if (!obj) return;
   if (state.mode == SelectionMode::Object) {
+    if (pivotMode == 1) {
+      Vec3 d = obj->position - cursor3D;
+      if (axis < 0) d = d * factor;
+      else d[axis] *= factor;
+      obj->position = cursor3D + d;
+    }
     if (axis < 0) obj->scale = obj->scale * factor;
     else obj->scale[axis] *= factor;
     return;
@@ -3654,27 +4007,29 @@ void Document::ApplyScale(float factor, int axis) {
   const std::vector<int> verts = SelectedVertexIndices();
   if (verts.empty()) return;
   Mesh& mesh = obj->mesh;
-  Vec3 pivot{0.0f, 0.0f, 0.0f};
-  for (int v : verts) pivot += mesh.positions[v];
-  pivot = pivot / static_cast<float>(verts.size());
+  const Vec3 pivot = PivotLocal(*obj, mesh);
+  if (mirrorAxis >= 1 && mirrorAxis <= 3) {
+    ApplyMirrorCounterparts(*obj, mesh, verts, 2, {0.0f, 0.0f, 0.0f}, 0.0f, {0.0f, 0.0f, 0.0f}, factor, axis,
+                            pivot);
+  }
   std::vector<uint8_t> selected(mesh.positions.size(), 0);
   for (int v : verts) {
-    Vec3 d = mesh.positions[v] - pivot;
+    Vec3 d = mesh.positions[static_cast<size_t>(v)] - pivot;
     if (axis < 0) d = d * factor;
     else d[axis] *= factor;
-    mesh.positions[v] = pivot + d;
-    selected[v] = 1;
+    mesh.positions[static_cast<size_t>(v)] = pivot + d;
+    selected[static_cast<size_t>(v)] = 1;
   }
   if (!proportionalEditing || proportionalRadius <= 1.0e-6f || factor <= 0.0f) return;
   for (int v = 0; v < mesh.VertexCount(); ++v) {
-    if (selected[v]) continue;
-    const Vec3 d0 = mesh.positions[v] - pivot;
+    if (selected[static_cast<size_t>(v)]) continue;
+    const Vec3 d0 = mesh.positions[static_cast<size_t>(v)] - pivot;
     const float w = PropWeight(Length(d0), proportionalRadius);
     if (w <= 0.0f) continue;
     Vec3 d = d0;
     if (axis < 0) d = d * std::pow(factor, w);
     else d[axis] *= std::pow(factor, w);
-    mesh.positions[v] = pivot + d;
+    mesh.positions[static_cast<size_t>(v)] = pivot + d;
   }
 }
 
@@ -3683,57 +4038,67 @@ void Document::DragTransform(float dxPixels, float dyPixels) {
   session.accumX += dxPixels;
   session.accumY += dyPixels;
   state = session.base;
+  const int effectiveAxis = (axisLock >= 1 && axisLock <= 3) ? axisLock : session.axis;
+  const bool incrementSnap = snapEnabled || ((snapTargets & 16) != 0);
+  const bool rotationSnap = snapEnabled || ((snapTargets & 32) != 0);
+  const float step = snapIncrement > 1.0e-5f ? snapIncrement : 0.25f;
+  const float rotStep = snapRotationDeg > 1.0e-4f ? snapRotationDeg * kPi / 180.0f : 15.0f * kPi / 180.0f;
   if (session.kind == 0) {
     const float h = viewportHeight > 1.0f ? viewportHeight : 1.0f;
     const float wpp = 2.0f * camera.distance * std::tan(camera.fovDeg * kPi / 360.0f) / h;
     Vec3 delta = camera.Right() * (session.accumX * wpp) + camera.Up() * (-session.accumY * wpp);
-    if (session.axis >= 1 && session.axis <= 3) {
+    if (effectiveAxis >= 1 && effectiveAxis <= 3) {
       Vec3 axisVec{0.0f, 0.0f, 0.0f};
-      axisVec[session.axis - 1] = 1.0f;
+      axisVec[effectiveAxis - 1] = 1.0f;
       const float amount = Dot(delta, axisVec);
-      delta = axisVec * (snapEnabled ? SnapStep(amount, 0.25f) : amount);
-    } else if (snapEnabled) {
-      delta = {SnapStep(delta.x, 0.25f), SnapStep(delta.y, 0.25f), SnapStep(delta.z, 0.25f)};
+      delta = axisVec * (incrementSnap ? SnapStep(amount, step) : amount);
+    } else if (incrementSnap) {
+      delta = {SnapStep(delta.x, step), SnapStep(delta.y, step), SnapStep(delta.z, step)};
     }
     ApplyMove(delta);
   } else if (session.kind == 1) {
     Vec3 axisVec = camera.Forward();
-    if (session.axis >= 1 && session.axis <= 3) {
+    if (effectiveAxis >= 1 && effectiveAxis <= 3) {
       axisVec = {0.0f, 0.0f, 0.0f};
-      axisVec[session.axis - 1] = 1.0f;
+      axisVec[effectiveAxis - 1] = 1.0f;
     }
     float angle = session.accumX * 0.012f;
-    if (snapEnabled) angle = SnapStep(angle, 15.0f * kPi / 180.0f);
+    if (rotationSnap) angle = SnapStep(angle, rotStep);
     ApplyRotate(angle, axisVec);
   } else if (session.kind == 2) {
     float factor = Clamp(std::exp((session.accumX - session.accumY) * 0.006f), 0.02f, 50.0f);
-    if (snapEnabled) factor = std::max(0.1f, SnapStep(factor, 0.1f));
-    const int axis = (session.axis >= 1 && session.axis <= 3) ? session.axis - 1 : -1;
+    if (incrementSnap) factor = std::max(0.1f, SnapStep(factor, 0.1f));
+    const int axis = (effectiveAxis >= 1 && effectiveAxis <= 3) ? effectiveAxis - 1 : -1;
     ApplyScale(factor, axis);
   }
 }
 
 float Document::TransformValue() const {
   if (!session.active) return 0.0f;
+  const int effectiveAxis = (axisLock >= 1 && axisLock <= 3) ? axisLock : session.axis;
+  const bool incrementSnap = snapEnabled || ((snapTargets & 16) != 0);
+  const bool rotationSnap = snapEnabled || ((snapTargets & 32) != 0);
+  const float step = snapIncrement > 1.0e-5f ? snapIncrement : 0.25f;
+  const float rotStep = snapRotationDeg > 1.0e-4f ? snapRotationDeg * kPi / 180.0f : 15.0f * kPi / 180.0f;
   if (session.kind == 0) {
     const float h = viewportHeight > 1.0f ? viewportHeight : 1.0f;
     const float wpp = 2.0f * camera.distance * std::tan(camera.fovDeg * kPi / 360.0f) / h;
     const Vec3 delta = camera.Right() * (session.accumX * wpp) + camera.Up() * (-session.accumY * wpp);
-    if (session.axis >= 1 && session.axis <= 3) {
+    if (effectiveAxis >= 1 && effectiveAxis <= 3) {
       Vec3 axisVec{0.0f, 0.0f, 0.0f};
-      axisVec[session.axis - 1] = 1.0f;
+      axisVec[effectiveAxis - 1] = 1.0f;
       const float amount = Dot(delta, axisVec);
-      return snapEnabled ? SnapStep(amount, 0.25f) : amount;
+      return incrementSnap ? SnapStep(amount, step) : amount;
     }
     return std::sqrt(delta.x * delta.x + delta.y * delta.y + delta.z * delta.z);
   }
   if (session.kind == 1) {
     float angle = session.accumX * 0.012f;
-    if (snapEnabled) angle = SnapStep(angle, 15.0f * kPi / 180.0f);
+    if (rotationSnap) angle = SnapStep(angle, rotStep);
     return angle * 180.0f / kPi;
   }
   float factor = Clamp(std::exp((session.accumX - session.accumY) * 0.006f), 0.02f, 50.0f);
-  if (snapEnabled) factor = std::max(0.1f, SnapStep(factor, 0.1f));
+  if (incrementSnap) factor = std::max(0.1f, SnapStep(factor, 0.1f));
   return factor;
 }
 
@@ -3755,27 +4120,702 @@ bool Document::ApplyTransform(int kind, int axis, float value) {
   if (state.mode != SelectionMode::Object && SelectedVertexIndices().empty()) return false;
   const DocumentState before = state;
   const char* label = kind == 0 ? "Mover" : (kind == 1 ? "Girar" : "Escalar");
+  const int useAxis = (axisLock >= 1 && axisLock <= 3) ? axisLock : axis;
   if (kind == 0) {
     Vec3 axisVec{0.0f, 1.0f, 0.0f};
-    if (axis >= 1 && axis <= 3) {
+    if (useAxis >= 1 && useAxis <= 3) {
       axisVec = {0.0f, 0.0f, 0.0f};
-      axisVec[axis - 1] = 1.0f;
+      axisVec[useAxis - 1] = 1.0f;
     }
     ApplyMove(axisVec * value);
   } else if (kind == 1) {
     Vec3 axisVec = camera.Forward();
-    if (axis >= 1 && axis <= 3) {
+    if (useAxis >= 1 && useAxis <= 3) {
       axisVec = {0.0f, 0.0f, 0.0f};
-      axisVec[axis - 1] = 1.0f;
+      axisVec[useAxis - 1] = 1.0f;
     }
     ApplyRotate(value * kPi / 180.0f, axisVec);
   } else if (kind == 2) {
     if (value <= 1.0e-4f) return false;
-    const int a = (axis >= 1 && axis <= 3) ? axis - 1 : -1;
+    const int a = (useAxis >= 1 && useAxis <= 3) ? useAxis - 1 : -1;
     ApplyScale(value, a);
   }
   PushUndo(before, label);
   return true;
+}
+
+void Document::SetCursor3D(const Vec3& value) {
+  cursor3D = value;
+}
+
+void Document::SetPivotMode(int mode) {
+  pivotMode = ClampInt(mode, 0, 5);
+}
+
+void Document::SetSnapConfig(int targets, float increment, float rotationDeg) {
+  snapTargets = targets & 63;
+  snapIncrement = Clamp(increment, 0.001f, 100.0f);
+  snapRotationDeg = Clamp(rotationDeg, 0.1f, 180.0f);
+}
+
+void Document::SetAxisLock(int axis) {
+  axisLock = ClampInt(axis, 0, 3);
+}
+
+void Document::SetMirrorAxis(int axis) {
+  mirrorAxis = ClampInt(axis, 0, 3);
+}
+
+bool Document::SnapWorldAt(float screenX, float screenY, Vec3* outWorld) const {
+  const Object* obj = ActiveObject();
+  if (!obj) return false;
+  int targets = snapTargets;
+  if (targets == 0 && snapEnabled) targets = 1 | 2 | 4 | 8 | 16;
+  if (targets == 0) return false;
+  if ((targets & 1) != 0) {
+    int vertex = -1;
+    if (PickVertex(screenX, screenY, 22.0f, &vertex)) {
+      if (outWorld) *outWorld = WorldPoint(*obj, obj->mesh.positions[static_cast<size_t>(vertex)]);
+      return true;
+    }
+  }
+  if ((targets & 8) != 0) {
+    uint64_t key = 0;
+    if (PickEdge(screenX, screenY, 18.0f, &key)) {
+      const int a = static_cast<int>(key >> 32);
+      const int b = static_cast<int>(key & 0xffffffffu);
+      const Vec3 local = (obj->mesh.positions[static_cast<size_t>(a)] + obj->mesh.positions[static_cast<size_t>(b)]) * 0.5f;
+      if (outWorld) *outWorld = WorldPoint(*obj, local);
+      return true;
+    }
+  }
+  if ((targets & 2) != 0) {
+    uint64_t key = 0;
+    if (PickEdge(screenX, screenY, 18.0f, &key)) {
+      const int a = static_cast<int>(key >> 32);
+      const int b = static_cast<int>(key & 0xffffffffu);
+      float ax = 0.0f, ay = 0.0f, bx = 0.0f, by = 0.0f;
+      const Vec3 wa = WorldPoint(*obj, obj->mesh.positions[static_cast<size_t>(a)]);
+      const Vec3 wb = WorldPoint(*obj, obj->mesh.positions[static_cast<size_t>(b)]);
+      ProjectPoint(wa, &ax, &ay, nullptr);
+      ProjectPoint(wb, &bx, &by, nullptr);
+      const float vx = bx - ax;
+      const float vy = by - ay;
+      const float len2 = vx * vx + vy * vy;
+      float t = len2 > 1.0e-6f ? Clamp(((screenX - ax) * vx + (screenY - ay) * vy) / len2, 0.0f, 1.0f) : 0.5f;
+      const Vec3 local = obj->mesh.positions[static_cast<size_t>(a)] +
+                         (obj->mesh.positions[static_cast<size_t>(b)] - obj->mesh.positions[static_cast<size_t>(a)]) * t;
+      if (outWorld) *outWorld = WorldPoint(*obj, local);
+      return true;
+    }
+  }
+  Vec3 origin;
+  Vec3 dir;
+  if (!MakeRay(screenX, screenY, &origin, &dir)) return false;
+  if ((targets & 4) != 0) {
+    int face = -1;
+    if (PickFace(screenX, screenY, &face)) {
+      Mat4 inv;
+      if (Mat4InvertAffine(ObjectWorldMatrix(*obj, state.objects), &inv)) {
+        const Vec4 lo = Mat4MulVec4(inv, {origin.x, origin.y, origin.z, 1.0f});
+        const Vec4 ld = Mat4MulVec4(inv, {dir.x, dir.y, dir.z, 0.0f});
+        const Vec3 localDir = Normalize({ld.x, ld.y, ld.z});
+        Vec3 localHit;
+        if (RayMeshHitLocal(obj->mesh, {lo.x, lo.y, lo.z}, localDir, &localHit)) {
+          if (outWorld) *outWorld = WorldPoint(*obj, localHit);
+          return true;
+        }
+      }
+    }
+  }
+  if ((targets & 16) != 0) {
+    const Vec3 forward = camera.Forward();
+    const float denom = Dot(dir, forward);
+    if (std::fabs(denom) > 1.0e-6f) {
+      const float t = Dot(camera.target - origin, forward) / denom;
+      if (t > 0.0f) {
+        Vec3 p = origin + dir * t;
+        const float step = snapIncrement > 1.0e-5f ? snapIncrement : 0.25f;
+        p.x = SnapStep(p.x, step);
+        p.y = SnapStep(p.y, step);
+        p.z = SnapStep(p.z, step);
+        if (outWorld) *outWorld = p;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void Document::RecordLastOperation(const std::string& kind, const std::string& label,
+                                   const std::array<float, 12>& params, int paramCount,
+                                   const DocumentState& before) {
+  lastOp.valid = true;
+  lastOp.kind = kind;
+  lastOp.label = label;
+  lastOp.params = params;
+  lastOp.paramCount = ClampInt(paramCount, 1, 12);
+  lastOp.before = before;
+  lastOp.atRevision = revision;
+}
+
+bool Document::ExecuteLastOperation() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  Mesh& mesh = obj->mesh;
+  Selection& sel = state.sel;
+  const auto& p = lastOp.params;
+  const std::string& k = lastOp.kind;
+  if (k == "extrude") {
+    if (state.mode == SelectionMode::Face) return ExtrudeFaces(mesh, sel, p[0]);
+    return ExtrudeEdges(mesh, sel, p[0]);
+  }
+  if (k == "extrude_individual") return ExtrudeFacesIndividual(mesh, sel, p[0]);
+  if (k == "inset") return InsetFaces(mesh, sel, p[0]);
+  if (k == "inset_region") return InsetRegionFaces(mesh, sel, p[0]);
+  if (k == "extrude_along") return ExtrudeFacesAlong(mesh, sel, {p[0], p[1], p[2]}, p[3]);
+  if (k == "extrude_along_individual") return ExtrudeFacesIndividualAlong(mesh, sel, {p[0], p[1], p[2]}, p[3]);
+  if (k == "inset_depth") return InsetFacesDepth(mesh, sel, p[0], p[1], p[2] > 0.5f);
+  if (k == "bevel") {
+    const bool selectionOnly = state.mode == SelectionMode::Edge || state.mode == SelectionMode::Face;
+    return BevelSelectedEdges(mesh, sel, p[0], ClampInt(static_cast<int>(std::lround(p[1])), 1, 12), selectionOnly,
+                              p[2], p[3], p[4]);
+  }
+  if (k == "spin_axis") {
+    return SpinFaces(mesh, sel, ClampInt(static_cast<int>(std::lround(p[0])), 0, 2), p[1],
+                     ClampInt(static_cast<int>(std::lround(p[2])), 1, 96));
+  }
+  if (k == "spin") {
+    return SpinFacesEx(mesh, sel, {p[0], p[1], p[2]}, {p[3], p[4], p[5]}, p[6],
+                       ClampInt(static_cast<int>(std::lround(p[7])), 1, 96), p[8] > 0.5f, p[9] > 0.5f);
+  }
+  if (k == "bisect") {
+    return BisectMeshEx(mesh, sel, {p[0], p[1], p[2]}, {p[3], p[4], p[5]}, p[6] > 0.5f,
+                        ClampInt(static_cast<int>(std::lround(p[7])), 0, 2));
+  }
+  if (k == "slide") return SlideSelection(mesh, sel, state.mode, p[0]);
+  if (k == "bridge_loops") {
+    return BridgeEdgeLoops(mesh, sel, ClampInt(static_cast<int>(std::lround(p[0])), 1, 16), p[1] > 0.5f);
+  }
+  if (k == "bridge_faces") {
+    return BridgeSelectedFacesEx(mesh, sel, ClampInt(static_cast<int>(std::lround(p[0])), 1, 16), p[1] > 0.5f);
+  }
+  if (k == "vertex_transform") {
+    return TransformSelectedVertices(mesh, sel, state.mode, ClampInt(static_cast<int>(std::lround(p[0])), 0, 4),
+                                     ClampInt(static_cast<int>(std::lround(p[1])), 0, 2), p[2]);
+  }
+  if (k == "rip") return RipSelection(mesh, sel, state.mode, {p[0], p[1], p[2]}, p[3], p[4] > 0.5f);
+  if (k == "weld") return WeldSelected(mesh, sel, state.mode, p[0] > 0.5f);
+  if (k == "grid_fill") return GridFillSelected(mesh, sel);
+  return false;
+}
+
+bool Document::AdjustLastOperation(int paramIndex, float value) {
+  if (!LastOperationValid() || paramIndex < 0 || paramIndex >= lastOp.paramCount) return false;
+  if (paramIndex >= 12) return false;
+  const std::array<float, 12> oldParams = lastOp.params;
+  const DocumentState before = lastOp.before;
+  const DocumentState current = state;
+  state = before;
+  lastOp.params[paramIndex] = value;
+  const bool ok = ExecuteLastOperation();
+  if (!ok) {
+    state = current;
+    lastOp.params = oldParams;
+    return false;
+  }
+  if (lastOp.kind == "grid_fill" || lastOp.kind == "bridge_loops" || lastOp.kind == "vertex_transform" ||
+      lastOp.kind == "rip" || lastOp.kind == "weld") {
+    state.sel.Resize(state.objects[static_cast<size_t>(state.active)].mesh);
+  }
+  PushUndo(before, lastOp.label);
+  lastOp.atRevision = revision;
+  InvalidateStatsCache();
+  return true;
+}
+
+bool Document::LoopCutSelectedEx(int cuts, float slide, bool selectRing) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Edge) return false;
+  SyncSelectionCounts();
+  if (state.sel.edges.empty()) return false;
+  const std::vector<uint64_t> keys(state.sel.edges.begin(), state.sel.edges.end());
+  const DocumentState before = state;
+  std::unordered_set<uint64_t> newEdges;
+  bool any = false;
+  for (uint64_t key : keys) {
+    Selection temp;
+    temp.Resize(obj->mesh);
+    if (LoopCutAtEdgeEx(obj->mesh, temp, key, cuts, slide, selectRing)) {
+      any = true;
+      newEdges.insert(temp.edges.begin(), temp.edges.end());
+    }
+  }
+  if (any) {
+    state.sel.Resize(obj->mesh);
+    state.sel.edges = std::move(newEdges);
+  }
+  return CommitOp(before, "Loop cut", any);
+}
+
+bool Document::ExtrudeAlong(float dx, float dy, float dz, float normalScale, bool individual) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  Vec3 localDelta{dx, dy, dz};
+  Mat4 inv;
+  if (Mat4InvertAffine(ObjectWorldMatrix(*obj, state.objects), &inv)) {
+    const Vec4 d = Mat4MulVec4(inv, {dx, dy, dz, 0.0f});
+    localDelta = {d.x, d.y, d.z};
+  }
+  const bool ok = individual ? ExtrudeFacesIndividualAlong(obj->mesh, state.sel, localDelta, normalScale)
+                             : ExtrudeFacesAlong(obj->mesh, state.sel, localDelta, normalScale);
+  const std::string label = individual ? "Extrudar ao longo (individual)" : "Extrudar ao longo";
+  const bool committed = CommitOp(before, label, ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = localDelta.x;
+    params[1] = localDelta.y;
+    params[2] = localDelta.z;
+    params[3] = normalScale;
+    RecordLastOperation(individual ? "extrude_along_individual" : "extrude_along", label, params, 4, before);
+  }
+  return committed;
+}
+
+bool Document::InsetDepth(float amount, float depth, bool region) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = InsetFacesDepth(obj->mesh, state.sel, amount, depth, region);
+  const bool committed = CommitOp(before, region ? "Inserir regi\u00e3o com profundidade" : "Inserir face com profundidade", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = amount;
+    params[1] = depth;
+    params[2] = region ? 1.0f : 0.0f;
+    RecordLastOperation("inset_depth", region ? "Inserir regi\u00e3o com profundidade" : "Inserir face com profundidade",
+                        params, 3, before);
+  }
+  return committed;
+}
+
+bool Document::BevelEx(float width, int segments, float profile, float percent, float angleLimitDeg) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool selectionOnly = state.mode == SelectionMode::Edge || state.mode == SelectionMode::Face;
+  const bool ok = BevelSelectedEdges(obj->mesh, state.sel, width, segments, selectionOnly, profile, percent,
+                                     angleLimitDeg);
+  const bool committed = CommitOp(before, "Bisel", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = width;
+    params[1] = static_cast<float>(segments);
+    params[2] = profile;
+    params[3] = percent;
+    params[4] = angleLimitDeg;
+    RecordLastOperation("bevel", "Bisel", params, 5, before);
+  }
+  return committed;
+}
+
+bool Document::SpinEx(float ax, float ay, float az, float angleDeg, int steps, bool duplicate, bool mergeEnds) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const Vec3 worldAxis{ax, ay, az};
+  if (LengthSq(worldAxis) < 1.0e-12f) return false;
+  const DocumentState before = state;
+  const Vec3 axisWorld = Normalize(worldAxis);
+  bool visible = false;
+  const Vec3 pivotWorld = SelectionPivot(&visible);
+  Mat4 inv;
+  if (!Mat4InvertAffine(ObjectWorldMatrix(*obj, state.objects), &inv)) return false;
+  const Vec4 pw = Mat4MulVec4(inv, {pivotWorld.x, pivotWorld.y, pivotWorld.z, 1.0f});
+  const Quat invRot = InverseRotation(obj->rotation);
+  const Vec3 localAxis = QuatRotate(invRot, axisWorld);
+  const bool ok = SpinFacesEx(obj->mesh, state.sel, localAxis, {pw.x, pw.y, pw.z}, angleDeg, steps, duplicate,
+                              mergeEnds);
+  const bool committed = CommitOp(before, "Girar perfil", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = localAxis.x;
+    params[1] = localAxis.y;
+    params[2] = localAxis.z;
+    params[3] = pw.x;
+    params[4] = pw.y;
+    params[5] = pw.z;
+    params[6] = angleDeg;
+    params[7] = static_cast<float>(steps);
+    params[8] = duplicate ? 1.0f : 0.0f;
+    params[9] = mergeEnds ? 1.0f : 0.0f;
+    RecordLastOperation("spin", "Girar perfil", params, 10, before);
+  }
+  return committed;
+}
+
+bool Document::BisectPlane(const Vec3& point, const Vec3& normal, bool fill, int keepSide) {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.faces.empty() || LengthSq(normal) < 1.0e-12f) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const Vec3 safeScale{std::fabs(obj->scale.x) > 1.0e-6f ? obj->scale.x : 1.0f,
+                       std::fabs(obj->scale.y) > 1.0e-6f ? obj->scale.y : 1.0f,
+                       std::fabs(obj->scale.z) > 1.0e-6f ? obj->scale.z : 1.0f};
+  const Quat invRotation = InverseRotation(obj->rotation);
+  const Vec3 rel = QuatRotate(invRotation, point - obj->position);
+  const Vec3 localPoint{rel.x / safeScale.x, rel.y / safeScale.y, rel.z / safeScale.z};
+  const Vec3 localNormal = QuatRotate(invRotation, normal) * safeScale;
+  const bool ok = BisectMeshEx(obj->mesh, state.sel, localPoint, localNormal, fill, keepSide);
+  const bool committed = CommitOp(before, "Cortar malha", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = localPoint.x;
+    params[1] = localPoint.y;
+    params[2] = localPoint.z;
+    params[3] = localNormal.x;
+    params[4] = localNormal.y;
+    params[5] = localNormal.z;
+    params[6] = fill ? 1.0f : 0.0f;
+    params[7] = static_cast<float>(ClampInt(keepSide, 0, 2));
+    RecordLastOperation("bisect", "Cortar malha", params, 8, before);
+  }
+  return committed;
+}
+
+bool Document::BisectScreenEx(float x0, float y0, float x1, float y1, bool fill, int keepSide) {
+  Object* obj = ActiveObject();
+  if (!obj || obj->mesh.faces.empty()) return false;
+  Vec3 o0{0.0f, 0.0f, 0.0f};
+  Vec3 d0{0.0f, 0.0f, -1.0f};
+  Vec3 o1{0.0f, 0.0f, 0.0f};
+  Vec3 d1{0.0f, 0.0f, -1.0f};
+  if (!MakeRay(x0, y0, &o0, &d0) || !MakeRay(x1, y1, &o1, &d1)) return false;
+  Vec3 normal = Cross(d0, d1);
+  if (LengthSq(normal) < 1.0e-10f) return false;
+  normal = Normalize(normal);
+  const Vec3 safeScale{std::fabs(obj->scale.x) > 1.0e-6f ? obj->scale.x : 1.0f,
+                       std::fabs(obj->scale.y) > 1.0e-6f ? obj->scale.y : 1.0f,
+                       std::fabs(obj->scale.z) > 1.0e-6f ? obj->scale.z : 1.0f};
+  const Quat invRotation = InverseRotation(obj->rotation);
+  const Vec3 rel = QuatRotate(invRotation, o0 - obj->position);
+  const Vec3 localPoint{rel.x / safeScale.x, rel.y / safeScale.y, rel.z / safeScale.z};
+  const Vec3 localNormal = QuatRotate(invRotation, normal) * safeScale;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = BisectMeshEx(obj->mesh, state.sel, localPoint, localNormal, fill, keepSide);
+  const bool committed = CommitOp(before, "Cortar malha", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = localPoint.x;
+    params[1] = localPoint.y;
+    params[2] = localPoint.z;
+    params[3] = localNormal.x;
+    params[4] = localNormal.y;
+    params[5] = localNormal.z;
+    params[6] = fill ? 1.0f : 0.0f;
+    params[7] = static_cast<float>(ClampInt(keepSide, 0, 2));
+    RecordLastOperation("bisect", "Cortar malha", params, 8, before);
+  }
+  return committed;
+}
+
+bool Document::SlideSelectionOp(float factor) {
+  Object* obj = ActiveObject();
+  if (!obj || (state.mode != SelectionMode::Edge && state.mode != SelectionMode::Vertex)) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = SlideSelection(obj->mesh, state.sel, state.mode, factor);
+  const bool committed = CommitOp(before, "Deslizar", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = factor;
+    RecordLastOperation("slide", "Deslizar", params, 1, before);
+  }
+  return committed;
+}
+
+bool Document::GridFill() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Edge) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = GridFillSelected(obj->mesh, state.sel);
+  if (ok) {
+    state.sel.Resize(obj->mesh);
+    state.mode = SelectionMode::Face;
+    state.sel.verts.assign(state.sel.verts.size(), 0);
+    state.sel.edges.clear();
+  }
+  const bool committed = CommitOp(before, "Grid Fill", ok);
+  if (committed) RecordLastOperation("grid_fill", "Grid Fill", std::array<float, 12>{}, 1, before);
+  return committed;
+}
+
+bool Document::BridgeLoops(int segments, bool twist) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Edge) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = BridgeEdgeLoops(obj->mesh, state.sel, segments, twist);
+  const bool committed = CommitOp(before, "Criar ponte entre loops", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = static_cast<float>(segments);
+    params[1] = twist ? 1.0f : 0.0f;
+    RecordLastOperation("bridge_loops", "Criar ponte entre loops", params, 2, before);
+  }
+  return committed;
+}
+
+bool Document::BridgeFacesEx(int segments, bool twist) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = BridgeSelectedFacesEx(obj->mesh, state.sel, segments, twist);
+  const bool committed = CommitOp(before, "Criar ponte", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = static_cast<float>(segments);
+    params[1] = twist ? 1.0f : 0.0f;
+    RecordLastOperation("bridge_faces", "Criar ponte", params, 2, before);
+  }
+  return committed;
+}
+
+bool Document::VertexTransform(int op, int axis, float factor) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = TransformSelectedVertices(obj->mesh, state.sel, state.mode, op, axis, factor);
+  static const char* kLabels[] = {"Esfera", "Cisalhamento", "Achatamento", "Aleatorizar", "Suavizar"};
+  const int safeOp = ClampInt(op, 0, 4);
+  const bool committed = CommitOp(before, kLabels[safeOp], ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = static_cast<float>(safeOp);
+    params[1] = static_cast<float>(ClampInt(axis, 0, 2));
+    params[2] = factor;
+    RecordLastOperation("vertex_transform", kLabels[safeOp], params, 3, before);
+  }
+  return committed;
+}
+
+bool Document::Rip(float dx, float dy, float dz, float factor, bool fill) {
+  Object* obj = ActiveObject();
+  if (!obj || (state.mode != SelectionMode::Edge && state.mode != SelectionMode::Vertex)) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  Vec3 dirLocal{dx, dy, dz};
+  if (LengthSq(dirLocal) > 1.0e-12f) {
+    dirLocal = QuatRotate(InverseRotation(obj->rotation), Normalize(dirLocal));
+  } else {
+    dirLocal = {0.0f, 0.0f, 0.0f};
+  }
+  const bool ok = RipSelection(obj->mesh, state.sel, state.mode, dirLocal, factor, fill);
+  const bool committed = CommitOp(before, "Rasgar", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = dirLocal.x;
+    params[1] = dirLocal.y;
+    params[2] = dirLocal.z;
+    params[3] = factor;
+    params[4] = fill ? 1.0f : 0.0f;
+    RecordLastOperation("rip", "Rasgar", params, 5, before);
+  }
+  return committed;
+}
+
+bool Document::SplitSelection() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = SplitSelectionGeometry(obj->mesh, state.sel, state.mode);
+  return CommitOp(before, "Dividir sele\u00e7\u00e3o", ok);
+}
+
+bool Document::SplitByEdgeOp() {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Edge) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = SplitBySelectedEdges(obj->mesh, state.sel);
+  return CommitOp(before, "Dividir por aresta", ok);
+}
+
+bool Document::WeldSelection(bool toCenter) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode == SelectionMode::Object) return false;
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = WeldSelected(obj->mesh, state.sel, state.mode, toCenter);
+  const bool committed = CommitOp(before, "Soldar", ok);
+  if (committed) {
+    std::array<float, 12> params{};
+    params[0] = toCenter ? 1.0f : 0.0f;
+    RecordLastOperation("weld", "Soldar", params, 1, before);
+  }
+  return committed;
+}
+
+bool Document::RemoveDoublesInSelection(float tolerance) {
+  return MergeByDistance(tolerance);
+}
+
+bool Document::RemoveDegenerate(float tolerance) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  const DocumentState before = state;
+  const int removed = RemoveDegenerateGeometry(obj->mesh, state.sel, Clamp(tolerance, 1.0e-5f, 1.0f));
+  if (removed <= 0) {
+    state = before;
+    return false;
+  }
+  state.sel.Resize(obj->mesh);
+  state.mode = state.mode == SelectionMode::Object ? SelectionMode::Face : state.mode;
+  PushUndo(before, "Remover degenerados");
+  return true;
+}
+
+bool Document::SelectSimilarOp(int criterion, float threshold) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  const bool ok = SelectSimilar(obj->mesh, state.sel, state.mode, criterion, threshold);
+  if (ok) SyncSelectionCounts();
+  return ok;
+}
+
+bool Document::SelectBoundaryOp() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  const bool ok = SelectBoundary(obj->mesh, state.sel, state.mode);
+  if (ok) SyncSelectionCounts();
+  return ok;
+}
+
+bool Document::SelectNonManifoldOp() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  const bool ok = SelectNonManifold(obj->mesh, state.sel, state.mode);
+  if (ok) SyncSelectionCounts();
+  return ok;
+}
+
+bool Document::SelectBySides(int sides) {
+  Object* obj = ActiveObject();
+  if (!obj || state.mode != SelectionMode::Face) return false;
+  SyncSelectionCounts();
+  const bool ok = SelectFacesBySideCount(obj->mesh, state.sel, sides);
+  if (ok) SyncSelectionCounts();
+  return ok;
+}
+
+bool Document::SelectShortestPathOp() {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  SyncSelectionCounts();
+  const bool ok = SelectShortestPath(obj->mesh, state.sel, state.mode);
+  if (ok) SyncSelectionCounts();
+  return ok;
+}
+
+bool Document::ResolveKnifeWorld(float screenX, float screenY, Vec3* outWorld) const {
+  if (!outWorld) return false;
+  if (snapTargets != 0) {
+    Vec3 snapped;
+    if (SnapWorldAt(screenX, screenY, &snapped)) {
+      *outWorld = snapped;
+      return true;
+    }
+  }
+  Vec3 origin;
+  Vec3 dir;
+  if (!MakeRay(screenX, screenY, &origin, &dir)) return false;
+  const Object* obj = ActiveObject();
+  if (obj) {
+    Mat4 inv;
+    if (Mat4InvertAffine(ObjectWorldMatrix(*obj, state.objects), &inv)) {
+      const Vec4 lo = Mat4MulVec4(inv, {origin.x, origin.y, origin.z, 1.0f});
+      const Vec4 ld = Mat4MulVec4(inv, {dir.x, dir.y, dir.z, 0.0f});
+      const Vec3 localDir = Normalize({ld.x, ld.y, ld.z});
+      Vec3 localHit;
+      if (RayMeshHitLocal(obj->mesh, {lo.x, lo.y, lo.z}, localDir, &localHit)) {
+        *outWorld = WorldPoint(*obj, localHit);
+        return true;
+      }
+    }
+  }
+  const Vec3 forward = camera.Forward();
+  const float denom = Dot(dir, forward);
+  if (std::fabs(denom) < 1.0e-6f) return false;
+  float t = Dot(camera.target - origin, forward) / denom;
+  if (t <= 0.0f) t = camera.distance;
+  *outWorld = origin + dir * t;
+  return true;
+}
+
+void Document::KnifeBegin(float screenX, float screenY) {
+  knifeActive = true;
+  knifeScreen.clear();
+  knifeWorld.clear();
+  knifeScreen.push_back({screenX, screenY});
+  Vec3 world;
+  if (ResolveKnifeWorld(screenX, screenY, &world)) knifeWorld.push_back(world);
+}
+
+void Document::KnifeAddPoint(float screenX, float screenY) {
+  if (!knifeActive) return;
+  knifeScreen.push_back({screenX, screenY});
+  Vec3 world;
+  if (ResolveKnifeWorld(screenX, screenY, &world)) knifeWorld.push_back(world);
+}
+
+bool Document::KnifeFinish() {
+  if (!knifeActive) return false;
+  knifeActive = false;
+  Object* obj = ActiveObject();
+  bool ok = false;
+  if (obj && knifeWorld.size() >= 2) {
+    SyncSelectionCounts();
+    const DocumentState before = state;
+    ok = KnifeCutMesh(obj->mesh, state.sel, knifeWorld, camera.Forward());
+    if (ok) state.sel.Resize(obj->mesh);
+    ok = CommitOp(before, "Faca", ok);
+  }
+  knifeScreen.clear();
+  knifeWorld.clear();
+  return ok;
+}
+
+void Document::KnifeCancel() {
+  knifeActive = false;
+  knifeScreen.clear();
+  knifeWorld.clear();
+}
+
+bool Document::KnifeProjectObject(int cutterIndex) {
+  Object* obj = ActiveObject();
+  if (!obj || cutterIndex < 0 || cutterIndex >= static_cast<int>(state.objects.size())) return false;
+  if (state.objects[static_cast<size_t>(cutterIndex)].mesh.VertexCount() < 3) return false;
+  const Object& cutterObject = state.objects[static_cast<size_t>(cutterIndex)];
+  Mesh cutter = cutterObject.mesh;
+  for (Vec3& p : cutter.positions) p = WorldPoint(cutterObject, p);
+  SyncSelectionCounts();
+  const DocumentState before = state;
+  const bool ok = KnifeProjectMesh(obj->mesh, state.sel, cutter, camera.Forward());
+  if (ok) state.sel.Resize(obj->mesh);
+  return CommitOp(before, "Knife Project", ok);
 }
 
 Vec3 Document::SelectionPivot(bool* visible) const {
@@ -4356,6 +5396,27 @@ void Document::BuildOverlay() {
   line(topRight, bottomRight, cr, cg, cb, ca);
   line(bottomRight, bottomLeft, cr, cg, cb, ca);
   line(bottomLeft, topLeft, cr, cg, cb, ca);
+  // 3D cursor marker: camera-facing ring with four crosshair ticks.
+  {
+    const Vec3 c = cursor3D;
+    const Vec3 u = camera.Right();
+    const Vec3 v = camera.Up();
+    const float base = std::max(0.03f, camera.distance * 0.018f);
+    const float rr = pivotMode == 1 ? base * 1.15f : base;
+    const int segments = 32;
+    Vec3 prev = c + u * rr;
+    for (int k = 1; k <= segments; ++k) {
+      const float ang = 2.0f * kPi * static_cast<float>(k) / static_cast<float>(segments);
+      const Vec3 cur = c + (u * std::cos(ang) + v * std::sin(ang)) * rr;
+      line(prev, cur, 0.95f, 0.32f, 0.22f, 0.95f);
+      prev = cur;
+    }
+    const float tick = rr * 0.55f;
+    line(c - u * rr, c - u * tick, 0.96f, 0.96f, 0.96f, 0.9f);
+    line(c + u * tick, c + u * rr, 0.96f, 0.96f, 0.96f, 0.9f);
+    line(c - v * rr, c - v * tick, 0.96f, 0.96f, 0.96f, 0.9f);
+    line(c + v * tick, c + v * rr, 0.96f, 0.96f, 0.96f, 0.9f);
+  }
   if (sculptMode && sculptCursorVisible && sculptCursorRadius > 1.0e-5f) {
     const Vec3 toEye = Normalize(camera.Eye() - sculptCursorWorld);
     const Vec3 center = sculptCursorWorld + toEye * (camera.distance * 0.0015f);
@@ -4412,6 +5473,31 @@ std::string Document::SceneJson() const {
       if (i < total - 1) out << ",";
       out << "\"" << JsonEscape(redoStack[i].label) << "\"";
     }
+  }
+  out << "],";
+  out << "\"cursor3D\":[" << FormatFloat(cursor3D.x) << "," << FormatFloat(cursor3D.y) << ","
+      << FormatFloat(cursor3D.z) << "],";
+  out << "\"pivotMode\":" << pivotMode << ",";
+  out << "\"snapTargets\":" << snapTargets << ",";
+  out << "\"snapIncrement\":" << FormatFloat(snapIncrement) << ",";
+  out << "\"snapRotation\":" << FormatFloat(snapRotationDeg) << ",";
+  out << "\"axisLock\":" << axisLock << ",";
+  out << "\"mirrorAxis\":" << mirrorAxis << ",";
+  out << "\"knifeActive\":" << (knifeActive ? "true" : "false") << ",";
+  out << "\"knifePoints\":[";
+  for (size_t i = 0; i < knifeScreen.size(); ++i) {
+    if (i > 0) out << ",";
+    out << "[" << FormatFloat(knifeScreen[i].x) << "," << FormatFloat(knifeScreen[i].y) << "]";
+  }
+  out << "],";
+  out << "\"hasLastOp\":" << (LastOperationValid() ? "true" : "false") << ",";
+  out << "\"lastOpLabel\":\"" << JsonEscape(lastOp.label) << "\",";
+  out << "\"lastOpKind\":\"" << JsonEscape(lastOp.kind) << "\",";
+  out << "\"lastOpParamCount\":" << lastOp.paramCount << ",";
+  out << "\"lastOpParams\":[";
+  for (int i = 0; i < lastOp.paramCount && i < 12; ++i) {
+    if (i > 0) out << ",";
+    out << FormatFloat(lastOp.params[static_cast<size_t>(i)]);
   }
   out << "],";
   out << "\"selected\":" << SelectionElementCount() << ",";
@@ -4584,7 +5670,17 @@ bool Document::LoadProject(const std::string& path) {
   if (sculptStrokeActive) ClearSculptStroke();
   sculptMode = false;
   sculptCursorVisible = false;
+  sculptAccel = SculptAccel{};
+  sculptAccelReady = false;
+  sculptAccelObject = -1;
+  sculptAccelVertexCount = -1;
+  sculptAccelFaceCount = -1;
   session.active = false;
+  knifeActive = false;
+  knifeScreen.clear();
+  knifeWorld.clear();
+  lastOp = LastOperation{};
+  axisLock = 0;
   InvalidateStatsCache();
   lastError.clear();
   return true;

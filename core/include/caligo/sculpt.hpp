@@ -83,6 +83,9 @@ bool RaycastSculptBvh(const Mesh& mesh, const SculptAccel& accel, const Vec3& or
                       float* outT, int* outFace);
 Vec3 LocalVertexNormal(const Mesh& mesh, const SculptAccel& accel, int vertex);
 
+// Appends vertices near radius from center using the cached vertex grid.
+void GatherNearbyVertices(const SculptAccel& accel, const Vec3& center, float radius, std::vector<int>& out);
+
 // Same brushes as ApplySculptBrush but only visits vertices near the dab using
 // the cached grid and computes normals only for the affected region.
 bool ApplySculptBrushLocal(Mesh& mesh, const SculptAccel& accel, int brush, const Vec3& center,

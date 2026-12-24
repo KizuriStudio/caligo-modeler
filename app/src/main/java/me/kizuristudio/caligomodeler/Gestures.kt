@@ -42,6 +42,8 @@ suspend fun PointerInputScope.editorScrollZoom(vm: EditorViewModel) {
  * - Two fingers pan and pinch zoom, in every tool.
  * - Mouse or stylus: secondary button drags orbit, middle button drags pan.
  * - Select tool: tap picks. Marquee armed: drag selects a box. Loop cut armed: tap on an edge.
+ * - Knife armed: taps add cut points and two fingers still pan and zoom.
+ * - Cursor pick armed: tap snaps the 3D cursor to the nearest magnetic target.
  */
 suspend fun PointerInputScope.editorGestures(
     vm: EditorViewModel,
@@ -65,12 +67,15 @@ suspend fun PointerInputScope.editorGestures(
         var marquee = false
         var cutting = false
         val bisectDrag = !vm.sculptMode && vm.bisectArmed && !rightDrag && !middleDrag
+        val knifeMode = !vm.sculptMode && vm.knifeArmed && !rightDrag && !middleDrag
+        val cursorMode = !vm.sculptMode && vm.cursorPickArmed && !rightDrag && !middleDrag
         var lastCentroid: Offset? = null
         var lastSpan = 0f
 
         var pendingKind = -1
         var pendingAxis = 0
-        if (!vm.sculptMode && vm.tool != TOOL_SELECT && !rightDrag && !middleDrag && !bisectDrag) {
+        if (!vm.sculptMode && vm.tool != TOOL_SELECT && !rightDrag && !middleDrag && !bisectDrag &&
+            !knifeMode && !cursorMode) {
             val hit = vm.hitGizmo(downX, downY)
             if (hit >= 0) {
                 pendingKind = vm.tool - 1
@@ -159,10 +164,10 @@ suspend fun PointerInputScope.editorGestures(
                                 panning = true
                             } else if (rightDrag) {
                                 orbiting = true
-                            } else if (vm.tool == TOOL_SELECT && vm.marqueeArmed) {
+                            } else if (vm.tool == TOOL_SELECT && vm.marqueeArmed && !knifeMode && !cursorMode) {
                                 marquee = true
                                 onMarquee(MarqueeRect(downX, downY, x, y))
-                            } else {
+                            } else if (!knifeMode && !cursorMode) {
                                 orbiting = true
                             }
                         }
@@ -205,8 +210,14 @@ suspend fun PointerInputScope.editorGestures(
         } else if (marquee) {
             onMarquee(null)
             vm.boxSelect(downX, downY, lastX, lastY)
-        } else if (!moved && !twoFinger && !vm.sculptMode && vm.tool == TOOL_SELECT && !rightDrag && !middleDrag && !vm.bisectArmed) {
-            vm.tap(downX, downY)
+        } else if (!moved && !twoFinger && !vm.sculptMode && !rightDrag && !middleDrag) {
+            if (vm.knifeArmed) {
+                vm.knifeTap(downX, downY)
+            } else if (vm.cursorPickArmed) {
+                vm.placeCursorAt(downX, downY)
+            } else if (vm.tool == TOOL_SELECT && !vm.bisectArmed) {
+                vm.tap(downX, downY)
+            }
         }
     }
 }

@@ -514,6 +514,8 @@ void ClampGridRange(const SculptAccel& accel, const Vec3& center, float radius, 
   }
 }
 
+}  // namespace
+
 void GatherNearbyVertices(const SculptAccel& accel, const Vec3& center, float radius, std::vector<int>& out) {
   out.clear();
   if (!accel.valid || accel.cell <= 1.0e-9f || accel.cellStart.size() < 2) return;
@@ -532,6 +534,8 @@ void GatherNearbyVertices(const SculptAccel& accel, const Vec3& center, float ra
     }
   }
 }
+
+namespace {
 
 int CellCoord(float value, float minValue, float cell, int dim) {
   int c = static_cast<int>(std::floor((value - minValue) / cell));
