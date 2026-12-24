@@ -439,38 +439,6 @@ Mesh SimpleDeformMesh(const Mesh& input, int mode, int axis, float amount) {
   return out;
 }
 
-Mesh CastMesh(const Mesh& input, int type, float factor) {
-  Mesh out = input;
-  if (out.positions.empty()) return out;
-  factor = Clamp(factor, 0.0f, 1.0f);
-  if (factor <= 1.0e-5f) return out;
-  const Aabb box = MeshBounds(out);
-  if (!box.valid) return out;
-  const Vec3 center = (box.min + box.max) * 0.5f;
-  const Vec3 half = (box.max - box.min) * 0.5f;
-  const float radius = std::max(half.x, std::max(half.y, half.z));
-  if (radius < 1.0e-5f) return out;
-  for (Vec3& p : out.positions) {
-    const Vec3 rel = p - center;
-    Vec3 target = rel;
-    if (type == 0) {
-      const float len = Length(rel);
-      if (len > 1.0e-6f) target = rel * (radius / len);
-    } else if (type == 1) {
-      const float radial = std::sqrt(rel.x * rel.x + rel.z * rel.z);
-      if (radial > 1.0e-6f) {
-        target.x = rel.x * (radius / radial);
-        target.z = rel.z * (radius / radial);
-      }
-    } else {
-      const float m = std::max(std::fabs(rel.x), std::max(std::fabs(rel.y), std::fabs(rel.z)));
-      if (m > 1.0e-6f) target = rel * (radius / m);
-    }
-    p += (target - rel) * factor;
-  }
-  return out;
-}
-
 Mesh CastMeshAxis(const Mesh& input, int type, float factor, int axis) {
   Mesh out = input;
   if (out.positions.empty()) return out;
@@ -582,40 +550,6 @@ Mesh DisplaceMeshFull(const Mesh& input, float strength, int direction, int coor
     } else {
       out.positions[i][direction - 1] += delta;
     }
-  }
-  return out;
-}
-
-Mesh DisplaceMesh(const Mesh& input, float strength, int direction) {
-  return DisplaceMeshFull(input, strength, direction, 0, 0);
-}
-
-Mesh SmoothMesh(const Mesh& input, int iterations, float factor) {
-  Mesh out = input;
-  if (out.positions.empty()) return out;
-  iterations = ClampInt(iterations, 1, 20);
-  factor = Clamp(factor, 0.01f, 1.0f);
-  const Topology topo = BuildTopology(out);
-  const int n = out.VertexCount();
-  std::vector<Vec3> sum(n);
-  std::vector<int> count(n);
-  for (int it = 0; it < iterations; ++it) {
-    std::fill(sum.begin(), sum.end(), Vec3{0.0f, 0.0f, 0.0f});
-    std::fill(count.begin(), count.end(), 0);
-    for (const Edge& e : topo.edges) {
-      if (e.a < 0 || e.b < 0 || e.a >= n || e.b >= n) continue;
-      sum[e.a] += out.positions[e.b];
-      sum[e.b] += out.positions[e.a];
-      count[e.a]++;
-      count[e.b]++;
-    }
-    std::vector<Vec3> next = out.positions;
-    for (int i = 0; i < n; ++i) {
-      if (count[i] <= 0) continue;
-      const Vec3 avg = sum[i] / static_cast<float>(count[i]);
-      next[i] = out.positions[i] + (avg - out.positions[i]) * factor;
-    }
-    out.positions.swap(next);
   }
   return out;
 }
@@ -1278,7 +1212,6 @@ Mesh ShrinkwrapMesh(const Mesh& input, const Mesh& target, int mode, float offse
   Mesh out = input;
   if (out.positions.empty() || target.positions.empty()) return out;
   mode = ClampInt(mode, 0, 2);
-  const int tnv = target.VertexCount();
   std::vector<std::array<Vec3, 3>> tris;
   for (const Face& face : target.faces) {
     if (face.v.size() < 3) continue;

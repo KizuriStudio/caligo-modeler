@@ -3572,7 +3572,7 @@ void TestPhase4Modifiers() {
     doc.state.objects[0].modifiers.push_back({ModifierType::Screw, true, {2.0f, 12.0f, 360.0f, 0.25f}});
     doc.state.objects[0].modifiers.push_back({ModifierType::Decimate, false, {1.0f, 0.4f, 10.0f, 0.0f}});
     doc.SaveModifierPreset("Industrial");
-    const std::string path = "/tmp/opencode/caligo_phase4_roundtrip.caligo";
+    const std::string path = "/tmp/caligo_modeler_test_v5.caligo";
     Check(doc.SaveProject(path), "phase4 save project v5");
     Document loaded;
     Check(loaded.LoadProject(path), "phase4 load project v5");
