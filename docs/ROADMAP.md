@@ -125,6 +125,8 @@ Critério de aceite: modelar uma peça mecânica detalhada com painéis, parafus
 
 ### Fase 4: Modificadores de produção
 
+Status: próxima fase ao retomar o projeto, ainda não iniciada. O Caligo Modeler está em pausa desde 2026-12-24 para o usuário explorar uma ideia de outro aplicativo mobile.
+
 - Simple Deform completo com Twist, Bend, Taper e Stretch em qualquer eixo.
 - Screw para perfis torneados.
 - Wireframe para transformar arestas em geometria.
