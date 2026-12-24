@@ -680,14 +680,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showMessage(if (bisectFill) "Bisect preenche o corte" else "Bisect deixa o corte aberto")
     }
 
-    fun setBisectKeepSide(side: Int) {
+    fun chooseBisectKeepSide(side: Int) {
         bisectKeepSide = side.coerceIn(0, 2)
         val label = listOf("ambos os lados", "lado positivo", "lado negativo")[bisectKeepSide]
         showMessage("Bisect mantém: $label")
     }
 
     fun cycleBisectKeepSide() {
-        setBisectKeepSide((bisectKeepSide + 1) % 3)
+        chooseBisectKeepSide((bisectKeepSide + 1) % 3)
     }
 
     fun updateLoopT(value: Float) {
