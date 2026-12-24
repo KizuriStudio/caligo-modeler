@@ -376,7 +376,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Grupos de vértices: crie grupos na aba Objeto, selecione vértices no modo Vértice e use Atribuir para gravar peso nos vértices selecionados. Use a lixeira para remover um grupo.",
                 "Marcas de aresta: no modo Aresta, selecione arestas e use Costura, Viva ou Limpar. Os controles Crease e Bisel gravam peso de vinco e de bisel nas arestas selecionadas.",
                 "Hierarquia: escolha um pai para o objeto ativo na seção Hierarquia. O filho passa a herdar a transformação do pai e aparece recuado abaixo dele no Outliner. Mover o pai move os filhos; mover o filho age só nele. Um objeto não pode ser pai de si mesmo nem criar um ciclo.",
-                "Duplicar um objeto com filhos copia a subárvore inteira e apaga um pai reparenta os filhos para a raiz. GLB e GLTF importados mantêm nós vazios, hierarquia e transformações locais.",
+                "Duplicar um objeto com filhos copia a subárvore inteira e apaga um pai reparenta os filhos para a raiz. Toda importação cria uma raiz principal com o nome do arquivo, e GLB e GLTF mantêm os nós vazios, a hierarquia e as transformações locais dentro dela.",
                 "Coleções: na aba Cena, crie coleções, oculte ou mostre uma coleção inteira pelo ícone de olho e mova o objeto ativo para a coleção escolhida. Ocultar uma coleção oculta todos os objetos dela.",
                 "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo."
             ),
@@ -413,8 +413,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "O Caligo Modeler importa OBJ, STL, GLB e GLTF com buffers embutidos, e exporta OBJ, STL, GLB e PNG do viewport."
             ),
             bullets(
-                "Importar modelo aceita arquivos do armazenamento do aparelho. O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades.",
-                "GLB e GLTF preservam hierarquia de nós, materiais PBR, texturas de cor base, UVs e cores por canto.",
+                "Importar modelo aceita arquivos do armazenamento do aparelho. O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades. A importação cria um objeto raiz vazio com o nome do arquivo e coloca todas as partes ou nós de topo como filhos dele; selecione a raiz no Outliner para mover, girar ou escalar o modelo inteiro.",
+                "OBJ transforma cada grupo em um filho da raiz, STL vira uma malha filha e GLB e GLTF preservam a hierarquia de nós, materiais PBR, texturas de cor base, UVs e cores por canto.",
                 "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
                 "Exportar PNG renderiza a cena em resolução de tela, 2x ou 4K, com fundo escuro ou transparente, usando a vista atual ou a câmera da cena, e grava em Downloads/CaligoModeler.",
                 "A importação roda em segundo plano com aviso de progresso. Você pode continuar acompanhando a tela sem o aplicativo congelar.",

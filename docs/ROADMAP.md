@@ -17,18 +17,18 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.6.0-dev, código 21)
+## Estado atual (base 1.6.1-dev, código 22)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 980 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 999 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
 - Projetos salvos em arquivo próprio v5 com presets de modificadores e leitura de arquivos v1 a v4, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
 - Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar, topologia dinâmica, multirresolução, anel do pincel, desfazer por pincelada guardando só os vértices alterados, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
 - Fundação de dados da Fase 1: camadas por canto de face (UV, cor, material e normais), vários materiais por objeto com atribuição por face e textura de cor base, grupos de vértices, marcas de aresta (costura, viva, crease e peso de bisel), hierarquia pai e filho, coleções com visibilidade, malha avaliada em cache, renderizador PBR com cor por canto, emissivo, opacidade e texturas, orçamento de memória baseado no aparelho e seleção e edição com índices de 32 bits.
-- Hierarquia no Outliner em árvore, com expandir, recolher e recuo por nível, duplicar e apagar subárvores, importação e exportação GLB/GLTF com nós vazios e transformações locais, e transformação de objeto por matriz própria no renderizador.
+- Hierarquia no Outliner em árvore, com expandir, recolher e recuo por nível, duplicar e apagar subárvores, importação e exportação GLB/GLTF com nós vazios e transformações locais, e transformação de objeto por matriz própria no renderizador. A importação de OBJ, STL, GLB e GLTF cria um objeto raiz principal com o nome do arquivo e pendura todas as partes ou nós de topo abaixo dele; mover a raiz move o modelo inteiro, o pivô e o enquadramento usam coordenadas de mundo e descendentes, e a exportação OBJ e STL aplica a matriz completa da hierarquia.
 - Viewport para malhas densas: acima de 200 mil faces o wireframe vira caixa delimitadora no modo Objeto e só a seleção nos modos de edição, sem limite de geometria; exportação de modelos em segundo plano; seleção por BVH em cache.
 - Transformações com mover, girar, escalar, alças de eixo, valor exato, snap opcional e edição proporcional.
 - Operações de malha: extrudar, extrudar individual, extrudar ao longo, inserir face, inserir região, inserir com profundidade, bisel com perfil, porcentagem e ângulo limite, girar perfil em eixo padrão ou personalizado, criar ponte entre faces e entre loops, Grid Fill, faca interativa, Knife Project, cortar com linha e por plano com preenchimento e escolha de lado, subdividir, loop cut com múltiplos cortes, loop na seleção, deslizar aresta ou vértice, transformar vértices (esfera, cisalhamento, achatamento, aleatorizar e suavizar), rasgar, dividir seleção, dividir por aresta, soldar, fundir por distância, remover degeneradas, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, inverter e recalcular normais.
@@ -125,7 +125,7 @@ Critério de aceite: modelar uma peça mecânica detalhada com painéis, parafus
 
 ### Fase 4: Modificadores de produção
 
-Status: implementada em grande parte na versão 1.6.0-dev (código 21), com Simple Deform completo (torção, afunilamento, dobrar e esticar), Screw, Wireframe, Decimate por colapso e planar com limite de triângulos, Shrinkwrap (superfície, vértice mais próximo e normal), Lattice, Curve, Displace com ruído, Voronoi e cor de vértice em coordenadas de objeto, UV ou globais, Cast com eixo do cilindro, Smooth por eixo, Weld com modo, Skin, Subdivision com creases e cantos mantidos, Multiresolução por subdivisão, Booleano com coleção, tolerância e faces coplanares, aplicação individual da pilha, cópia entre objetos e presets no projeto v5, com testes de regressão no host. Ficaram para a próxima leva o Remesh como modificador (voxels, blocos e suavização; a remalhagem por voxels já está no modo Esculpir), os níveis separados de visualização e renderização na Subdivisão e um resolvedor booleano exato por aritmética racional.
+Status: implementada em grande parte na versão 1.6.0-dev (código 21), com a correção de hierarquia na importação publicada na 1.6.1-dev (código 22), com Simple Deform completo (torção, afunilamento, dobrar e esticar), Screw, Wireframe, Decimate por colapso e planar com limite de triângulos, Shrinkwrap (superfície, vértice mais próximo e normal), Lattice, Curve, Displace com ruído, Voronoi e cor de vértice em coordenadas de objeto, UV ou globais, Cast com eixo do cilindro, Smooth por eixo, Weld com modo, Skin, Subdivision com creases e cantos mantidos, Multiresolução por subdivisão, Booleano com coleção, tolerância e faces coplanares, aplicação individual da pilha, cópia entre objetos e presets no projeto v5, com testes de regressão no host. Ficaram para a próxima leva o Remesh como modificador (voxels, blocos e suavização; a remalhagem por voxels já está no modo Esculpir), os níveis separados de visualização e renderização na Subdivisão e um resolvedor booleano exato por aritmética racional.
 
 - Simple Deform completo com Twist, Bend, Taper e Stretch em qualquer eixo.
 - Screw para perfis torneados.

@@ -576,16 +576,28 @@ void Document::FrameSelection() {
   Vec3 mn{0.0f, 0.0f, 0.0f};
   Vec3 mx{0.0f, 0.0f, 0.0f};
   if (state.mode == SelectionMode::Object) {
-    const Mesh eval = EvaluateObject(*obj, &state.objects);
-    for (const Vec3& p : eval.positions) {
-      const Vec3 wp = WorldPoint(*obj, p);
-      if (!any) {
-        mn = wp;
-        mx = wp;
-        any = true;
-      } else {
-        mn = MinVec(mn, wp);
-        mx = MaxVec(mx, wp);
+    std::vector<bool> seen(state.objects.size(), false);
+    std::vector<int> pending{state.active};
+    while (!pending.empty()) {
+      const int index = pending.back();
+      pending.pop_back();
+      if (index < 0 || index >= static_cast<int>(state.objects.size()) || seen[static_cast<size_t>(index)]) continue;
+      seen[static_cast<size_t>(index)] = true;
+      const Object& current = state.objects[static_cast<size_t>(index)];
+      const Mesh eval = EvaluateObject(current, &state.objects);
+      for (const Vec3& p : eval.positions) {
+        const Vec3 wp = WorldPoint(current, p);
+        if (!any) {
+          mn = wp;
+          mx = wp;
+          any = true;
+        } else {
+          mn = MinVec(mn, wp);
+          mx = MaxVec(mx, wp);
+        }
+      }
+      for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
+        if (state.objects[static_cast<size_t>(oi)].parent == index) pending.push_back(oi);
       }
     }
   } else {
@@ -684,6 +696,53 @@ bool Mat4InvertAffine(const Mat4& m, Mat4* out) {
   r.m[3] = 0.0f; r.m[7] = 0.0f; r.m[11] = 0.0f; r.m[15] = 1.0f;
   if (out) *out = r;
   return true;
+}
+
+Mat4 ParentWorldMatrix(const Object& object, const std::vector<Object>& objects) {
+  if (object.parent < 0 || object.parent >= static_cast<int>(objects.size())) return Mat4Identity();
+  const Object& parent = objects[static_cast<size_t>(object.parent)];
+  if (&parent == &object) return Mat4Identity();
+  return ObjectWorldMatrix(parent, objects);
+}
+
+Vec3 WorldVectorToParentSpace(const Object& object, const std::vector<Object>& objects, const Vec3& value) {
+  const Mat4 parentWorld = ParentWorldMatrix(object, objects);
+  Mat4 inverse;
+  if (!Mat4InvertAffine(parentWorld, &inverse)) return value;
+  const Vec4 result = Mat4MulVec4(inverse, {value.x, value.y, value.z, 0.0f});
+  return {result.x, result.y, result.z};
+}
+
+Quat RotationFromAffineMatrix(const Mat4& m) {
+  Vec3 c0{m.m[0], m.m[1], m.m[2]};
+  Vec3 c1{m.m[4], m.m[5], m.m[6]};
+  Vec3 c2{m.m[8], m.m[9], m.m[10]};
+  const float l0 = Length(c0);
+  const float l1 = Length(c1);
+  const float l2 = Length(c2);
+  if (l0 < 1.0e-8f || l1 < 1.0e-8f || l2 < 1.0e-8f) return QuatIdentity();
+  c0 = c0 / l0;
+  c1 = c1 / l1;
+  c2 = c2 / l2;
+  const float r00 = c0.x, r10 = c0.y, r20 = c0.z;
+  const float r01 = c1.x, r11 = c1.y, r21 = c1.z;
+  const float r02 = c2.x, r12 = c2.y, r22 = c2.z;
+  Quat q{0.0f, 0.0f, 0.0f, 1.0f};
+  const float trace = r00 + r11 + r22;
+  if (trace > 0.0f) {
+    const float s2 = std::sqrt(trace + 1.0f) * 2.0f;
+    q = {(r21 - r12) / s2, (r02 - r20) / s2, (r10 - r01) / s2, 0.25f * s2};
+  } else if (r00 > r11 && r00 > r22) {
+    const float s2 = std::sqrt(std::max(0.0f, 1.0f + r00 - r11 - r22)) * 2.0f;
+    q = {0.25f * s2, (r01 + r10) / s2, (r02 + r20) / s2, (r21 - r12) / s2};
+  } else if (r11 > r22) {
+    const float s2 = std::sqrt(std::max(0.0f, 1.0f + r11 - r00 - r22)) * 2.0f;
+    q = {(r01 + r10) / s2, 0.25f * s2, (r12 + r21) / s2, (r02 - r20) / s2};
+  } else {
+    const float s2 = std::sqrt(std::max(0.0f, 1.0f + r22 - r00 - r11)) * 2.0f;
+    q = {(r02 + r20) / s2, (r12 + r21) / s2, 0.25f * s2, (r10 - r01) / s2};
+  }
+  return QuatNormalize(q);
 }
 
 }  // namespace
@@ -2469,7 +2528,9 @@ bool Document::BoxSelect(float x0, float y0, float x1, float y1, int op) {
   if (state.mode == SelectionMode::Object) {
     if (op == 2) return false;
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
-      if (ObjectIsVisible(i) && inside(state.objects[i].position)) {
+      if (!ObjectIsVisible(i)) continue;
+      const Mat4 world = ObjectWorldMatrix(state.objects[i], state.objects);
+      if (inside({world.m[12], world.m[13], world.m[14]})) {
         if (i != state.active) lastOp.valid = false;
         state.active = i;
         state.sel.Resize(state.objects[i].mesh);
@@ -4094,7 +4155,7 @@ void Document::ApplyMove(const Vec3& delta) {
   Object* obj = ActiveObject();
   if (!obj) return;
   if (state.mode == SelectionMode::Object) {
-    obj->position += delta;
+    obj->position += WorldVectorToParentSpace(*obj, state.objects, delta);
     return;
   }
   const std::vector<int> verts = SelectedVertexIndices();
@@ -4122,11 +4183,17 @@ void Document::ApplyRotate(float angle, const Vec3& axis) {
   if (!obj) return;
   if (state.mode == SelectionMode::Object) {
     const Quat q = QuatFromAxisAngle(axis, angle);
+    const Mat4 parentWorld = ParentWorldMatrix(*obj, state.objects);
+    const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+    const Vec3 worldOrigin{world.m[12], world.m[13], world.m[14]};
     if (pivotMode == 1) {
-      const Vec3 rel = obj->position - cursor3D;
-      obj->position = cursor3D + QuatRotate(q, rel);
+      const Vec3 nextOrigin = cursor3D + QuatRotate(q, worldOrigin - cursor3D);
+      obj->position += WorldVectorToParentSpace(*obj, state.objects, nextOrigin - worldOrigin);
     }
-    obj->rotation = QuatNormalize(QuatMultiply(q, obj->rotation));
+    const Quat parentRotation = RotationFromAffineMatrix(parentWorld);
+    const Quat localRotation = QuatMultiply(
+        QuatMultiply(QuatMultiply(InverseRotation(parentRotation), q), parentRotation), obj->rotation);
+    obj->rotation = QuatNormalize(localRotation);
     return;
   }
   const std::vector<int> verts = SelectedVertexIndices();
@@ -4159,11 +4226,14 @@ void Document::ApplyScale(float factor, int axis) {
   Object* obj = ActiveObject();
   if (!obj) return;
   if (state.mode == SelectionMode::Object) {
+    const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+    const Vec3 worldOrigin{world.m[12], world.m[13], world.m[14]};
     if (pivotMode == 1) {
-      Vec3 d = obj->position - cursor3D;
+      Vec3 d = worldOrigin - cursor3D;
       if (axis < 0) d = d * factor;
       else d[axis] *= factor;
-      obj->position = cursor3D + d;
+      const Vec3 nextOrigin = cursor3D + d;
+      obj->position += WorldVectorToParentSpace(*obj, state.objects, nextOrigin - worldOrigin);
     }
     if (axis < 0) obj->scale = obj->scale * factor;
     else obj->scale[axis] *= factor;
@@ -4991,7 +5061,8 @@ Vec3 Document::SelectionPivot(bool* visible) const {
   }
   if (state.mode == SelectionMode::Object) {
     if (visible) *visible = true;
-    return obj->position;
+    const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
+    return {world.m[12], world.m[13], world.m[14]};
   }
   const std::vector<int> verts = SelectedVertexIndices();
   if (verts.empty()) {

@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -835,15 +836,20 @@ void TestGltfImport() {
     imported.viewportHeight = 600.0f;
     const size_t baseCount = imported.state.objects.size();
     Check(imported.ImportModel(path, 2), "import glb");
-    Check(imported.state.objects.size() == baseCount + 2, "glb import adds two objects");
-    if (imported.state.objects.size() == baseCount + 2) {
-      Check(imported.state.objects[baseCount].material.color.x > 0.75f &&
-                imported.state.objects[baseCount].material.color.y < 0.3f,
+    Check(imported.state.objects.size() == baseCount + 3, "glb import adds root and two objects");
+    if (imported.state.objects.size() == baseCount + 3) {
+      Check(imported.state.objects[baseCount].mesh.Empty() && imported.state.objects[baseCount].parent == -1,
+            "glb import creates empty main root");
+      Check(imported.state.objects[baseCount + 1].parent == static_cast<int>(baseCount) &&
+                imported.state.objects[baseCount + 2].parent == static_cast<int>(baseCount),
+            "glb import parents top-level nodes under main root");
+      Check(imported.state.objects[baseCount + 1].material.color.x > 0.75f &&
+                imported.state.objects[baseCount + 1].material.color.y < 0.3f,
             "glb import keeps material color");
-      Check(Near(imported.state.objects[baseCount].material.roughness, 0.3f, 1.0e-2f) &&
-                Near(imported.state.objects[baseCount].material.metalness, 0.7f, 1.0e-2f),
+      Check(Near(imported.state.objects[baseCount + 1].material.roughness, 0.3f, 1.0e-2f) &&
+                Near(imported.state.objects[baseCount + 1].material.metalness, 0.7f, 1.0e-2f),
             "glb import keeps roughness and metalness");
-      Check(imported.state.objects[baseCount + 1].material.color.z > 0.85f, "glb import second object color");
+      Check(imported.state.objects[baseCount + 2].material.color.z > 0.85f, "glb import second object color");
       const WorldBounds bounds = ComputeWorldBounds(imported, baseCount);
       const Vec3 size = bounds.mx - bounds.mn;
       const float maxDim = std::max(size.x, std::max(size.y, size.z));
@@ -892,23 +898,27 @@ void TestGltfImport() {
     imported.viewportHeight = 600.0f;
     const size_t baseCount = imported.state.objects.size();
     Check(imported.ImportModel(path, 3), "import gltf with data uri");
-    Check(imported.state.objects.size() == baseCount + 2, "gltf import adds two nodes");
-    if (imported.state.objects.size() == baseCount + 2) {
-      Check(imported.state.objects[baseCount].mesh.FaceCount() == 1 &&
-                imported.state.objects[baseCount].mesh.VertexCount() == 3,
+    Check(imported.state.objects.size() == baseCount + 3, "gltf import adds main root and two nodes");
+    if (imported.state.objects.size() == baseCount + 3) {
+      Check(imported.state.objects[baseCount].mesh.Empty() &&
+                imported.state.objects[baseCount + 1].parent == static_cast<int>(baseCount) &&
+                imported.state.objects[baseCount + 2].parent == static_cast<int>(baseCount),
+            "gltf import groups top-level nodes under main root");
+      Check(imported.state.objects[baseCount + 1].mesh.FaceCount() == 1 &&
+                imported.state.objects[baseCount + 1].mesh.VertexCount() == 3,
             "gltf imported triangle");
-      Check(imported.state.objects[baseCount].material.color.x > 0.85f &&
-                imported.state.objects[baseCount].material.color.y < 0.15f,
+      Check(imported.state.objects[baseCount + 1].material.color.x > 0.85f &&
+                imported.state.objects[baseCount + 1].material.color.y < 0.15f,
             "gltf import keeps base color linear");
-      Check(Near(imported.state.objects[baseCount].material.roughness, 0.4f, 1.0e-2f), "gltf import roughness");
+      Check(Near(imported.state.objects[baseCount + 1].material.roughness, 0.4f, 1.0e-2f), "gltf import roughness");
       const WorldBounds bounds = ComputeWorldBounds(imported, baseCount);
       const Vec3 size = bounds.mx - bounds.mn;
       const float maxDim = std::max(size.x, std::max(size.y, size.z));
       Check(std::fabs(maxDim - 2.0f) < 1.0e-2f, "gltf import normalized to 2 units");
       Check(std::fabs(bounds.mn.y) < 1.0e-2f, "gltf import rests on the grid");
       // Node B keeps its local translation inside the hierarchy; world positions differ.
-      Check(imported.state.objects[baseCount + 1].position.x > 0.0f ||
-                std::fabs(imported.state.objects[baseCount + 1].parent) < 1,
+      Check(Near(imported.state.objects[baseCount + 1].position.x, 0.0f, 1.0e-4f) &&
+                imported.state.objects[baseCount + 2].position.x > 0.0f,
             "gltf node local transform preserved");
     }
   }
@@ -1939,13 +1949,16 @@ void TestPhase2SculptAndHierarchy() {
     imported.viewportHeight = 600.0f;
     const size_t base = imported.state.objects.size();
     Check(imported.ImportModel(path, 2), "phase2 import hierarchy glb");
-    Check(imported.state.objects.size() == base + 3, "hierarchy import keeps empty root and children");
-    if (imported.state.objects.size() == base + 3) {
-      const Object& root = imported.state.objects[base];
-      const Object& body = imported.state.objects[base + 1];
-      const Object& child = imported.state.objects[base + 2];
-      Check(root.name == "Raiz" && root.mesh.Empty(), "empty hierarchy node imported as object");
-      Check(body.parent == static_cast<int>(base) && child.parent == static_cast<int>(base + 1),
+    Check(imported.state.objects.size() == base + 4, "hierarchy import keeps empty root and children under main root");
+    if (imported.state.objects.size() == base + 4) {
+      const Object& mainRoot = imported.state.objects[base];
+      const Object& root = imported.state.objects[base + 1];
+      const Object& body = imported.state.objects[base + 2];
+      const Object& child = imported.state.objects[base + 3];
+      Check(mainRoot.mesh.Empty() && root.name == "Raiz" && root.mesh.Empty(),
+            "empty hierarchy node imported under main root");
+      Check(root.parent == static_cast<int>(base) && body.parent == static_cast<int>(base + 1) &&
+                child.parent == static_cast<int>(base + 2),
             "imported hierarchy keeps parent links");
       Check(Near(body.position.y, 2.0f, 1.0e-2f) && Near(child.position.x, 0.5f, 1.0e-2f),
             "imported hierarchy keeps local transforms");
@@ -2004,9 +2017,11 @@ void TestPhase2SculptAndHierarchy() {
     imported.viewportHeight = 600.0f;
     const size_t base = imported.state.objects.size();
     Check(imported.ImportModel(path, 3), "multi-primitive gltf imports");
-    Check(imported.state.objects.size() == base + 1, "multi-primitive node becomes one object");
-    if (imported.state.objects.size() == base + 1) {
-      const Object& obj = imported.state.objects[base];
+    Check(imported.state.objects.size() == base + 2, "multi-primitive node becomes one object under main root");
+    if (imported.state.objects.size() == base + 2) {
+      const Object& obj = imported.state.objects[base + 1];
+      Check(imported.state.objects[base].mesh.Empty() && obj.parent == static_cast<int>(base),
+            "multi-primitive node parented to main root");
       Check(obj.name == "Combinado", "merged object keeps node name");
       Check(obj.mesh.FaceCount() == 2 && obj.mesh.VertexCount() == 6, "merged object has both primitives");
       Check(obj.MaterialCount() == 2, "merged object keeps two material slots");
@@ -3590,6 +3605,104 @@ void TestPhase4Modifiers() {
   }
 }
 
+void TestImportHierarchy() {
+  const std::string objPath = "/tmp/caligo_modeler_hierarchy_import.obj";
+  {
+    std::ofstream out(objPath);
+    out << "o Corpo\n"
+           "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
+           "f 1 2 3\n"
+           "o Tampa\n"
+           "v 2 0 0\nv 3 0 0\nv 2 1 0\n"
+           "f 4 5 6\n";
+  }
+  Document doc;
+  doc.viewportWidth = 800.0f;
+  doc.viewportHeight = 600.0f;
+  const size_t base = doc.state.objects.size();
+  Check(doc.ImportModel(objPath, 0), "hierarchy obj import");
+  Check(doc.state.objects.size() == base + 3, "obj import creates main root and two parts");
+  if (doc.state.objects.size() == base + 3) {
+    const Object& root = doc.state.objects[base];
+    Check(root.name == "caligo_modeler_hierarchy_import" && root.mesh.Empty() && root.parent == -1,
+          "obj import root is empty and top level");
+    Check(doc.state.objects[base + 1].name == "Corpo" &&
+              doc.state.objects[base + 1].parent == static_cast<int>(base) &&
+              doc.state.objects[base + 2].name == "Tampa" &&
+              doc.state.objects[base + 2].parent == static_cast<int>(base),
+          "obj groups become children of main root");
+    Check(doc.state.active == static_cast<int>(base), "imported main root starts active");
+    const Mat4 worldCorpoBefore = ObjectWorldMatrix(doc.state.objects[base + 1], doc.state.objects);
+    const Mat4 worldTampaBefore = ObjectWorldMatrix(doc.state.objects[base + 2], doc.state.objects);
+    const Vec3 corpoBefore{worldCorpoBefore.m[12], worldCorpoBefore.m[13], worldCorpoBefore.m[14]};
+    const Vec3 tampaBefore{worldTampaBefore.m[12], worldTampaBefore.m[13], worldTampaBefore.m[14]};
+    doc.SelectObject(static_cast<int>(base));
+    Check(doc.ApplyTransform(0, 1, 1.0f), "move imported root");
+    const Mat4 worldCorpoAfter = ObjectWorldMatrix(doc.state.objects[base + 1], doc.state.objects);
+    const Mat4 worldTampaAfter = ObjectWorldMatrix(doc.state.objects[base + 2], doc.state.objects);
+    Check(Near(worldCorpoAfter.m[12], corpoBefore.x + 1.0f, 1.0e-4f) &&
+              Near(worldTampaAfter.m[12], tampaBefore.x + 1.0f, 1.0e-4f),
+          "moving main root moves every imported part");
+    Check(doc.Undo(), "undo imported root move");
+
+    doc.SelectObject(static_cast<int>(base));
+    Check(doc.ApplyTransform(2, 0, 2.0f), "scale imported root");
+    doc.SelectObject(static_cast<int>(base + 1));
+    const Mat4 worldChild = ObjectWorldMatrix(doc.state.objects[base + 1], doc.state.objects);
+    bool pivotVisible = false;
+    const Vec3 pivot = doc.SelectionPivot(&pivotVisible);
+    Check(pivotVisible && Near(pivot.x, worldChild.m[12], 1.0e-4f) &&
+              Near(pivot.y, worldChild.m[13], 1.0e-4f) &&
+              Near(pivot.z, worldChild.m[14], 1.0e-4f),
+          "selection pivot follows parent hierarchy");
+    const Vec3 childBefore{worldChild.m[12], worldChild.m[13], worldChild.m[14]};
+    Check(doc.ApplyTransform(0, 1, 1.0f), "move child under scaled parent");
+    const Mat4 worldChildAfter = ObjectWorldMatrix(doc.state.objects[base + 1], doc.state.objects);
+    Check(Near(worldChildAfter.m[12], childBefore.x + 1.0f, 1.0e-4f) &&
+              Near(worldChildAfter.m[13], childBefore.y, 1.0e-4f) &&
+              Near(worldChildAfter.m[14], childBefore.z, 1.0e-4f),
+          "child object move applies world delta through parent scale");
+
+    doc.SelectObject(static_cast<int>(base));
+    doc.FrameSelection();
+    const WorldBounds importedBounds = ComputeWorldBounds(doc, base);
+    const Vec3 expectedCenter = (importedBounds.mn + importedBounds.mx) * 0.5f;
+    Check(Near(doc.camera.target.x, expectedCenter.x, 1.0e-3f) &&
+              Near(doc.camera.target.y, expectedCenter.y, 1.0e-3f) &&
+              Near(doc.camera.target.z, expectedCenter.z, 1.0e-3f),
+          "frame selection on empty root uses descendants");
+  }
+
+  Document exported;
+  exported.state.objects.clear();
+  Object root;
+  root.name = "Raiz";
+  root.position = {5.0f, 0.0f, 0.0f};
+  root.scale = {2.0f, 2.0f, 2.0f};
+  exported.state.objects.push_back(root);
+  Object child;
+  child.name = "Filho";
+  child.parent = 0;
+  child.mesh = MakeBox();
+  exported.state.objects.push_back(child);
+  exported.state.active = 1;
+  const std::string exportedObj = "/tmp/caligo_modeler_hierarchy_export.obj";
+  Check(exported.ExportModel(exportedObj, 0), "export hierarchy obj");
+  std::ifstream in(exportedObj);
+  std::string line;
+  float firstX = 0.0f;
+  bool gotVertex = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("v ", 0) == 0) {
+      std::istringstream ss(line.substr(2));
+      ss >> firstX;
+      gotVertex = true;
+      break;
+    }
+  }
+  Check(gotVertex && firstX > 3.5f, "obj export applies parent hierarchy transform");
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -3598,6 +3711,7 @@ int main() {
   TestDocumentFlow();
   TestPickingAndLoopCut();
   TestIO();
+  TestImportHierarchy();
   TestRenderDataAndJson();
   TestCameraAndFrames();
   TestAdvancedInteraction();

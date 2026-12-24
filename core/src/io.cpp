@@ -753,9 +753,10 @@ bool ExportOBJFile(const Document& doc, const std::string& path) {
     if (eval.faces.empty()) continue;
     any = true;
     out << "o " << ObjName(object.name) << "\n";
+    const Mat4 world = ObjectWorldMatrix(object, doc.state.objects);
     for (const Vec3& p : eval.positions) {
-      const Vec3 wp = TransformPoint(object.position, object.rotation, object.scale, p);
-      out << "v " << Fmt(wp.x) << " " << Fmt(wp.y) << " " << Fmt(wp.z) << "\n";
+      const Vec4 wp4 = Mat4MulVec4(world, {p.x, p.y, p.z, 1.0f});
+      out << "v " << Fmt(wp4.x) << " " << Fmt(wp4.y) << " " << Fmt(wp4.z) << "\n";
     }
     for (const Face& face : eval.faces) {
       out << "f";
@@ -778,12 +779,18 @@ bool ExportSTLFile(const Document& doc, const std::string& path) {
   for (const Object& object : doc.state.objects) {
     if (!object.visible) continue;
     const Mesh eval = EvaluateObject(object, &doc.state.objects);
+    const Mat4 world = ObjectWorldMatrix(object, doc.state.objects);
+    auto worldPoint = [&](int index) {
+      const Vec3& p = eval.positions[static_cast<size_t>(index)];
+      const Vec4 wp = Mat4MulVec4(world, {p.x, p.y, p.z, 1.0f});
+      return Vec3{wp.x, wp.y, wp.z};
+    };
     for (int f = 0; f < eval.FaceCount(); ++f) {
       const auto faces = TriangulateFace(eval, f);
       for (const auto& tri : faces) {
-        const Vec3 a = TransformPoint(object.position, object.rotation, object.scale, eval.positions[tri[0]]);
-        const Vec3 b = TransformPoint(object.position, object.rotation, object.scale, eval.positions[tri[1]]);
-        const Vec3 c = TransformPoint(object.position, object.rotation, object.scale, eval.positions[tri[2]]);
+        const Vec3 a = worldPoint(tri[0]);
+        const Vec3 b = worldPoint(tri[1]);
+        const Vec3 c = worldPoint(tri[2]);
         const Vec3 n = Normalize(Cross(b - a, c - a));
         tris.push_back({n, a, b, c});
       }
@@ -1075,7 +1082,7 @@ bool ImportOBJFile(Document& doc, const std::string& path) {
     std::vector<Face> faces;
   };
   std::vector<Group> groups;
-  std::string currentName = BaseName(path);
+  std::string currentName;
   auto ensureGroup = [&]() -> Group& {
     if (groups.empty() || groups.back().name != currentName) {
       groups.push_back({currentName, {}});
@@ -1115,6 +1122,10 @@ bool ImportOBJFile(Document& doc, const std::string& path) {
     }
   }
   const size_t firstNew = doc.state.objects.size();
+  const int rootIndex = static_cast<int>(firstNew);
+  Object root;
+  root.name = UniqueObjectName(doc.state.objects, BaseName(path));
+  doc.state.objects.push_back(std::move(root));
   int added = 0;
   for (Group& group : groups) {
     if (group.faces.empty()) continue;
@@ -1124,17 +1135,21 @@ bool ImportOBJFile(Document& doc, const std::string& path) {
     CompactMesh(mesh);
     if (mesh.faces.empty()) continue;
     Object object;
-    object.name = UniqueObjectName(doc.state.objects, group.name.empty() ? std::string("Importado") : group.name);
+    object.name = UniqueObjectName(doc.state.objects, group.name.empty() ? BaseName(path) + " malha" : group.name);
     object.mesh = std::move(mesh);
+    object.parent = rootIndex;
     doc.state.objects.push_back(std::move(object));
     added++;
   }
-  if (added == 0) return false;
+  if (added == 0) {
+    doc.state.objects.resize(firstNew);
+    return false;
+  }
   std::vector<Object*> addedObjects;
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) addedObjects.push_back(&doc.state.objects[i]);
   NormalizeImportedObjects(addedObjects, doc.state.objects);
-  doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
-  doc.state.sel.Resize(doc.state.objects.back().mesh);
+  doc.state.active = rootIndex;
+  doc.state.sel.Resize(doc.state.objects[rootIndex].mesh);
   return true;
 }
 
@@ -1190,13 +1205,19 @@ bool ImportSTLFile(Document& doc, const std::string& path) {
   mesh.faces = std::move(faces);
   WeldVertices(mesh, 1.0e-5f);
   if (mesh.faces.empty()) return false;
+  const size_t firstNew = doc.state.objects.size();
+  const int rootIndex = static_cast<int>(firstNew);
+  Object root;
+  root.name = UniqueObjectName(doc.state.objects, BaseName(path));
+  doc.state.objects.push_back(std::move(root));
   Object object;
-  object.name = UniqueObjectName(doc.state.objects, BaseName(path));
+  object.name = UniqueObjectName(doc.state.objects, BaseName(path) + " malha");
   object.mesh = std::move(mesh);
+  object.parent = rootIndex;
   doc.state.objects.push_back(std::move(object));
-  NormalizeImportedObjects({&doc.state.objects.back()}, doc.state.objects);
-  doc.state.active = static_cast<int>(doc.state.objects.size()) - 1;
-  doc.state.sel.Resize(doc.state.objects.back().mesh);
+  NormalizeImportedObjects({&doc.state.objects[firstNew], &doc.state.objects[firstNew + 1]}, doc.state.objects);
+  doc.state.active = rootIndex;
+  doc.state.sel.Resize(doc.state.objects[rootIndex].mesh);
   return true;
 }
 
@@ -2355,11 +2376,16 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   }
 
   const size_t firstNew = doc.state.objects.size();
+  const int rootIndex = static_cast<int>(firstNew);
+  const int nodeBase = static_cast<int>(firstNew) + 1;
+  Object root;
+  root.name = UniqueObjectName(doc.state.objects, BaseName(path));
+  doc.state.objects.push_back(std::move(root));
   for (size_t i = 0; i < importNodes.size(); ++i) {
     const ImportNode& node = importNodes[i];
     Object object;
     object.name = UniqueObjectName(doc.state.objects, node.name.empty() ? std::string("Importado") : node.name);
-    object.parent = node.parent >= 0 ? static_cast<int>(firstNew) + node.parent : -1;
+    object.parent = node.parent >= 0 ? nodeBase + node.parent : rootIndex;
     DecomposeMatrixToObject(node.local, object);
     if (node.meshIndex >= 0) {
       const JValue* meshes = ctx.root.Get("meshes");
@@ -2382,22 +2408,16 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
                                          : std::string("Mem\u00f3ria insuficiente para importar este modelo");
     return false;
   }
-  if (doc.state.objects.size() == firstNew) {
+  if (doc.state.objects.size() <= firstNew + 1) {
+    doc.state.objects.resize(firstNew);
     doc.lastError = "Nenhuma malha compat\u00edvel foi encontrada no arquivo";
     return false;
   }
   std::vector<Object*> added;
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
   NormalizeImportedObjects(added, doc.state.objects);
-  int activeIndex = static_cast<int>(doc.state.objects.size()) - 1;
-  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) {
-    if (!doc.state.objects[i].mesh.faces.empty()) {
-      activeIndex = static_cast<int>(i);
-      break;
-    }
-  }
-  doc.state.active = activeIndex;
-  doc.state.sel.Resize(doc.state.objects[static_cast<size_t>(activeIndex)].mesh);
+  doc.state.active = rootIndex;
+  doc.state.sel.Resize(doc.state.objects[rootIndex].mesh);
   return true;
 }
 
