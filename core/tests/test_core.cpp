@@ -1557,7 +1557,12 @@ void TestModelingUpdateTwo() {
     obj.modifiers = {displace};
     const Mesh displaced = EvaluateObject(obj, nullptr);
     const Aabb db = MeshBounds(displaced);
-    Check(db.max.y > 1.05f && db.min.y < -0.05f, "displace moves along normals");
+    float displacedMax = 0.0f;
+    for (int i = 0; i < displaced.VertexCount(); ++i) {
+      displacedMax = std::max(displacedMax, Length(displaced.positions[i] - obj.mesh.positions[i]));
+    }
+    Check(displacedMax > 0.005f && displacedMax <= 0.1f + 1.0e-3f, "displace moves along normals by up to strength");
+    Check(db.max.y <= 1.1f + 1.0e-3f && db.min.y >= -0.1f - 1.0e-3f, "displace respects strength bounds");
 
     Mesh weld;
     weld.positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 1.0f},
@@ -3041,6 +3046,550 @@ void TestPhase3Modeling() {
   }
 }
 
+void TestPhase4Modifiers() {
+  const Mesh box = MakeBox();
+
+  // Screw: full turn merges the end ring, half turn keeps it, pitch lifts along the axis.
+  {
+    Mesh profile = MakePlane(0.5f, 1.0f);
+    for (Vec3& p : profile.positions) p.x += 1.0f;
+    const Mesh full = ScrewMesh(profile, 1, 8, 360.0f, 0.0f, true);
+    Check(full.VertexCount() == 32, "phase4 screw full turn merged vertex count");
+    Check(full.FaceCount() == 32, "phase4 screw full turn face count");
+    Check(IsClosedManifold(full), "phase4 screw full turn closed manifold");
+    const Mesh half = ScrewMesh(profile, 1, 8, 180.0f, 0.0f, false);
+    Check(half.VertexCount() == 36, "phase4 screw half turn keeps end ring");
+    const Mesh pitched = ScrewMesh(profile, 1, 8, 360.0f, 0.5f, false);
+    const Aabb pb = MeshBounds(pitched);
+    Check(Near(pb.max.y - pb.min.y, 0.5f, 1.0e-3f), "phase4 screw pitch lifts end ring");
+  }
+
+  // Wireframe: one strip per edge, fixed and relative thickness.
+  {
+    const Mesh fixed = WireframeMesh(box, 0.05f, false);
+    Check(fixed.VertexCount() == 48 && fixed.FaceCount() == 12, "phase4 wireframe edge strips");
+    const Aabb fb = MeshBounds(fixed);
+    Check(fb.max.x - fb.min.x > 1.03f && fb.max.x - fb.min.x < 1.04f, "phase4 wireframe fixed thickness");
+    const Mesh relative = WireframeMesh(box, 0.1f, true);
+    const Aabb rb = MeshBounds(relative);
+    Check(rb.max.x - rb.min.x > 1.06f && rb.max.x - rb.min.x > fb.max.x - fb.min.x + 0.02f, "phase4 wireframe relative thickness");
+  }
+
+  // Decimate: QEM collapse, planar mode, and triangle target.
+  {
+    const Mesh sphere = MakeSphere(0.5f, 16, 8);
+    const int origV = sphere.VertexCount();
+    const int origF = sphere.FaceCount();
+    const Mesh dec = DecimateMesh(sphere, 0, 0.5f, 5.0f, 0.0f);
+    Check(dec.VertexCount() < origV && dec.VertexCount() >= 3, "phase4 decimate collapse reduces vertices");
+    Check(dec.FaceCount() > 0 && dec.FaceCount() < origF, "phase4 decimate collapse reduces faces");
+    bool valid = true;
+    for (const Face& f : dec.faces) {
+      if (f.v.size() < 3) valid = false;
+      for (int v : f.v) {
+        if (v < 0 || v >= dec.VertexCount()) valid = false;
+      }
+    }
+    Check(valid, "phase4 decimate keeps valid face indices");
+    Check(IsClosedManifold(dec), "phase4 decimate collapse keeps closed manifold");
+
+    Mesh grid = MakeGrid(2.0f, 2.0f, 4);
+    for (Vec3& p : grid.positions) p.y += 5.0f;
+    const int gridV = grid.VertexCount();
+    const Mesh planar = DecimateMesh(grid, 1, 0.6f, 5.0f, 0.0f);
+    Check(planar.VertexCount() < gridV && planar.FaceCount() > 0, "phase4 decimate planar reduces mesh");
+    bool flat = true;
+    for (const Vec3& p : planar.positions) {
+      if (std::fabs(p.y - 5.0f) > 1.0e-3f) flat = false;
+    }
+    Check(flat, "phase4 decimate planar preserves plane height");
+
+    const Mesh boxPlanar = DecimateMesh(box, 1, 0.5f, 5.0f, 0.0f);
+    Check(boxPlanar.VertexCount() == 8, "phase4 decimate planar skips sharp angles");
+
+    const Mesh limited = DecimateMesh(sphere, 0, 0.9f, 5.0f, 30.0f);
+    float tris = 0.0f;
+    for (const Face& f : limited.faces) tris += static_cast<float>(std::max(0, static_cast<int>(f.v.size()) - 2));
+    Check(tris <= 30.0f && limited.FaceCount() > 0, "phase4 decimate respects triangle target");
+  }
+
+  // Shrinkwrap: surface projection, nearest vertex and ray along normal.
+  {
+    const Mesh target = MakePlane(2.0f, 2.0f);
+    Mesh floating = MakePlane(1.0f, 1.0f);
+    for (Vec3& p : floating.positions) p.y += 1.0f;
+    const Mesh wrapped = ShrinkwrapMesh(floating, target, 0, 0.0f);
+    bool onPlane = true;
+    for (const Vec3& p : wrapped.positions) {
+      if (std::fabs(p.y) > 1.0e-3f) onPlane = false;
+    }
+    Check(onPlane, "phase4 shrinkwrap surface projects onto target");
+
+    const Mesh vertexWrapped = ShrinkwrapMesh(floating, target, 1, 0.0f);
+    bool atTargetVertex = true;
+    for (const Vec3& p : vertexWrapped.positions) {
+      bool found = false;
+      for (const Vec3& q : target.positions) {
+        if (Length(p - q) < 1.0e-3f) found = true;
+      }
+      if (!found) atTargetVertex = false;
+    }
+    Check(atTargetVertex, "phase4 shrinkwrap nearest vertex snaps to target vertices");
+
+    Mesh high = MakePlane(2.0f, 2.0f);
+    for (Vec3& p : high.positions) p.y += 2.0f;
+    Mesh lower = MakePlane(1.0f, 1.0f);
+    const Mesh rayWrapped = ShrinkwrapMesh(lower, high, 2, 0.25f);
+    bool onOffsetPlane = true;
+    for (const Vec3& p : rayWrapped.positions) {
+      if (std::fabs(p.y - 2.25f) > 1.0e-3f) onOffsetPlane = false;
+    }
+    Check(onOffsetPlane, "phase4 shrinkwrap normal ray adds offset");
+  }
+
+  // Lattice: moved control point deforms the matching region of the mesh.
+  {
+    Mesh lattice = MakeBox();
+    lattice.positions[6] = {0.25f, 0.75f, 0.25f};
+    const Mesh deformed = LatticeMesh(box, lattice);
+    Check(Near(deformed.positions[6].x, 0.25f, 1.0e-3f) && Near(deformed.positions[6].y, 0.75f, 1.0e-3f) &&
+              Near(deformed.positions[6].z, 0.25f, 1.0e-3f),
+          "phase4 lattice moves region by control point");
+    Check(Near(deformed.positions[0].x, -0.5f, 1.0e-3f) && Near(deformed.positions[0].y, 0.0f, 1.0e-3f),
+          "phase4 lattice leaves untouched corner");
+  }
+
+  // Curve: bend along a straight path and stretch along the same path.
+  {
+    Mesh path;
+    path.positions = {{0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}};
+    const Mesh bent = CurveModifierMesh(box, path, 0, 1.0f, 0);
+    const Aabb bb = MeshBounds(bent);
+    Check(Near(bb.min.x, 0.0f, 1.0e-3f) && Near(bb.max.x, 2.0f, 1.0e-3f), "phase4 curve maps extent along path");
+    Check(Near(bb.max.y - bb.min.y, 1.0f, 1.0e-3f) && Near(bb.max.z - bb.min.z, 1.0f, 1.0e-3f),
+          "phase4 curve bend keeps cross section");
+    const Mesh stretched = CurveModifierMesh(box, path, 1, 1.0f, 0);
+    const Aabb sb = MeshBounds(stretched);
+    Check(Near(sb.max.x, 2.0f, 1.0e-3f) && Near(sb.max.y - sb.min.y, 2.0f, 1.0e-3f),
+          "phase4 curve stretch scales cross section");
+  }
+
+  // Skin: rings around edges, original faces replaced, closed loop tube.
+  {
+    const Mesh planed = SkinMesh(MakePlane(1.0f, 1.0f), 0.05f, 0);
+    Check(planed.VertexCount() == 4 + 4 * 6, "phase4 skin ring per vertex");
+    Check(planed.FaceCount() == 4 * 6, "phase4 skin quads replace original faces");
+    Check(IsClosedManifold(planed), "phase4 skin closed loop is manifold");
+    const Mesh skinned = SkinMesh(box, 0.05f, 0);
+    Check(skinned.VertexCount() == 8 + 8 * 6, "phase4 skin cube vertex count");
+    Check(skinned.FaceCount() == 12 * 6, "phase4 skin cube face count");
+    const Aabb kb = MeshBounds(skinned);
+    Check(kb.min.x < -0.5f || kb.max.x > 0.5f || kb.min.y < 0.0f || kb.max.y > 1.0f,
+          "phase4 skin expands around edges");
+    const Mesh skinnedSmooth = SkinMesh(box, 0.05f, 1);
+    Check(skinnedSmooth.VertexCount() == skinned.VertexCount() && skinnedSmooth.FaceCount() == skinned.FaceCount(),
+          "phase4 skin smoothing keeps topology");
+  }
+
+  // Subdivision creases and keep corners.
+  {
+    Topology topo = BuildTopology(box);
+    Mesh creasedMesh = box;
+    creasedMesh.edgeAttributes.clear();
+    for (const Edge& e : topo.edges) {
+      EdgeAttribute attr;
+      attr.key = EdgeKey(e.a, e.b);
+      attr.crease = 1.0f;
+      SetEdgeAttribute(creasedMesh, attr.key, attr);
+    }
+    const Mesh smoothCC = CatmullClark(box, 1);
+    const Mesh creasedKeep = CatmullClarkCreased(creasedMesh, 1, true);
+    const Mesh creasedFree = CatmullClarkCreased(creasedMesh, 1, false);
+    Check(Length(smoothCC.positions[0] - box.positions[0]) > 0.01f, "phase4 subdivision smooths corner");
+    Check(Near(Length(creasedKeep.positions[0] - box.positions[0]), 0.0f, 1.0e-4f),
+          "phase4 creased subdivision keeps fully creased corner");
+    Check(Length(creasedFree.positions[0] - box.positions[0]) > 0.01f,
+          "phase4 creased subdivision without keep corners smooths corner");
+    const int nv = box.VertexCount();
+    bool edgeMid = true;
+    for (const Edge& e : topo.edges) {
+      const uint64_t key = EdgeKey(e.a, e.b);
+      const auto it = topo.edgeMap.find(key);
+      const int index = it == topo.edgeMap.end() ? -1 : it->second;
+      if (index < 0) {
+        edgeMid = false;
+        continue;
+      }
+      const Vec3 mid = (box.positions[e.a] + box.positions[e.b]) * 0.5f;
+      if (Length(creasedKeep.positions[nv + index] - mid) > 1.0e-4f) edgeMid = false;
+    }
+    Check(edgeMid, "phase4 creased subdivision keeps creased edge midpoints");
+  }
+
+  // Bend, stretch, cast axis and displace modes.
+  {
+    const Mesh stretched = BendOrStretchMesh(box, 3, 1, 0.5f);
+    const Aabb sb = MeshBounds(stretched);
+    Check(Near(sb.min.y, 0.25f, 1.0e-3f) && Near(sb.max.y, 1.25f, 1.0e-3f), "phase4 stretch scales along axis");
+    const Mesh bent = BendOrStretchMesh(box, 2, 1, 90.0f);
+    float bentMax = 0.0f;
+    for (int i = 0; i < bent.VertexCount(); ++i) {
+      bentMax = std::max(bentMax, Length(bent.positions[i] - box.positions[i]));
+    }
+    Check(bentMax > 0.1f, "phase4 bend moves vertices around chosen axis");
+
+    Object castObj;
+    castObj.mesh = box;
+    Modifier castMod;
+    castMod.type = ModifierType::Cast;
+    castMod.params = {1.0f, 1.0f, 3.0f, 0.0f};
+    castObj.modifiers = {castMod};
+    const Mesh castZ = EvaluateObject(castObj, nullptr);
+    bool onCylinder = true;
+    bool zUnchanged = true;
+    for (int i = 0; i < castZ.VertexCount(); ++i) {
+      const Vec3 rel{castZ.positions[i].x, castZ.positions[i].y - 0.5f, 0.0f};
+      if (std::fabs(Length(rel) - 0.5f) > 1.0e-3f) onCylinder = false;
+      if (std::fabs(castZ.positions[i].z - box.positions[i].z) > 1.0e-4f) zUnchanged = false;
+    }
+    Check(onCylinder && zUnchanged, "phase4 cast cylinder uses selected axis");
+
+    auto evalDisplace = [](const Mesh& source, float strength, int direction, int coords, int texture) {
+      Object obj;
+      obj.mesh = source;
+      Modifier mod;
+      mod.type = ModifierType::Displace;
+      mod.params = {strength, static_cast<float>(direction), static_cast<float>(coords), static_cast<float>(texture)};
+      obj.modifiers = {mod};
+      return EvaluateObject(obj, nullptr);
+    };
+    const Mesh noiseX = evalDisplace(box, 0.1f, 1, 0, 0);
+    const Mesh voronoiX = evalDisplace(box, 0.1f, 1, 0, 1);
+    bool onlyX = true;
+    bool axisMoved = false;
+    float noiseVoronoiDiff = 0.0f;
+    for (int i = 0; i < box.VertexCount(); ++i) {
+      if (std::fabs(noiseX.positions[i].y - box.positions[i].y) > 1.0e-4f ||
+          std::fabs(noiseX.positions[i].z - box.positions[i].z) > 1.0e-4f) {
+        onlyX = false;
+      }
+      if (std::fabs(noiseX.positions[i].x - box.positions[i].x) > 1.0e-3f) axisMoved = true;
+      noiseVoronoiDiff = std::max(noiseVoronoiDiff,
+                                  std::fabs(noiseX.positions[i].x - voronoiX.positions[i].x));
+    }
+    Check(onlyX && axisMoved, "phase4 displace noise follows chosen axis");
+    Check(noiseVoronoiDiff > 1.0e-3f, "phase4 displace voronoi differs from value noise");
+
+    Mesh colorBox = MakeBox();
+    colorBox.cornerColor.assign(colorBox.CornerCount(), Vec4{1.0f, 1.0f, 1.0f, 1.0f});
+    const Mesh white = evalDisplace(colorBox, 0.1f, 0, 0, 2);
+    const Aabb wb = MeshBounds(white);
+    Check(wb.max.y > 1.05f && wb.min.y < -0.05f, "phase4 displace image mode uses vertex color luminance");
+    colorBox.cornerColor.assign(colorBox.CornerCount(), Vec4{0.0f, 0.0f, 0.0f, 1.0f});
+    const Mesh black = evalDisplace(colorBox, 0.1f, 0, 0, 2);
+    bool blackUnchanged = true;
+    for (int i = 0; i < box.VertexCount(); ++i) {
+      if (Length(black.positions[i] - box.positions[i]) > 1.0e-4f) blackUnchanged = false;
+    }
+    Check(blackUnchanged, "phase4 displace image mode black color is neutral");
+
+    Mesh uvBox = MakeBox();
+    uvBox.cornerUV.resize(uvBox.CornerCount());
+    for (size_t i = 0; i < uvBox.cornerUV.size(); ++i) {
+      uvBox.cornerUV[i] = {static_cast<float>(i % 4) * 0.25f, static_cast<float>(i / 4) * 0.25f};
+    }
+    const Mesh uvDisplaced = evalDisplace(uvBox, 0.1f, 0, 1, 0);
+    float uvMax = 0.0f;
+    for (int i = 0; i < uvBox.VertexCount(); ++i) {
+      uvMax = std::max(uvMax, Length(uvDisplaced.positions[i] - uvBox.positions[i]));
+    }
+    Check(uvMax > 0.005f && uvMax <= 0.1f + 1.0e-3f, "phase4 displace UV coordinates sample noise");
+  }
+
+  // Weld centroid mode.
+  {
+    Mesh weld;
+    weld.positions = {{0.0f, 0.0f, 0.0f},   {1.0f, 0.0f, 0.0f},   {1.0f, 0.0f, 1.0f},
+                      {0.0f, 0.0f, 1.0f},   {0.001f, 0.0f, 0.0f}, {1.001f, 0.0f, 0.0f},
+                      {1.001f, 0.0f, 1.0f}, {0.001f, 0.0f, 1.0f}};
+    weld.faces = {{{0, 1, 2, 3}}, {{4, 5, 6, 7}}};
+    WeldVerticesMode(weld, 0.01f, 1);
+    Check(weld.VertexCount() == 4, "phase4 weld centroid merges close vertices");
+    Check(Near(weld.positions[0].x, 0.0005f, 1.0e-5f), "phase4 weld centroid averages cluster");
+  }
+
+  // Boolean collection mode and tolerance.
+  {
+    Document doc;
+    Object second;
+    second.name = "Segundo";
+    second.mesh = MakeBox();
+    second.position = {0.5f, 0.0f, 0.0f};
+    second.collection = 1;
+    doc.state.objects.push_back(second);
+    Object far;
+    far.name = "Distante";
+    far.mesh = MakeBox();
+    far.position = {2.0f, 0.0f, 0.0f};
+    far.collection = 0;
+    doc.state.objects.push_back(far);
+    doc.SelectObject(0);
+    doc.state.objects[0].modifiers.clear();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Boolean)), "phase4 add boolean for collection");
+    Check(doc.SetModifierParam(0, 2, 1.0f), "phase4 boolean accepts collection index");
+    Check(doc.SetModifierParam(0, 3, 0.01f) && Near(doc.state.objects[0].modifiers[0].params[3], 0.01f),
+          "phase4 boolean accepts tolerance");
+    const Mesh result = EvaluateObject(doc.state.objects[0], &doc.state.objects);
+    Check(!result.faces.empty(), "phase4 boolean collection result has faces");
+    float maxX = -1.0e9f;
+    for (const Vec3& p : result.positions) maxX = std::max(maxX, p.x);
+    Check(Near(maxX, 1.0f, 2.0e-2f), "phase4 boolean collection uses only matching objects");
+    const Mesh tol = BooleanMeshTol(MakeBox(), [] {
+      Mesh moved = MakeBox();
+      for (Vec3& p : moved.positions) p.x += 0.5f;
+      return moved;
+    }(), 0, 0.005f);
+    Check(!tol.faces.empty(), "phase4 boolean tolerance returns faces");
+  }
+
+  // Document defaults and parameter clamps for the new modifiers.
+  {
+    Document doc;
+    auto clearStack = [&doc]() { doc.state.objects[0].modifiers.clear(); };
+
+    clearStack();
+    Check(!doc.AddModifier(-1) && !doc.AddModifier(99), "phase4 rejects invalid modifier types");
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Screw)), "phase4 add screw");
+    Check(Near(doc.state.objects[0].modifiers[0].params[0], 1.0f) &&
+              Near(doc.state.objects[0].modifiers[0].params[1], 24.0f) &&
+              Near(doc.state.objects[0].modifiers[0].params[2], 360.0f),
+          "phase4 screw defaults");
+    Check(doc.SetModifierParam(0, 0, 2.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 2.0f),
+          "phase4 screw axis param");
+    Check(doc.SetModifierParam(0, 1, 500.0f) && Near(doc.state.objects[0].modifiers[0].params[1], 128.0f),
+          "phase4 screw steps clamp");
+    Check(doc.SetModifierParam(0, 2, -900.0f) && Near(doc.state.objects[0].modifiers[0].params[2], -720.0f),
+          "phase4 screw angle clamp");
+    Check(doc.SetModifierParam(0, 3, 5.0f) && Near(doc.state.objects[0].modifiers[0].params[3], 2.0f),
+          "phase4 screw pitch clamp");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Wireframe)), "phase4 add wireframe");
+    Check(Near(doc.state.objects[0].modifiers[0].params[0], 0.05f), "phase4 wireframe default thickness");
+    Check(doc.SetModifierParam(0, 0, 0.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 0.001f),
+          "phase4 wireframe thickness clamp");
+    Check(doc.SetModifierParam(0, 1, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[1], 1.0f),
+          "phase4 wireframe relative param");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Decimate)), "phase4 add decimate");
+    Check(doc.SetModifierParam(0, 0, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 1.0f),
+          "phase4 decimate mode");
+    Check(doc.SetModifierParam(0, 1, 0.0f) && Near(doc.state.objects[0].modifiers[0].params[1], 0.05f),
+          "phase4 decimate ratio clamp");
+    Check(doc.SetModifierParam(0, 2, 200.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 90.0f),
+          "phase4 decimate angle clamp");
+    Check(doc.SetModifierParam(0, 3, 500.0f) && Near(doc.state.objects[0].modifiers[0].params[3], 500.0f),
+          "phase4 decimate triangle target param");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Shrinkwrap)), "phase4 add shrinkwrap");
+    Check(Near(doc.state.objects[0].modifiers[0].params[2], -1.0f), "phase4 shrinkwrap default no target");
+    Check(doc.SetModifierParam(0, 2, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 1.0f),
+          "phase4 shrinkwrap target param");
+    Check(doc.SetModifierParam(0, 1, -5.0f) && Near(doc.state.objects[0].modifiers[0].params[1], -1.0f),
+          "phase4 shrinkwrap offset clamp");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Lattice)), "phase4 add lattice");
+    Check(Near(doc.state.objects[0].modifiers[0].params[0], -1.0f), "phase4 lattice default no cage");
+    Check(doc.SetModifierParam(0, 0, 2.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 2.0f),
+          "phase4 lattice target param");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Curve)), "phase4 add curve");
+    Check(doc.SetModifierParam(0, 0, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 1.0f),
+          "phase4 curve mode param");
+    Check(doc.SetModifierParam(0, 1, 2.0f) && Near(doc.state.objects[0].modifiers[0].params[1], 2.0f),
+          "phase4 curve path target param");
+    Check(doc.SetModifierParam(0, 2, 0.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 0.01f),
+          "phase4 curve factor clamp");
+    Check(doc.SetModifierParam(0, 3, 9.0f) && Near(doc.state.objects[0].modifiers[0].params[3], 2.0f),
+          "phase4 curve axis clamp");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Skin)), "phase4 add skin");
+    Check(doc.SetModifierParam(0, 0, 5.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 2.0f),
+          "phase4 skin radius clamp");
+    Check(doc.SetModifierParam(0, 1, 9.0f) && Near(doc.state.objects[0].modifiers[0].params[1], 4.0f),
+          "phase4 skin smoothing clamp");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Multires)), "phase4 add multires");
+    Check(doc.SetModifierParam(0, 0, 0.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 1.0f),
+          "phase4 multires level min clamp");
+    Check(doc.SetModifierParam(0, 0, 9.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 4.0f),
+          "phase4 multires level max clamp");
+    const Mesh multires = EvaluateObject(doc.state.objects[0], nullptr);
+    Check(multires.VertexCount() > doc.state.objects[0].mesh.VertexCount(), "phase4 multires subdivides mesh");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Subdivision)), "phase4 add subdivision");
+    Check(doc.SetModifierParam(0, 0, 0.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 0.0f),
+          "phase4 subdivision accepts level zero");
+    Check(doc.SetModifierParam(0, 2, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 1.0f),
+          "phase4 subdivision keep corners param");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::SimpleDeform)), "phase4 add simple deform");
+    Check(doc.SetModifierParam(0, 0, 2.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 90.0f),
+          "phase4 bend resets angle");
+    Check(doc.SetModifierParam(0, 0, 3.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 90.0f),
+          "phase4 stretch resets factor");
+    Check(doc.SetModifierParam(0, 2, 5.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 1.0f),
+          "phase4 stretch factor clamp");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Cast)), "phase4 add cast");
+    Check(Near(doc.state.objects[0].modifiers[0].params[1], 0.5f), "phase4 cast default intensity");
+    Check(doc.SetModifierParam(0, 2, 3.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 3.0f),
+          "phase4 cast axis param");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Displace)), "phase4 add displace");
+    Check(doc.SetModifierParam(0, 2, 2.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 2.0f),
+          "phase4 displace coordinates param");
+    Check(doc.SetModifierParam(0, 3, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[3], 1.0f),
+          "phase4 displace texture param");
+
+    clearStack();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Weld)), "phase4 add weld");
+    Check(doc.SetModifierParam(0, 1, 1.0f) && Near(doc.state.objects[0].modifiers[0].params[1], 1.0f),
+          "phase4 weld centroid param");
+  }
+
+  // Shrinkwrap evaluated through the document with target world transform.
+  {
+    Document doc;
+    doc.state.objects[0].mesh = MakeBox();
+    doc.state.objects[0].modifiers.clear();
+    Object plane;
+    plane.name = "Plano alvo";
+    plane.mesh = MakePlane(2.0f, 2.0f);
+    plane.position = {0.0f, -1.0f, 0.0f};
+    doc.state.objects.push_back(plane);
+    doc.SelectObject(0);
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Shrinkwrap)), "phase4 document shrinkwrap add");
+    Check(doc.SetModifierParam(0, 2, 1.0f), "phase4 document shrinkwrap target");
+    const Mesh wrapped = EvaluateObject(doc.state.objects[0], &doc.state.objects);
+    bool flat = true;
+    for (const Vec3& p : wrapped.positions) {
+      if (std::fabs(p.y + 1.0f) > 1.0e-3f) flat = false;
+    }
+    Check(flat, "phase4 document shrinkwrap uses target world position");
+  }
+
+  // Applying stack prefix, copying and presets.
+  {
+    Document doc;
+    doc.state.objects[0].mesh = MakeBox();
+    doc.state.objects[0].modifiers.clear();
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Array)), "phase4 apply test add array");
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Triangulate)), "phase4 apply test add triangulate");
+    Check(!doc.ApplyModifier(5), "phase4 apply modifier rejects invalid index");
+    Check(doc.ApplyModifier(0), "phase4 apply first modifier");
+    Check(doc.state.objects[0].modifiers.size() == 1 &&
+              doc.state.objects[0].modifiers[0].type == ModifierType::Triangulate,
+          "phase4 apply keeps suffix modifiers");
+    Check(doc.state.objects[0].mesh.VertexCount() == 16, "phase4 apply bakes prefix only");
+    bool quads = true;
+    for (const Face& f : doc.state.objects[0].mesh.faces) {
+      if (f.v.size() != 4) quads = false;
+    }
+    Check(quads, "phase4 apply does not bake later modifiers");
+    Check(doc.UndoLabel() == "Aplicar modificador", "phase4 apply modifier undo label");
+    Check(doc.ApplyModifier(0), "phase4 apply remaining modifier");
+    Check(doc.state.objects[0].modifiers.empty() && doc.state.objects[0].mesh.FaceCount() == 24,
+          "phase4 apply final modifier triangulates");
+    Check(!doc.ApplyModifier(0), "phase4 apply modifier fails on empty stack");
+  }
+  {
+    Document doc;
+    doc.state.objects[0].modifiers.clear();
+    doc.AddModifier(static_cast<int>(ModifierType::Array));
+    doc.AddModifier(static_cast<int>(ModifierType::Smooth));
+    doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+    doc.SelectObject(0);
+    Check(!doc.CopyModifiersToObject(0), "phase4 copy modifiers rejects self");
+    Check(!doc.CopyModifiersToObject(9), "phase4 copy modifiers rejects invalid target");
+    Check(doc.CopyModifiersToObject(1), "phase4 copy modifiers to other object");
+    Check(doc.state.objects[1].modifiers.size() == 2 &&
+              doc.state.objects[1].modifiers[0].type == ModifierType::Array &&
+              doc.state.objects[1].modifiers[1].type == ModifierType::Smooth,
+          "phase4 copied modifier stack matches");
+    Check(doc.UndoLabel() == "Copiar modificadores", "phase4 copy modifiers undo label");
+    Check(doc.Undo() && doc.state.objects[1].modifiers.empty(), "phase4 undo copy modifiers");
+  }
+  {
+    Document doc;
+    doc.state.objects[0].modifiers.clear();
+    doc.AddModifier(static_cast<int>(ModifierType::Bevel));
+    doc.AddModifier(static_cast<int>(ModifierType::Triangulate));
+    Check(doc.SaveModifierPreset("Base chanfrada") == 0, "phase4 save modifier preset");
+    Check(doc.ModifierPresetCount() == 1 && doc.ModifierPresetAt(0).name == "Base chanfrada" &&
+              doc.ModifierPresetAt(0).stack.size() == 2,
+          "phase4 preset stores name and stack");
+    Check(doc.SaveModifierPreset("") == 1 && doc.ModifierPresetAt(1).name == "Preset 2",
+          "phase4 preset auto name");
+    Check(doc.SaveModifierPreset("Base chanfrada") == 0 && doc.ModifierPresetCount() == 2,
+          "phase4 preset same name overwrites");
+    doc.state.objects[0].modifiers.clear();
+    Check(doc.ApplyModifierPreset(0), "phase4 apply modifier preset");
+    Check(doc.state.objects[0].modifiers.size() == 2 &&
+              doc.state.objects[0].modifiers[0].type == ModifierType::Bevel &&
+              doc.state.objects[0].modifiers[1].type == ModifierType::Triangulate,
+          "phase4 preset restores full stack");
+    Check(doc.UndoLabel() == "Aplicar preset", "phase4 apply preset undo label");
+    Check(!doc.ApplyModifierPreset(-1) && !doc.ApplyModifierPreset(99), "phase4 apply preset rejects invalid");
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"modifierPresets\":[") != std::string::npos &&
+              json.find("Base chanfrada") != std::string::npos,
+          "phase4 scene json exposes modifier presets");
+    Check(doc.DeleteModifierPreset(0) && doc.ModifierPresetCount() == 1, "phase4 delete modifier preset");
+    Check(doc.ModifierPresetAt(0).name == "Preset 2", "phase4 delete preset shifts remaining");
+    Check(doc.SaveModifierPreset("") == 1 && doc.ModifierPresetAt(1).name == "Preset 3",
+          "phase4 preset auto name avoids existing names");
+    Check(doc.DeleteModifierPreset(1) && doc.ModifierPresetCount() == 1, "phase4 delete second preset");
+    Check(!doc.DeleteModifierPreset(99), "phase4 delete preset rejects invalid");
+    Check(doc.ModifierPresetAt(99).stack.empty(), "phase4 preset at invalid index is empty");
+  }
+
+  // Project v5 roundtrip with high modifier types and presets.
+  {
+    Document doc;
+    doc.name = "Projeto Fase 4";
+    doc.state.objects[0].modifiers.clear();
+    doc.state.objects[0].modifiers.push_back({ModifierType::Screw, true, {2.0f, 12.0f, 360.0f, 0.25f}});
+    doc.state.objects[0].modifiers.push_back({ModifierType::Decimate, false, {1.0f, 0.4f, 10.0f, 0.0f}});
+    doc.SaveModifierPreset("Industrial");
+    const std::string path = "/tmp/opencode/caligo_phase4_roundtrip.caligo";
+    Check(doc.SaveProject(path), "phase4 save project v5");
+    Document loaded;
+    Check(loaded.LoadProject(path), "phase4 load project v5");
+    Check(loaded.name == "Projeto Fase 4", "phase4 project name roundtrip");
+    Check(loaded.state.objects[0].modifiers.size() == 2 &&
+              loaded.state.objects[0].modifiers[0].type == ModifierType::Screw &&
+              Near(loaded.state.objects[0].modifiers[0].params[3], 0.25f) &&
+              loaded.state.objects[0].modifiers[1].type == ModifierType::Decimate &&
+              !loaded.state.objects[0].modifiers[1].enabled,
+          "phase4 high modifier types roundtrip");
+    Check(loaded.ModifierPresetCount() == 1 && loaded.ModifierPresetAt(0).name == "Industrial" &&
+              loaded.ModifierPresetAt(0).stack.size() == 2 &&
+              loaded.ModifierPresetAt(0).stack[0].type == ModifierType::Screw,
+          "phase4 modifier presets roundtrip");
+  }
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -3066,6 +3615,7 @@ int main() {
   TestPhase2SculptAndHierarchy();
   TestSculptUpdateRegression();
   TestPhase3Modeling();
+  TestPhase4Modifiers();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

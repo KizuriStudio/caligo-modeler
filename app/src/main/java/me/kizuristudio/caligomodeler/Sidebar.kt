@@ -1216,6 +1216,75 @@ private fun ModifierProperties(vm: EditorViewModel) {
             )
         }
     }
+    Spacer(Modifier.height(8.dp))
+    FieldLabel("Copiar pilha para outro objeto")
+    Spacer(Modifier.height(4.dp))
+    val copyTargets = vm.scene.objects.withIndex().filter { it.index != vm.scene.active }
+    if (copyTargets.isEmpty()) {
+        Text(
+            text = "Adicione outro objeto para receber esta pilha.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            copyTargets.forEach { entry ->
+                FlatButton(
+                    text = entry.value.name,
+                    onClick = { vm.copyModifiersToObject(entry.index) },
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 22
+                )
+            }
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        FieldLabel("Presets (${vm.scene.modifierPresets.size})", Modifier.weight(1f))
+        FlatButton(
+            text = "Salvar pilha como preset",
+            onClick = { vm.saveModifierPreset("") },
+            icon = KIconKind.Plus,
+            height = 22
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    if (vm.scene.modifierPresets.isEmpty()) {
+        Text(
+            text = "Nenhum preset salvo. Presets guardam a pilha inteira para reutilizar em outros objetos.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            vm.scene.modifierPresets.forEachIndexed { presetIndex, preset ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = preset.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Kz.Paper,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        kind = KIconKind.Check,
+                        onClick = { vm.applyModifierPreset(presetIndex) },
+                        boxSize = 20,
+                        iconSize = 12,
+                        tint = Kz.Muted,
+                        label = "Aplicar preset ao objeto ativo"
+                    )
+                    IconButton(
+                        kind = KIconKind.Close,
+                        onClick = { vm.deleteModifierPreset(presetIndex) },
+                        boxSize = 20,
+                        iconSize = 11,
+                        tint = Kz.Muted,
+                        label = "Remover preset"
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1314,13 +1383,13 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                 }
             }
             MODIFIER_SUBDIVISION -> {
-                val level = modifier.params[0].toInt().coerceIn(1, 4)
+                val level = modifier.params[0].toInt().coerceIn(0, 4)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     FieldLabel("Nível", Modifier.weight(1f))
-                    for (option in 1..4) {
+                    for (option in 0..4) {
                         FlatButton(
                             text = option.toString(),
                             onClick = { vm.setModifierParam(index, 0, option.toFloat()) },
@@ -1329,6 +1398,12 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                         )
                     }
                 }
+                Spacer(Modifier.height(3.dp))
+                KzCheckbox(
+                    checked = modifier.params[2] > 0.5f,
+                    onCheckedChange = { vm.setModifierParam(index, 2, if (it) 1f else 0f) },
+                    label = "Manter cantos totalmente vinculados"
+                )
             }
             MODIFIER_SOLIDIFY -> {
                 ModifierParamSlider(
@@ -1360,6 +1435,7 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     }
                 }
                 Spacer(Modifier.height(4.dp))
+                val collectionTarget = modifier.params[2].roundToInt()
                 FieldLabel("Objeto alvo")
                 Spacer(Modifier.height(3.dp))
                 val target = modifier.params[1].roundToInt()
@@ -1375,20 +1451,56 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                         targets.forEach { entry ->
                             FlatButton(
                                 text = entry.value.name,
-                                onClick = { vm.setModifierParam(index, 1, entry.index.toFloat()) },
-                                active = target == entry.index,
+                                onClick = {
+                                    vm.setModifierParam(index, 2, -1f)
+                                    vm.setModifierParam(index, 1, entry.index.toFloat())
+                                },
+                                active = collectionTarget < 0 && target == entry.index,
                                 modifier = Modifier.fillMaxWidth(),
                                 height = 22
                             )
                         }
                     }
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = "A diferença subtrai o alvo do objeto ativo; a interseção mantém só o volume em comum.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Kz.Muted
-                    )
                 }
+                Spacer(Modifier.height(4.dp))
+                FieldLabel("Ou coleção inteira")
+                Spacer(Modifier.height(3.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    FlatButton(
+                        text = "Nenhuma (usar objeto alvo)",
+                        onClick = { vm.setModifierParam(index, 2, -1f) },
+                        active = collectionTarget < 0,
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 22
+                    )
+                    vm.scene.collections.forEachIndexed { collectionIndex, collection ->
+                        FlatButton(
+                            text = collection.name,
+                            onClick = { vm.setModifierParam(index, 2, collectionIndex.toFloat()) },
+                            active = collectionTarget == collectionIndex,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                var tolerance by remember(modifier.params[3]) {
+                    mutableFloatStateOf(modifier.params[3].coerceIn(0f, 0.1f))
+                }
+                LabeledSlider(
+                    label = "Tolerância",
+                    value = tolerance,
+                    valueRange = 0f..0.1f,
+                    display = { formatDecimal(it, 4) },
+                    onValueChange = { tolerance = it },
+                    onCommit = { vm.setModifierParam(index, 3, tolerance) }
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "A diferença subtrai o alvo do objeto ativo; a interseção mantém só o volume em comum.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted
+                )
             }
             MODIFIER_BEVEL -> {
                 var width by remember(modifier.params[0]) {
@@ -1416,22 +1528,18 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                 }
             }
             MODIFIER_SIMPLE_DEFORM -> {
-                val mode = modifier.params[0].roundToInt().coerceIn(0, 1)
+                val mode = modifier.params[0].roundToInt().coerceIn(0, 3)
+                val modeNames = listOf("Torção", "Afunilar", "Dobrar", "Esticar")
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FlatButton(
-                        text = "Torção",
-                        onClick = { vm.setModifierParam(index, 0, 0f) },
-                        active = mode == 0,
-                        modifier = Modifier.weight(1f),
-                        height = 22
-                    )
-                    FlatButton(
-                        text = "Afunilar",
-                        onClick = { vm.setModifierParam(index, 0, 1f) },
-                        active = mode == 1,
-                        modifier = Modifier.weight(1f),
-                        height = 22
-                    )
+                    modeNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, value.toFloat()) },
+                            active = mode == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
                 }
                 Spacer(Modifier.height(4.dp))
                 val axis = modifier.params[1].roundToInt().coerceIn(0, 2)
@@ -1448,12 +1556,12 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                 }
                 Spacer(Modifier.height(4.dp))
                 var factor by remember(modifier.params[2], mode) { mutableFloatStateOf(modifier.params[2]) }
-                val range = if (mode == 0) -720f..720f else -1f..1f
+                val range = if (mode == 0 || mode == 2) -720f..720f else -1f..1f
                 LabeledSlider(
-                    label = if (mode == 0) "Ângulo" else "Fator",
+                    label = if (mode == 0 || mode == 2) "Ângulo" else "Fator",
                     value = factor.coerceIn(range.start, range.endInclusive),
                     valueRange = range,
-                    display = { if (mode == 0) formatDecimal(it, 0) + "°" else formatSigned(it, 2) },
+                    display = { if (mode == 0 || mode == 2) formatDecimal(it, 0) + "°" else formatSigned(it, 2) },
                     onValueChange = { factor = it },
                     onCommit = { vm.setModifierParam(index, 2, factor) }
                 )
@@ -1479,6 +1587,20 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     valueRange = 0f..1f,
                     onCommit = { vm.setModifierParam(index, 1, it) }
                 )
+                Spacer(Modifier.height(4.dp))
+                val axis = modifier.params[2].roundToInt().coerceIn(0, 3)
+                val axisNames = listOf("Todas", "X", "Y", "Z")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    axisNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 2, value.toFloat()) },
+                            active = axis == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
             }
             MODIFIER_DISPLACE -> {
                 ModifierParamSlider(
@@ -1501,6 +1623,34 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                         )
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                val coords = modifier.params[2].roundToInt().coerceIn(0, 2)
+                val coordsNames = listOf("Objeto", "UV", "Global")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    coordsNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 2, value.toFloat()) },
+                            active = coords == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                val texture = modifier.params[3].roundToInt().coerceIn(0, 2)
+                val textureNames = listOf("Ruído", "Voronoi", "Imagem")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    textureNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 3, value.toFloat()) },
+                            active = texture == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
             }
             MODIFIER_WELD -> {
                 var distance by remember(modifier.params[0]) {
@@ -1514,17 +1664,31 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     onValueChange = { distance = it },
                     onCommit = { vm.setModifierParam(index, 0, distance) }
                 )
+                Spacer(Modifier.height(4.dp))
+                val weldMode = modifier.params[1].roundToInt().coerceIn(0, 1)
+                val weldNames = listOf("Manter primeiro", "Centro do grupo")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    weldNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 1, value.toFloat()) },
+                            active = weldMode == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
             }
             MODIFIER_SMOOTH -> {
-                val iterations = modifier.params[0].roundToInt().coerceIn(1, 10)
+                val iterations = modifier.params[0].roundToInt().coerceIn(0, 12)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FieldLabel("Repetições", Modifier.weight(1f))
                     Stepper(
                         valueText = iterations.toString(),
-                        onMinus = { if (iterations > 1) vm.setModifierParam(index, 0, (iterations - 1).toFloat()) },
-                        onPlus = { if (iterations < 10) vm.setModifierParam(index, 0, (iterations + 1).toFloat()) },
-                        canMinus = iterations > 1,
-                        canPlus = iterations < 10
+                        onMinus = { if (iterations > 0) vm.setModifierParam(index, 0, (iterations - 1).toFloat()) },
+                        onPlus = { if (iterations < 12) vm.setModifierParam(index, 0, (iterations + 1).toFloat()) },
+                        canMinus = iterations > 0,
+                        canPlus = iterations < 12
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -1534,8 +1698,288 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     valueRange = 0.1f..1f,
                     onCommit = { vm.setModifierParam(index, 1, it) }
                 )
+                Spacer(Modifier.height(4.dp))
+                val smoothAxis = modifier.params[2].roundToInt().coerceIn(0, 3)
+                val smoothAxisNames = listOf("Todas", "X", "Y", "Z")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    smoothAxisNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 2, value.toFloat()) },
+                            active = smoothAxis == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+            }
+            MODIFIER_SCREW -> {
+                val axis = modifier.params[0].roundToInt().coerceIn(0, 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (a in 0..2) {
+                        FlatButton(
+                            text = AXIS_NAMES[a + 1],
+                            onClick = { vm.setModifierParam(index, 0, a.toFloat()) },
+                            active = axis == a,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                val steps = modifier.params[1].roundToInt().coerceIn(3, 128)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FieldLabel("Passos", Modifier.weight(1f))
+                    Stepper(
+                        valueText = steps.toString(),
+                        onMinus = { if (steps > 3) vm.setModifierParam(index, 1, (steps - 1).toFloat()) },
+                        onPlus = { if (steps < 128) vm.setModifierParam(index, 1, (steps + 1).toFloat()) },
+                        canMinus = steps > 3,
+                        canPlus = steps < 128
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                ModifierParamSlider(
+                    caption = "Ângulo",
+                    value = modifier.params[2],
+                    valueRange = -720f..720f,
+                    onCommit = { vm.setModifierParam(index, 2, it) }
+                )
+                ModifierParamSlider(
+                    caption = "Passo do parafuso",
+                    value = modifier.params[3],
+                    valueRange = -1f..1f,
+                    onCommit = { vm.setModifierParam(index, 3, it) }
+                )
+            }
+            MODIFIER_WIREFRAME -> {
+                ModifierParamSlider(
+                    caption = "Espessura",
+                    value = modifier.params[0],
+                    valueRange = 0.001f..0.3f,
+                    onCommit = { vm.setModifierParam(index, 0, it) }
+                )
+                Spacer(Modifier.height(4.dp))
+                KzCheckbox(
+                    checked = modifier.params[1] > 0.5f,
+                    onCheckedChange = { vm.setModifierParam(index, 1, if (it) 1f else 0f) },
+                    label = "Espessura relativa ao tamanho"
+                )
+            }
+            MODIFIER_DECIMATE -> {
+                val decimateMode = modifier.params[0].roundToInt().coerceIn(0, 1)
+                val decimateNames = listOf("Colapso", "Planar")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    decimateNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, value.toFloat()) },
+                            active = decimateMode == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                ModifierParamSlider(
+                    caption = "Proporção de vértices",
+                    value = modifier.params[1],
+                    valueRange = 0.05f..1f,
+                    onCommit = { vm.setModifierParam(index, 1, it) }
+                )
+                if (decimateMode == 1) {
+                    Spacer(Modifier.height(4.dp))
+                    ModifierParamSlider(
+                        caption = "Ângulo limite",
+                        value = modifier.params[2],
+                        valueRange = 0f..90f,
+                        onCommit = { vm.setModifierParam(index, 2, it) }
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                var triLimit by remember(modifier.params[3]) { mutableFloatStateOf(modifier.params[3]) }
+                LabeledSlider(
+                    label = "Limite de triângulos (0 = sem limite)",
+                    value = triLimit,
+                    valueRange = 0f..200000f,
+                    display = { formatDecimal(it, 0) },
+                    onValueChange = { triLimit = it },
+                    onCommit = { vm.setModifierParam(index, 3, triLimit) }
+                )
+            }
+            MODIFIER_SHRINKWRAP -> {
+                val wrapMode = modifier.params[0].roundToInt().coerceIn(0, 2)
+                val wrapNames = listOf("Superfície", "Vértice", "Normal")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    wrapNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, value.toFloat()) },
+                            active = wrapMode == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                ModifierParamSlider(
+                    caption = "Deslocamento",
+                    value = modifier.params[1],
+                    valueRange = -0.5f..0.5f,
+                    onCommit = { vm.setModifierParam(index, 1, it) }
+                )
+                Spacer(Modifier.height(4.dp))
+                FieldLabel("Objeto alvo")
+                Spacer(Modifier.height(3.dp))
+                val wrapTargets = vm.scene.objects.withIndex().filter { it.index != vm.scene.active }
+                if (wrapTargets.isEmpty()) {
+                    Text(
+                        text = "Adicione outro objeto para servir de alvo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        wrapTargets.forEach { entry ->
+                            FlatButton(
+                                text = entry.value.name,
+                                onClick = { vm.setModifierParam(index, 2, entry.index.toFloat()) },
+                                active = modifier.params[2].roundToInt() == entry.index,
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 22
+                            )
+                        }
+                    }
+                }
+            }
+            MODIFIER_LATTICE -> {
+                FieldLabel("Objeto gaiola")
+                Spacer(Modifier.height(3.dp))
+                val latticeTargets = vm.scene.objects.withIndex().filter { it.index != vm.scene.active }
+                if (latticeTargets.isEmpty()) {
+                    Text(
+                        text = "Crie uma grade e deforme os pontos para usar como gaiola.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Kz.Muted
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        latticeTargets.forEach { entry ->
+                            FlatButton(
+                                text = entry.value.name,
+                                onClick = { vm.setModifierParam(index, 0, entry.index.toFloat()) },
+                                active = modifier.params[0].roundToInt() == entry.index,
+                                modifier = Modifier.fillMaxWidth(),
+                                height = 22
+                            )
+                        }
+                    }
+                }
+            }
+            MODIFIER_CURVE -> {
+                val curveMode = modifier.params[0].roundToInt().coerceIn(0, 1)
+                val curveNames = listOf("Dobrar", "Esticar")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    curveNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, value.toFloat()) },
+                            active = curveMode == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                val curveAxis = modifier.params[3].roundToInt().coerceIn(0, 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    for (a in 0..2) {
+                        FlatButton(
+                            text = "Eixo ${AXIS_NAMES[a + 1]}",
+                            onClick = { vm.setModifierParam(index, 3, a.toFloat()) },
+                            active = curveAxis == a,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                ModifierParamSlider(
+                    caption = "Uso do caminho",
+                    value = modifier.params[2],
+                    valueRange = 0.1f..2f,
+                    onCommit = { vm.setModifierParam(index, 2, it) }
+                )
+                Spacer(Modifier.height(4.dp))
+                FieldLabel("Objeto caminho (usa a ordem dos vértices)")
+                Spacer(Modifier.height(3.dp))
+                val curveTargets = vm.scene.objects.withIndex().filter { it.index != vm.scene.active }
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    curveTargets.forEach { entry ->
+                        FlatButton(
+                            text = entry.value.name,
+                            onClick = { vm.setModifierParam(index, 1, entry.index.toFloat()) },
+                            active = modifier.params[1].roundToInt() == entry.index,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 22
+                        )
+                    }
+                }
+            }
+            MODIFIER_SKIN -> {
+                ModifierParamSlider(
+                    caption = "Raio",
+                    value = modifier.params[0],
+                    valueRange = 0.005f..0.5f,
+                    onCommit = { vm.setModifierParam(index, 0, it) }
+                )
+                Spacer(Modifier.height(4.dp))
+                val skinSmooth = modifier.params[1].roundToInt().coerceIn(0, 4)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FieldLabel("Suavizar", Modifier.weight(1f))
+                    Stepper(
+                        valueText = skinSmooth.toString(),
+                        onMinus = { if (skinSmooth > 0) vm.setModifierParam(index, 1, (skinSmooth - 1).toFloat()) },
+                        onPlus = { if (skinSmooth < 4) vm.setModifierParam(index, 1, (skinSmooth + 1).toFloat()) },
+                        canMinus = skinSmooth > 0,
+                        canPlus = skinSmooth < 4
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Cria volume ao redor das arestas. Vértices isolados e pontas ganham tampas.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted
+                )
+            }
+            MODIFIER_MULTIRES -> {
+                val level = modifier.params[0].roundToInt().coerceIn(1, 4)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FieldLabel("Nível", Modifier.weight(1f))
+                    Stepper(
+                        valueText = level.toString(),
+                        onMinus = { if (level > 1) vm.setModifierParam(index, 0, (level - 1).toFloat()) },
+                        onPlus = { if (level < 4) vm.setModifierParam(index, 0, (level + 1).toFloat()) },
+                        canMinus = level > 1,
+                        canPlus = level < 4
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Subdivide para escultura. O detalhe é editado no modo Esculpir com multirresolução.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted
+                )
             }
         }
+        Spacer(Modifier.height(5.dp))
+        FlatButton(
+            text = "Aplicar este modificador",
+            onClick = { vm.applyModifier(index) },
+            icon = KIconKind.Check,
+            modifier = Modifier.fillMaxWidth(),
+            height = 22
+        )
     }
 }
 

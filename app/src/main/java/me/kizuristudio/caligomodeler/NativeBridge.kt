@@ -153,6 +153,11 @@ object NativeBridge {
     external fun removeModifier(handle: Long, index: Int): Boolean
     external fun setModifierParam(handle: Long, index: Int, param: Int, value: Float): Boolean
     external fun setModifierEnabled(handle: Long, index: Int, enabled: Boolean): Boolean
+    external fun applyModifier(handle: Long, index: Int): Boolean
+    external fun copyModifiersToObject(handle: Long, target: Int): Boolean
+    external fun saveModifierPreset(handle: Long, name: String): Int
+    external fun applyModifierPreset(handle: Long, index: Int): Boolean
+    external fun deleteModifierPreset(handle: Long, index: Int): Boolean
 
     external fun getSceneJson(handle: Long): String
     external fun getObjectMatrices(handle: Long): FloatArray?

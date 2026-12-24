@@ -1584,6 +1584,14 @@ private fun MenuBar(
                 MenuAction("Adicionar Deslocar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_DISPLACE) })
                 MenuAction("Adicionar Fundir", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_WELD) })
                 MenuAction("Adicionar Suavizar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SMOOTH) })
+                MenuAction("Adicionar Parafuso", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SCREW) })
+                MenuAction("Adicionar Arame", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_WIREFRAME) })
+                MenuAction("Adicionar Decimar", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_DECIMATE) })
+                MenuAction("Adicionar Encolher no alvo", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SHRINKWRAP) })
+                MenuAction("Adicionar Gaiola", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_LATTICE) })
+                MenuAction("Adicionar Curva", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_CURVE) })
+                MenuAction("Adicionar Pele", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SKIN) })
+                MenuAction("Adicionar Multirresolução", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MULTIRES) })
             }
         }
 

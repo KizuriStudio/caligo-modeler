@@ -22,13 +22,30 @@ enum class ModifierType : int {
   Cast = 8,
   Displace = 9,
   Weld = 10,
-  Smooth = 11
+  Smooth = 11,
+  Screw = 12,
+  Wireframe = 13,
+  Decimate = 14,
+  Shrinkwrap = 15,
+  Lattice = 16,
+  Curve = 17,
+  Skin = 18,
+  Multires = 19
 };
+
+// Highest numeric value accepted when loading modifier types from files.
+inline constexpr int kMaxModifierType = 19;
 
 struct Modifier {
   ModifierType type = ModifierType::Mirror;
   bool enabled = true;
   std::array<float, 4> params{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+// A named, reusable modifier stack kept outside the undoable scene state.
+struct ModifierPreset {
+  std::string name;
+  std::vector<Modifier> stack;
 };
 
 struct Material {
@@ -169,8 +186,24 @@ Mesh SolidifyMesh(const Mesh& mesh, float thickness);
 Mesh TriangulateMesh(const Mesh& mesh);
 Mesh MirrorMesh(const Mesh& mesh, int axisMask, bool clip = false);
 Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation);
+Mesh BooleanMeshTol(const Mesh& a, const Mesh& b, int operation, float tolerance);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
+// Same as CatmullClark, but edge crease attributes sharpen the surface and
+// keepCorners leaves fully creased vertices in their original position.
+Mesh CatmullClarkCreased(const Mesh& mesh, int levels, bool keepCorners);
+// Phase 4 modifiers.
+Mesh ScrewMesh(const Mesh& input, int axis, int steps, float angleDeg, float screwOffset, bool mergeEnds);
+Mesh WireframeMesh(const Mesh& input, float thickness, bool relative);
+Mesh DecimateMesh(const Mesh& input, int mode, float ratio, float angleDeg, float maxTriangles);
+Mesh ShrinkwrapMesh(const Mesh& input, const Mesh& target, int mode, float offset);
+Mesh LatticeMesh(const Mesh& input, const Mesh& lattice);
+Mesh CurveModifierMesh(const Mesh& input, const Mesh& path, int mode, float factor, int axis);
+Mesh SkinMesh(const Mesh& input, float radius, int smoothIterations);
+Mesh BendOrStretchMesh(const Mesh& input, int mode, int axis, float amount);
+// Welds vertices within tolerance. mode 0 keeps the first vertex of each
+// cluster, mode 1 moves them to the cluster centroid.
+void WeldVerticesMode(Mesh& mesh, float tolerance, int mode);
 Camera DefaultSceneCamera();
 
 struct EvalCacheEntry {
@@ -191,6 +224,7 @@ class Document {
   std::string name = "Sem t\u00edtulo";
   std::vector<UndoEntry> undoStack;
   std::vector<UndoEntry> redoStack;
+  std::vector<ModifierPreset> modifierPresets;
   TransformSession session;
   bool snapEnabled = false;
   bool proportionalEditing = false;
@@ -283,8 +317,15 @@ class Document {
   bool RemoveModifier(int index);
   bool MoveModifier(int index, int delta);
   bool ApplyModifiers();
+  bool ApplyModifier(int index);
   bool SetModifierParam(int index, int param, float value);
   bool SetModifierEnabled(int index, bool enabled);
+  bool CopyModifiersToObject(int targetIndex);
+  int SaveModifierPreset(const std::string& name);
+  bool ApplyModifierPreset(int index);
+  bool DeleteModifierPreset(int index);
+  int ModifierPresetCount() const { return static_cast<int>(modifierPresets.size()); }
+  const ModifierPreset& ModifierPresetAt(int index) const;
 
   // Hierarchy, collections and materials.
   bool SetObjectParent(int childIndex, int parentIndex);

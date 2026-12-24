@@ -640,6 +640,33 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setMo
   return Get(handle)->SetModifierEnabled(index, enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_applyModifier(JNIEnv*, jobject, jlong handle,
+                                                                                         jint index) {
+  return Get(handle)->ApplyModifier(index) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_copyModifiersToObject(JNIEnv*, jobject,
+                                                                                                 jlong handle,
+                                                                                                 jint target) {
+  return Get(handle)->CopyModifiersToObject(target) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_saveModifierPreset(JNIEnv* env, jobject,
+                                                                                          jlong handle, jstring name) {
+  return Get(handle)->SaveModifierPreset(ToStd(env, name));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_applyModifierPreset(JNIEnv*, jobject,
+                                                                                              jlong handle, jint index) {
+  return Get(handle)->ApplyModifierPreset(index) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_deleteModifierPreset(JNIEnv*, jobject,
+                                                                                                jlong handle,
+                                                                                                jint index) {
+  return Get(handle)->DeleteModifierPreset(index) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addLight(JNIEnv*, jobject, jlong handle,
                                                                                  jint type) {
   return Get(handle)->AddLight(static_cast<int>(type));

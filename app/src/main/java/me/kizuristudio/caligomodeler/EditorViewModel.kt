@@ -2331,6 +2331,53 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun applyModifier(index: Int) {
+        if (NativeBridge.applyModifier(handle, index)) {
+            refresh()
+            showMessage("Modificador aplicado")
+        } else {
+            showMessage("Não foi possível aplicar o modificador")
+        }
+    }
+
+    fun copyModifiersToObject(target: Int) {
+        if (NativeBridge.copyModifiersToObject(handle, target)) {
+            refresh()
+            showMessage("Pilha de modificadores copiada")
+        } else {
+            showMessage("Selecione o objeto de origem primeiro")
+        }
+    }
+
+    fun saveModifierPreset(name: String) {
+        val index = NativeBridge.saveModifierPreset(handle, name)
+        if (index >= 0) {
+            refresh()
+            val savedName = scene.modifierPresets.getOrNull(index)?.name ?: name
+            showMessage("Preset salvo: $savedName")
+        } else {
+            showMessage("Selecione um objeto primeiro")
+        }
+    }
+
+    fun applyModifierPreset(index: Int) {
+        if (NativeBridge.applyModifierPreset(handle, index)) {
+            refresh()
+            showMessage("Preset aplicado ao objeto ativo")
+        } else {
+            showMessage("Selecione um objeto primeiro")
+        }
+    }
+
+    fun deleteModifierPreset(index: Int) {
+        if (NativeBridge.deleteModifierPreset(handle, index)) {
+            refresh()
+            showMessage("Preset removido")
+        } else {
+            showMessage("Não foi possível remover o preset")
+        }
+    }
+
     // ---- Document and files ------------------------------------------------
 
     fun newDocument() {

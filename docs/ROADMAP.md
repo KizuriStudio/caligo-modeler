@@ -17,13 +17,13 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.5.0-dev, código 20)
+## Estado atual (base 1.6.0-dev, código 21)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 838 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 980 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
-- Projetos salvos em arquivo próprio v4 com migração automática de arquivos v1 a v3, autosave protegido, desfazer e refazer com vários passos.
+- Projetos salvos em arquivo próprio v5 com presets de modificadores e leitura de arquivos v1 a v4, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
 - Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar, topologia dinâmica, multirresolução, anel do pincel, desfazer por pincelada guardando só os vértices alterados, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
@@ -34,7 +34,7 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 - Operações de malha: extrudar, extrudar individual, extrudar ao longo, inserir face, inserir região, inserir com profundidade, bisel com perfil, porcentagem e ângulo limite, girar perfil em eixo padrão ou personalizado, criar ponte entre faces e entre loops, Grid Fill, faca interativa, Knife Project, cortar com linha e por plano com preenchimento e escolha de lado, subdividir, loop cut com múltiplos cortes, loop na seleção, deslizar aresta ou vértice, transformar vértices (esfera, cisalhamento, achatamento, aleatorizar e suavizar), rasgar, dividir seleção, dividir por aresta, soldar, fundir por distância, remover degeneradas, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, inverter e recalcular normais.
 - Precisão de transformação e seleção: Cursor 3D como pivô e alvo de snap, pivôs alternativos, snap magnético em vértice, aresta, face, ponto médio, incremento e rotação, trava de eixo X, Y e Z no arraste, espelho de transformação, seleção por similaridade, contorno, não manifold, por lados e caminho mais curto, e ajuste dos últimos parâmetros da operação recente.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
-- Modificadores: Espelho, Array, Subdivisão Catmull-Clark, Solidificar, Triangular, Bisel, Booleano (união, diferença, interseção), Deformar simples (torção e afunilamento), Moldar em forma (esfera, cilindro, cubo), Deslocar, Fundir e Suavizar.
+- Modificadores: Espelho, Array, Subdivisão Catmull-Clark com creases, Solidificar, Triangular, Bisel, Booleano (união, diferença, interseção, objeto ou coleção, com tolerância), Deformar simples (torção, afunilamento, dobrar e esticar), Moldar em forma (esfera, cilindro com eixo e cubo), Deslocar (normais ou eixo, ruído, Voronoi ou cor de vértice, coordenadas de objeto, UV ou globais), Fundir (primeiro ou centro do grupo), Suavizar (todas as direções ou por eixo), Parafuso, Arame, Decimar, Encolher no alvo, Gaiola, Curva, Pele e Multirresolução, com aplicação individual, cópia da pilha e presets.
 - Cena com luzes de ponto, sol e spotlight, câmera da cena, até 8 luzes dinâmicas e exportação de PNG limpo em 1x, 2x e 4K.
 - Importação de OBJ, STL, GLB e GLTF e exportação de OBJ, STL e GLB.
 - Manual integrado com capítulos para iniciantes.
@@ -73,7 +73,7 @@ Sem esta base, escultura, UV, texturas e animação ficam limitadas. É a fase m
 - Formato de projeto versionado com migração automática de arquivos antigos.
 - Testes de regressão para formato de arquivo, JNI e renderização.
 
-Status: base implementada na versão 1.3.0-dev (código 18), ampliada na 1.4.0-dev (código 19) e mantida na 1.5.0-dev (código 20), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4, migração v1 a v3 e escultura com patches esparsos.
+Status: base implementada na versão 1.3.0-dev (código 18), ampliada na 1.4.0-dev (código 19) e mantida na 1.5.0-dev (código 20), com testes de regressão no host para camadas de atributos, materiais, grupos, marcas de aresta, hierarquia, coleções, cache, orçamento de memória, projeto v4 e v5, migração v1 a v3 e escultura com patches esparsos.
 
 ### Fase 2: Escultura digital
 
@@ -125,7 +125,7 @@ Critério de aceite: modelar uma peça mecânica detalhada com painéis, parafus
 
 ### Fase 4: Modificadores de produção
 
-Status: próxima fase ao retomar o projeto, ainda não iniciada. O Caligo Modeler está em pausa desde 2026-12-24 para o usuário explorar uma ideia de outro aplicativo mobile.
+Status: implementada em grande parte na versão 1.6.0-dev (código 21), com Simple Deform completo (torção, afunilamento, dobrar e esticar), Screw, Wireframe, Decimate por colapso e planar com limite de triângulos, Shrinkwrap (superfície, vértice mais próximo e normal), Lattice, Curve, Displace com ruído, Voronoi e cor de vértice em coordenadas de objeto, UV ou globais, Cast com eixo do cilindro, Smooth por eixo, Weld com modo, Skin, Subdivision com creases e cantos mantidos, Multiresolução por subdivisão, Booleano com coleção, tolerância e faces coplanares, aplicação individual da pilha, cópia entre objetos e presets no projeto v5, com testes de regressão no host. Ficaram para a próxima leva o Remesh como modificador (voxels, blocos e suavização; a remalhagem por voxels já está no modo Esculpir), os níveis separados de visualização e renderização na Subdivisão e um resolvedor booleano exato por aritmética racional.
 
 - Simple Deform completo com Twist, Bend, Taper e Stretch em qualquer eixo.
 - Screw para perfis torneados.

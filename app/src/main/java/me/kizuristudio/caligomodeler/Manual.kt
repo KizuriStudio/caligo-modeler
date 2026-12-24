@@ -235,30 +235,41 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
     ),
     ManualChapter(
         title = "Modificadores",
-        summary = "Pilha não destrutiva, reordenação e aplicação.",
+        summary = "Pilha não destrutiva, reordenação, presets, cópia entre objetos e modificadores de produção.",
         blocks = listOf(
             paragraph(
-                "Os modificadores ficam na aba Modificadores do painel e alteram o resultado sem apagar a malha original. Você pode ativar, desativar, reordenar e remover até decidir aplicar."
+                "Os modificadores ficam na aba Modificadores do painel e alteram o resultado sem apagar a malha original. Você pode ativar, desativar, reordenar, copiar, salvar como preset e aplicar um a um ou todos de uma vez."
             ),
             bullets(
                 "Espelho: reflete o objeto em um dos eixos, com opção de cortar no plano para não duplicar a parte central.",
                 "Array: repete o objeto em linha ao longo de um eixo, com quantidade e deslocamento.",
-                "Subdivisão: suaviza a malha com Catmull-Clark em níveis de 1 a 4.",
+                "Subdivisão: suaviza com Catmull-Clark em níveis de 0 a 4, respeitando marcas de crease das arestas e com opção de manter cantos totalmente vinculados na posição original.",
                 "Solidificar: dá espessura à superfície do objeto.",
                 "Triangular: transforma as faces em triângulos para exportação ou acabamento.",
-                "Bisel: chanfra as arestas do objeto inteiro com largura e segmentos.",
-                "Booleano: combina o objeto ativo com outro objeto da cena por união, diferença ou interseção, respeitando a transformação do alvo.",
-                "Deformar simples: torce ou afunila o objeto ao redor de X, Y ou Z, com ângulo ou fator ajustável.",
-                "Moldar em forma: puxa os vértices em direção a uma esfera, cilindro ou cubo, com intensidade de 0 a 1.",
-                "Deslocar: move os vértices ao longo das normais ou de um eixo fixo, com força positiva ou negativa.",
-                "Fundir: junta vértices do objeto que estejam mais próximos que a distância informada.",
-                "Suavizar: relaxa os vértices do objeto repetidas vezes, arredondando quinas e detalhes duros."
+                "Bisel: chanfra as arestas com largura e segmentos.",
+                "Booleano: combina com outro objeto ou com toda uma coleção por união, diferença ou interseção, com tolerância de solda ajustável e tratamento de faces coplanares.",
+                "Deformar simples: torce, afunila, dobra ou estica o objeto ao redor de X, Y ou Z, com ângulo ou fator ajustável.",
+                "Moldar em forma: puxa os vértices em direção a uma esfera, cilindro ou cubo, com intensidade de 0 a 1 e eixo do cilindro escolhido.",
+                "Deslocar: move os vértices pelas normais ou por um eixo, amostrando ruído, Voronoi ou a cor dos vértices, com coordenadas de objeto, UV ou globais.",
+                "Fundir: junta vértices próximos dentro da distância informada, mantendo o primeiro ou movendo para o centro do grupo.",
+                "Suavizar: relaxa os vértices repetidas vezes em todas as direções ou só em um eixo.",
+                "Parafuso (Screw): revolve o perfil em torno de um eixo com passos, ângulo e passo de hélice, fundindo as pontas em um giro completo.",
+                "Arame (Wireframe): transforma cada aresta em uma faixa com espessura, em tamanho fixo ou relativo ao objeto.",
+                "Decimar: reduz a malha por colapso de arestas com erro quadrático ou por remoção planar com ângulo limite, com proporção de vértices e limite opcional de triângulos.",
+                "Encolher no alvo (Shrinkwrap): projeta os vértices na superfície de outro objeto pelo ponto mais próximo, pelo vértice mais próximo ou ao longo da normal, com deslocamento.",
+                "Gaiola (Lattice): deforma a malha por interpolação com os pontos de outro objeto tratado como grade de controle.",
+                "Curva: deforma a malha ao longo do caminho de outro objeto, dobrando para o lado ou esticando, usando a ordem dos vértices do caminho.",
+                "Pele (Skin): gera volume ao redor das arestas com raio ajustável, fechando pontas e vértices isolados com tampas.",
+                "Multirresolução: subdivide a malha em níveis de 1 a 4 para preparar a escultura. Para esculpir guardando os níveis intermediários, use o painel Escultura."
             ),
             paragraph(
-                "Na pilha, as setas mudam a ordem em que os modificadores são calculados, o quadrado liga e desliga cada um e Aplicar todos grava o resultado na malha de uma vez."
+                "Na pilha, as setas mudam a ordem em que os modificadores são calculados, o quadrado liga e desliga cada um, Aplicar este modificador grava na malha o resultado até aquele ponto da pilha e Aplicar todos grava de uma vez."
+            ),
+            paragraph(
+                "Você pode copiar a pilha inteira do objeto ativo para outro objeto da cena e salvar pilhas como presets, que ficam guardados no projeto, podem ser aplicados a qualquer objeto e removidos quando não forem mais úteis. Ao salvar sem nome, o preset recebe um nome automático; salvar com o nome de um preset existente substitui a pilha guardada."
             ),
             note(
-                "Se um Booleano ficar sem efeito, escolha o objeto alvo no painel do modificador. Se o alvo for apagado, o modificador é desligado automaticamente."
+                "Se um Booleano ficar sem efeito, escolha o objeto alvo ou a coleção no painel do modificador. Se o alvo for apagado, o modificador é desligado automaticamente."
             )
         )
     ),
@@ -350,7 +361,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "GLB e GLTF importados trazem os materiais e as texturas de cor base para os slots do objeto. Use Gerar UV em caixa para criar coordenadas de textura simples quando a malha ainda não tem UV; a textura passa a aparecer no viewport e nas exportações que suportam material."
             ),
             note(
-                "Cada slot tem sua própria textura de cor base. Cores por canto de face e UVs ficam guardados no projeto v4 e sobrevivem a operações que preservam os atributos da malha."
+                "Cada slot tem sua própria textura de cor base. Cores por canto de face e UVs ficam guardados no projeto e sobrevivem a operações que preservam os atributos da malha."
             )
         )
     ),

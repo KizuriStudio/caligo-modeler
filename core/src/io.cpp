@@ -18,7 +18,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 4;
+constexpr uint32_t kProjectVersion = 5;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -423,6 +423,20 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     WritePod(out, byteCount);
     if (byteCount > 0) out.write(reinterpret_cast<const char*>(image.bytes.data()), byteCount);
   }
+  const uint32_t presetCount = static_cast<uint32_t>(doc.modifierPresets.size());
+  WritePod(out, presetCount);
+  for (const ModifierPreset& preset : doc.modifierPresets) {
+    WriteString(out, preset.name);
+    const uint32_t stackSize = static_cast<uint32_t>(preset.stack.size());
+    WritePod(out, stackSize);
+    for (const Modifier& modifier : preset.stack) {
+      const uint32_t type = static_cast<uint32_t>(modifier.type);
+      WritePod(out, type);
+      const uint8_t enabled = modifier.enabled ? 1 : 0;
+      WritePod(out, enabled);
+      for (float p : modifier.params) WritePod(out, p);
+    }
+  }
   return static_cast<bool>(out);
 }
 
@@ -469,7 +483,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       uint32_t type = 0;
       uint8_t enabled = 1;
       if (!ReadPod(in, type) || !ReadPod(in, enabled)) return false;
-      if (type > 4) return false;
+      if (type > kMaxModifierType) return false;
       modifier.type = static_cast<ModifierType>(type);
       modifier.enabled = enabled != 0;
       for (float& p : modifier.params) {
@@ -678,7 +692,32 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
         }
       }
     }
-  } else if (st.collections.empty()) {
+  }
+  doc.modifierPresets.clear();
+  if (version >= 5) {
+    uint32_t presetCount = 0;
+    if (!ReadPod(in, presetCount) || presetCount > 128) return false;
+    for (uint32_t pi = 0; pi < presetCount; ++pi) {
+      ModifierPreset preset;
+      if (!ReadString(in, preset.name)) return false;
+      uint32_t stackSize = 0;
+      if (!ReadPod(in, stackSize) || stackSize > 64) return false;
+      preset.stack.resize(stackSize);
+      for (Modifier& modifier : preset.stack) {
+        uint32_t type = 0;
+        uint8_t enabled = 1;
+        if (!ReadPod(in, type) || !ReadPod(in, enabled)) return false;
+        if (type > kMaxModifierType) return false;
+        modifier.type = static_cast<ModifierType>(type);
+        modifier.enabled = enabled != 0;
+        for (float& p : modifier.params) {
+          if (!ReadPod(in, p)) return false;
+        }
+      }
+      doc.modifierPresets.push_back(std::move(preset));
+    }
+  }
+  if (version < 4 && st.collections.empty()) {
     st.collections.push_back(Collection{});
   }
   if (mode > 3) mode = 3;

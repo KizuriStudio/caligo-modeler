@@ -299,6 +299,7 @@ void Document::NewDocument() {
   state.activeLight = -1;
   state.sceneCamera = DefaultSceneCamera();
   name = "Sem t\u00edtulo";
+  modifierPresets.clear();
   undoStack.clear();
   redoStack.clear();
   session = TransformSession{};
@@ -1375,7 +1376,7 @@ void Document::SetActiveTransform(const Vec3& position, const Vec3& rotationDeg,
 
 bool Document::AddModifier(int type) {
   Object* obj = ActiveObject();
-  if (!obj) return false;
+  if (!obj || type < 0 || type > kMaxModifierType) return false;
   const DocumentState before = state;
   Modifier modifier;
   modifier.type = static_cast<ModifierType>(type);
@@ -1386,12 +1387,21 @@ bool Document::AddModifier(int type) {
   else if (modifier.type == ModifierType::Triangulate) modifier.params = {0.0f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Bevel) modifier.params = {0.05f, 1.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::SimpleDeform) modifier.params = {0.0f, 1.0f, 90.0f, 0.0f};
-  else if (modifier.type == ModifierType::Cast) modifier.params = {0.0f, 1.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Cast) modifier.params = {0.0f, 0.5f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Displace) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Weld) modifier.params = {0.01f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Smooth) modifier.params = {2.0f, 0.5f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Subdivision) modifier.params = {1.0f, 1.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Screw) modifier.params = {1.0f, 24.0f, 360.0f, 0.0f};
+  else if (modifier.type == ModifierType::Wireframe) modifier.params = {0.05f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Decimate) modifier.params = {0.0f, 0.5f, 5.0f, 0.0f};
+  else if (modifier.type == ModifierType::Shrinkwrap) modifier.params = {0.0f, 0.0f, -1.0f, 0.0f};
+  else if (modifier.type == ModifierType::Lattice) modifier.params = {-1.0f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Curve) modifier.params = {0.0f, -1.0f, 1.0f, 0.0f};
+  else if (modifier.type == ModifierType::Skin) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Multires) modifier.params = {1.0f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Boolean) {
-    modifier.params = {0.0f, -1.0f, 0.0f, 0.0f};
+    modifier.params = {0.0f, -1.0f, -1.0f, 0.0001f};
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
       if (i != state.active) {
         modifier.params[1] = static_cast<float>(i);
@@ -1437,58 +1447,213 @@ bool Document::ApplyModifiers() {
   return CommitOp(before, "Aplicar modificadores", true);
 }
 
+bool Document::ApplyModifier(int index) {
+  Object* obj = ActiveObject();
+  if (!obj || index < 0 || index >= static_cast<int>(obj->modifiers.size())) return false;
+  const DocumentState before = state;
+  const int count = static_cast<int>(obj->modifiers.size());
+  std::vector<Modifier> remaining;
+  remaining.reserve(static_cast<size_t>(count - index - 1));
+  for (int i = index + 1; i < count; ++i) remaining.push_back(obj->modifiers[static_cast<size_t>(i)]);
+  Object baked = *obj;
+  baked.modifiers.assign(obj->modifiers.begin(), obj->modifiers.begin() + index + 1);
+  obj->mesh = EvaluateObject(baked, &state.objects);
+  obj->modifiers = std::move(remaining);
+  state.sel.Resize(obj->mesh);
+  state.sel.Clear();
+  return CommitOp(before, "Aplicar modificador", true);
+}
+
+bool Document::CopyModifiersToObject(int targetIndex) {
+  Object* src = ActiveObject();
+  if (!src) return false;
+  if (targetIndex < 0 || targetIndex >= static_cast<int>(state.objects.size()) || targetIndex == state.active) {
+    return false;
+  }
+  Object* dst = &state.objects[static_cast<size_t>(targetIndex)];
+  const DocumentState before = state;
+  dst->modifiers = src->modifiers;
+  return CommitOp(before, "Copiar modificadores", true);
+}
+
+int Document::SaveModifierPreset(const std::string& name) {
+  Object* obj = ActiveObject();
+  if (!obj) return -1;
+  std::string finalName = name;
+  if (finalName.empty()) {
+    int suffix = static_cast<int>(modifierPresets.size()) + 1;
+    while (true) {
+      char buffer[32];
+      std::snprintf(buffer, sizeof(buffer), "Preset %d", suffix);
+      finalName = buffer;
+      bool taken = false;
+      for (const ModifierPreset& preset : modifierPresets) {
+        if (preset.name == finalName) {
+          taken = true;
+          break;
+        }
+      }
+      if (!taken) break;
+      ++suffix;
+    }
+  }
+  for (size_t i = 0; i < modifierPresets.size(); ++i) {
+    if (modifierPresets[i].name == finalName) {
+      modifierPresets[i].stack = obj->modifiers;
+      return static_cast<int>(i);
+    }
+  }
+  ModifierPreset preset;
+  preset.name = std::move(finalName);
+  preset.stack = obj->modifiers;
+  modifierPresets.push_back(std::move(preset));
+  return static_cast<int>(modifierPresets.size()) - 1;
+}
+
+bool Document::ApplyModifierPreset(int index) {
+  Object* obj = ActiveObject();
+  if (!obj || index < 0 || index >= static_cast<int>(modifierPresets.size())) return false;
+  const DocumentState before = state;
+  obj->modifiers = modifierPresets[static_cast<size_t>(index)].stack;
+  PushUndo(before, "Aplicar preset");
+  return true;
+}
+
+bool Document::DeleteModifierPreset(int index) {
+  if (index < 0 || index >= static_cast<int>(modifierPresets.size())) return false;
+  modifierPresets.erase(modifierPresets.begin() + index);
+  return true;
+}
+
+const ModifierPreset& Document::ModifierPresetAt(int index) const {
+  static const ModifierPreset empty;
+  if (index < 0 || index >= static_cast<int>(modifierPresets.size())) return empty;
+  return modifierPresets[static_cast<size_t>(index)];
+}
+
 bool Document::SetModifierParam(int index, int param, float value) {
   Object* obj = ActiveObject();
   if (!obj || index < 0 || index >= static_cast<int>(obj->modifiers.size()) || param < 0 || param > 3) return false;
   const DocumentState before = state;
   Modifier& modifier = obj->modifiers[index];
-  if (modifier.type == ModifierType::Mirror) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 7));
-    else if (param == 1) modifier.params[1] = value > 0.5f ? 1.0f : 0.0f;
-    else return false;
-  } else if (modifier.type == ModifierType::Array) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 2, 64));
-    else modifier.params[param] = value;
-  } else if (modifier.type == ModifierType::Subdivision) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 4));
-  } else if (modifier.type == ModifierType::Solidify) {
-    if (param == 0) modifier.params[0] = Clamp(value, -1.0f, 1.0f);
-  } else if (modifier.type == ModifierType::Triangulate) {
-    return false;
-  } else if (modifier.type == ModifierType::Bevel) {
-    if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 0.5f);
-    else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 8));
-    else return false;
-  } else if (modifier.type == ModifierType::SimpleDeform) {
-    if (param == 0) {
-      const int mode = ClampInt(static_cast<int>(value + 0.5f), 0, 1);
-      if (mode != static_cast<int>(modifier.params[0] + 0.5f)) modifier.params[2] = mode == 0 ? 90.0f : 0.2f;
-      modifier.params[0] = static_cast<float>(mode);
-    } else if (param == 1) {
-      modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
-    } else if (param == 2) {
-      const bool twist = static_cast<int>(modifier.params[0] + 0.5f) == 0;
-      modifier.params[2] = twist ? Clamp(value, -720.0f, 720.0f) : Clamp(value, -1.0f, 1.0f);
-    } else return false;
-  } else if (modifier.type == ModifierType::Cast) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
-    else if (param == 1) modifier.params[1] = Clamp(value, 0.0f, 1.0f);
-    else return false;
-  } else if (modifier.type == ModifierType::Displace) {
-    if (param == 0) modifier.params[0] = Clamp(value, -1.0f, 1.0f);
-    else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 3));
-    else return false;
-  } else if (modifier.type == ModifierType::Weld) {
-    if (param == 0) modifier.params[0] = Clamp(value, 0.0005f, 0.5f);
-    else return false;
-  } else if (modifier.type == ModifierType::Smooth) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 10));
-    else if (param == 1) modifier.params[1] = Clamp(value, 0.05f, 1.0f);
-    else return false;
-  } else if (modifier.type == ModifierType::Boolean) {
-    if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
-    else if (param == 1) modifier.params[1] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
-    else return false;
+  switch (modifier.type) {
+    case ModifierType::Mirror:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 7));
+      else if (param == 1) modifier.params[1] = value > 0.5f ? 1.0f : 0.0f;
+      else return false;
+      break;
+    case ModifierType::Array:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 2, 64));
+      else modifier.params[param] = value;
+      break;
+    case ModifierType::Subdivision:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 4));
+      else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 4));
+      else if (param == 2) modifier.params[2] = value > 0.5f ? 1.0f : 0.0f;
+      else return false;
+      break;
+    case ModifierType::Solidify:
+      if (param == 0) modifier.params[0] = Clamp(value, -1.0f, 1.0f);
+      else return false;
+      break;
+    case ModifierType::Triangulate:
+      return false;
+    case ModifierType::Bevel:
+      if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 0.5f);
+      else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 8));
+      else return false;
+      break;
+    case ModifierType::SimpleDeform: {
+      if (param == 0) {
+        const int mode = ClampInt(static_cast<int>(value + 0.5f), 0, 3);
+        const int prev = static_cast<int>(modifier.params[0] + 0.5f);
+        if (mode != prev) modifier.params[2] = mode == 1 ? 0.2f : 90.0f;
+        modifier.params[0] = static_cast<float>(mode);
+      } else if (param == 1) {
+        modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      } else if (param == 2) {
+        const int mode = static_cast<int>(modifier.params[0] + 0.5f);
+        modifier.params[2] = (mode == 0 || mode == 2) ? Clamp(value, -720.0f, 720.0f) : Clamp(value, -1.0f, 1.0f);
+      } else return false;
+      break;
+    }
+    case ModifierType::Cast:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else if (param == 1) modifier.params[1] = Clamp(value, 0.0f, 1.0f);
+      else if (param == 2) modifier.params[2] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 3));
+      else return false;
+      break;
+    case ModifierType::Displace:
+      if (param == 0) modifier.params[0] = Clamp(value, -2.0f, 2.0f);
+      else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 3));
+      else if (param == 2) modifier.params[2] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else if (param == 3) modifier.params[3] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else return false;
+      break;
+    case ModifierType::Weld:
+      if (param == 0) modifier.params[0] = Clamp(value, 0.0005f, 0.5f);
+      else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 1));
+      else return false;
+      break;
+    case ModifierType::Smooth:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 12));
+      else if (param == 1) modifier.params[1] = Clamp(value, 0.05f, 1.0f);
+      else if (param == 2) modifier.params[2] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 3));
+      else return false;
+      break;
+    case ModifierType::Screw:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 3, 128));
+      else if (param == 2) modifier.params[2] = Clamp(value, -720.0f, 720.0f);
+      else if (param == 3) modifier.params[3] = Clamp(value, -2.0f, 2.0f);
+      else return false;
+      break;
+    case ModifierType::Wireframe:
+      if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 1.0f);
+      else if (param == 1) modifier.params[1] = value > 0.5f ? 1.0f : 0.0f;
+      else return false;
+      break;
+    case ModifierType::Decimate:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 1));
+      else if (param == 1) modifier.params[1] = Clamp(value, 0.05f, 1.0f);
+      else if (param == 2) modifier.params[2] = Clamp(value, 0.0f, 90.0f);
+      else if (param == 3) modifier.params[3] = Clamp(value, 0.0f, 1000000.0f);
+      else return false;
+      break;
+    case ModifierType::Shrinkwrap:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else if (param == 1) modifier.params[1] = Clamp(value, -1.0f, 1.0f);
+      else if (param == 2) modifier.params[2] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
+      else return false;
+      break;
+    case ModifierType::Lattice:
+      if (param == 0) modifier.params[0] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
+      else if (param == 1) modifier.params[1] = Clamp(value, 0.0f, 1.0f);
+      else return false;
+      break;
+    case ModifierType::Curve:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 1));
+      else if (param == 1) modifier.params[1] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
+      else if (param == 2) modifier.params[2] = Clamp(value, 0.01f, 10.0f);
+      else if (param == 3) modifier.params[3] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else return false;
+      break;
+    case ModifierType::Skin:
+      if (param == 0) modifier.params[0] = Clamp(value, 0.001f, 2.0f);
+      else if (param == 1) modifier.params[1] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 4));
+      else return false;
+      break;
+    case ModifierType::Multires:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 4));
+      else return false;
+      break;
+    case ModifierType::Boolean:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else if (param == 1) modifier.params[1] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
+      else if (param == 2) modifier.params[2] = value >= 0.0f ? static_cast<float>(static_cast<int>(value + 0.5f)) : -1.0f;
+      else if (param == 3) modifier.params[3] = Clamp(value, 0.0f, 0.1f);
+      else return false;
+      break;
   }
   PushUndo(before, "Modificador");
   return true;
@@ -5584,6 +5749,20 @@ std::string Document::SceneJson() const {
     for (int m = 0; m < static_cast<int>(o.modifiers.size()); ++m) {
       const Modifier& mod = o.modifiers[m];
       if (m > 0) out << ",";
+      out << "{\"type\":" << static_cast<int>(mod.type) << ",\"enabled\":" << (mod.enabled ? "true" : "false")
+          << ",\"params\":[" << FormatFloat(mod.params[0]) << "," << FormatFloat(mod.params[1]) << ","
+          << FormatFloat(mod.params[2]) << "," << FormatFloat(mod.params[3]) << "]}";
+    }
+    out << "]}";
+  }
+  out << "],";
+  out << "\"modifierPresets\":[";
+  for (int p = 0; p < static_cast<int>(modifierPresets.size()); ++p) {
+    if (p > 0) out << ",";
+    out << "{\"name\":\"" << JsonEscape(modifierPresets[static_cast<size_t>(p)].name) << "\",\"stack\":[";
+    for (int m = 0; m < static_cast<int>(modifierPresets[static_cast<size_t>(p)].stack.size()); ++m) {
+      if (m > 0) out << ",";
+      const Modifier& mod = modifierPresets[static_cast<size_t>(p)].stack[static_cast<size_t>(m)];
       out << "{\"type\":" << static_cast<int>(mod.type) << ",\"enabled\":" << (mod.enabled ? "true" : "false")
           << ",\"params\":[" << FormatFloat(mod.params[0]) << "," << FormatFloat(mod.params[1]) << ","
           << FormatFloat(mod.params[2]) << "," << FormatFloat(mod.params[3]) << "]}";

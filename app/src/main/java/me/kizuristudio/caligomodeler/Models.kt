@@ -39,6 +39,14 @@ const val MODIFIER_CAST = 8
 const val MODIFIER_DISPLACE = 9
 const val MODIFIER_WELD = 10
 const val MODIFIER_SMOOTH = 11
+const val MODIFIER_SCREW = 12
+const val MODIFIER_WIREFRAME = 13
+const val MODIFIER_DECIMATE = 14
+const val MODIFIER_SHRINKWRAP = 15
+const val MODIFIER_LATTICE = 16
+const val MODIFIER_CURVE = 17
+const val MODIFIER_SKIN = 18
+const val MODIFIER_MULTIRES = 19
 
 const val PRIMITIVE_BOX = 0
 const val PRIMITIVE_SPHERE = 1
@@ -67,7 +75,7 @@ val SCULPT_BRUSH_NAMES = listOf(
 )
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
-val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar")
+val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar", "Parafuso", "Arame", "Decimar", "Encolher no alvo", "Gaiola", "Curva", "Pele", "Multirresolução")
 val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
 val PIVOT_MODE_NAMES = mapOf(
     0 to "Mediana",
@@ -84,6 +92,11 @@ data class ModifierUi(
     val type: Int,
     val enabled: Boolean,
     val params: FloatArray
+)
+
+data class ModifierPresetUi(
+    val name: String,
+    val stack: List<ModifierUi>
 )
 
 data class MaterialUi(
@@ -175,6 +188,7 @@ data class SceneUi(
     val dims: FloatArray = floatArrayOf(0f, 0f, 0f),
     val revision: Int = 0,
     val objects: List<ObjectUi> = emptyList(),
+    val modifierPresets: List<ModifierPresetUi> = emptyList(),
     val lights: List<LightUi> = emptyList(),
     val activeLight: Int = -1,
     val sceneCamera: SceneCameraUi = SceneCameraUi(),
@@ -463,6 +477,34 @@ fun parseSceneJson(json: String): SceneUi {
             }
         }
         if (collections.isEmpty()) collections.add(CollectionUi())
+        val modifierPresets = ArrayList<ModifierPresetUi>()
+        root.optJSONArray("modifierPresets")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val preset = arr.optJSONObject(i) ?: continue
+                val stackJson = preset.optJSONArray("stack")
+                val stack = ArrayList<ModifierUi>()
+                if (stackJson != null) {
+                    for (m in 0 until stackJson.length()) {
+                        val mod = stackJson.optJSONObject(m) ?: continue
+                        val paramsJson = mod.optJSONArray("params")
+                        val params = FloatArray(4)
+                        if (paramsJson != null) {
+                            for (p in 0 until minOf(4, paramsJson.length())) {
+                                params[p] = paramsJson.optDouble(p, 0.0).toFloat()
+                            }
+                        }
+                        stack.add(
+                            ModifierUi(
+                                type = mod.optInt("type", 0),
+                                enabled = mod.optBoolean("enabled", true),
+                                params = params
+                            )
+                        )
+                    }
+                }
+                modifierPresets.add(ModifierPresetUi(preset.optString("name", "Preset"), stack))
+            }
+        }
         SceneUi(
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
@@ -483,6 +525,7 @@ fun parseSceneJson(json: String): SceneUi {
             dims = dims,
             revision = root.optInt("revision", 0),
             objects = objects,
+            modifierPresets = modifierPresets,
             lights = lights,
             activeLight = root.optInt("activeLight", -1),
             sceneCamera = sceneCamera,
