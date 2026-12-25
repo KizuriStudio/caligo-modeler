@@ -637,7 +637,7 @@ private fun UVProperties(vm: EditorViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         FlatButton(
             text = if (vm.uvEditorVisible) "Fechar editor" else "Abrir editor",
-            onClick = { vm.setUvEditorVisible(!vm.uvEditorVisible) },
+            onClick = { vm.showUvEditor(!vm.uvEditorVisible) },
             active = vm.uvEditorVisible,
             modifier = Modifier.weight(1f),
             height = 24
@@ -647,14 +647,14 @@ private fun UVProperties(vm: EditorViewModel) {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         FlatButton(
             text = "Selecionar faces",
-            onClick = { vm.setUvSelectMode(0) },
+            onClick = { vm.chooseUvSelectMode(0) },
             active = vm.uvSelectMode == 0,
             modifier = Modifier.weight(1f),
             height = 24
         )
         FlatButton(
             text = "Selecionar ilhas",
-            onClick = { vm.setUvSelectMode(1) },
+            onClick = { vm.chooseUvSelectMode(1) },
             active = vm.uvSelectMode == 1,
             modifier = Modifier.weight(1f),
             height = 24

@@ -1136,12 +1136,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     // ---- UV tools (Phase 5) ----
 
-    fun setUvEditorVisible(visible: Boolean) {
+    fun showUvEditor(visible: Boolean) {
         uvEditorVisible = visible
         refreshUvEditor()
     }
 
-    fun setUvSelectMode(mode: Int) {
+    fun chooseUvSelectMode(mode: Int) {
         uvSelectMode = mode.coerceIn(0, 1)
     }
 

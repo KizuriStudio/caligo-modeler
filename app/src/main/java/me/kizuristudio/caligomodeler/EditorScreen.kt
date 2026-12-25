@@ -1865,14 +1865,14 @@ private fun UVEditorPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
             Spacer(Modifier.width(4.dp))
             FlatButton(
                 text = "Faces",
-                onClick = { vm.setUvSelectMode(0) },
+                onClick = { vm.chooseUvSelectMode(0) },
                 active = !island,
                 height = 20
             )
             Spacer(Modifier.width(2.dp))
             FlatButton(
                 text = "Ilhas",
-                onClick = { vm.setUvSelectMode(1) },
+                onClick = { vm.chooseUvSelectMode(1) },
                 active = island,
                 height = 20
             )
@@ -1886,7 +1886,7 @@ private fun UVEditorPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
             )
             IconButton(
                 kind = KIconKind.Close,
-                onClick = { vm.setUvEditorVisible(false) },
+                onClick = { vm.showUvEditor(false) },
                 boxSize = 22,
                 iconSize = 11,
                 label = "Fechar editor de UV"
