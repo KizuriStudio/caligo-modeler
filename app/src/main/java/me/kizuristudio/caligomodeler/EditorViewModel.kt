@@ -1240,7 +1240,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun setViewMode(mode: Int) {
+    fun chooseViewMode(mode: Int) {
         val next = mode.coerceIn(0, 2)
         if (viewMode == next) return
         viewMode = next

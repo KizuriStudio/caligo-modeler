@@ -1475,7 +1475,7 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_mater
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialUpdateNode(
-    JNIEnv*, jobject, jlong handle, jint nodeId, jfloatArray params, jfloatArray colorA, jfloatArray colorB) {
+    JNIEnv* env, jobject, jlong handle, jint nodeId, jfloatArray params, jfloatArray colorA, jfloatArray colorB) {
   Document* doc = Get(handle);
   const caligo::Object* active = doc->ActiveObject();
   if (!active || !params || !colorA || !colorB) return JNI_FALSE;

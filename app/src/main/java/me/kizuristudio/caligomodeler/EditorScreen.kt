@@ -2447,7 +2447,7 @@ private fun ViewModeSwitch(vm: EditorViewModel) {
             HeaderToggle(
                 text = names[mode],
                 active = vm.viewMode == mode,
-                onClick = { vm.setViewMode(mode) }
+                onClick = { vm.chooseViewMode(mode) }
             )
         }
     }
