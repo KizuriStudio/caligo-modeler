@@ -4039,8 +4039,8 @@ void TestUVPhase5() {
     }
 
     // Export layout files.
-    const std::string svgPath = "/tmp/opencode/caligo_uv_test.svg";
-    const std::string pngPath = "/tmp/opencode/caligo_uv_test.png";
+    const std::string svgPath = "/tmp/caligo_modeler_uv_test.svg";
+    const std::string pngPath = "/tmp/caligo_modeler_uv_test.png";
     Check(doc.ExportUVLayoutToFile(svgPath, false, 256, 1.0f, false), "uv: export svg layout");
     Check(doc.ExportUVLayoutToFile(pngPath, true, 256, 1.0f, true), "uv: export png layout");
     std::ifstream svg(svgPath);
@@ -4059,7 +4059,7 @@ void TestUVPhase5() {
 
   // Project round trip keeps UV layers and the new project version loads.
   {
-    const std::string path = "/tmp/opencode/caligo_uv_project.caligo";
+    const std::string path = "/tmp/caligo_modeler_uv_project.caligo";
     {
       Document doc;
       doc.AddPrimitive(0);
