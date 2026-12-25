@@ -17,13 +17,13 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.6.2-dev, código 23)
+## Estado atual (base 1.7.0-dev, código 24)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 1040 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 1125 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
-- Projetos salvos em arquivo próprio v5 com presets de modificadores e leitura de arquivos v1 a v4, autosave protegido, desfazer e refazer com vários passos.
+- Projetos salvos em arquivo próprio v6 com camadas UV, presets de modificadores e leitura de arquivos v1 a v5, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
 - Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar, topologia dinâmica, multirresolução, anel do pincel, desfazer por pincelada guardando só os vértices alterados, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
@@ -34,6 +34,7 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 - Operações de malha: extrudar, extrudar individual, extrudar ao longo, inserir face, inserir região, inserir com profundidade, bisel com perfil, porcentagem e ângulo limite, girar perfil em eixo padrão ou personalizado, criar ponte entre faces e entre loops, Grid Fill, faca interativa, Knife Project, cortar com linha e por plano com preenchimento e escolha de lado, subdividir, loop cut com múltiplos cortes, loop na seleção, deslizar aresta ou vértice, transformar vértices (esfera, cisalhamento, achatamento, aleatorizar e suavizar), rasgar, dividir seleção, dividir por aresta, soldar, fundir por distância, remover degeneradas, mesclar, dissolver, duplicar, apagar, criar face, preencher buracos, poke faces, separar seleção, simetrizar em X, inflar ou encolher, triangular faces, suavizar vértices, solidificar, inverter e recalcular normais.
 - Precisão de transformação e seleção: Cursor 3D como pivô e alvo de snap, pivôs alternativos, snap magnético em vértice, aresta, face, ponto médio, incremento e rotação, trava de eixo X, Y e Z no arraste, espelho de transformação, seleção por similaridade, contorno, não manifold, por lados e caminho mais curto, e ajuste dos últimos parâmetros da operação recente.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
+- UV: camadas múltiplas no projeto v6, costuras visíveis em vermelho no viewport, desdobramento por ângulo, conformal e mínimo esticamento, projeções cubo, cilindro, esfera e da vista, empacotamento com margem e rotação, costurar, soldar, densidade de texel, transformar, alinhar, distribuir, espelhar, editor 2D sobre o viewport com seleção sincronizada, sobreposição e esticamento e exportação de layout SVG e PNG.
 - Modificadores: Espelho, Array, Subdivisão Catmull-Clark com creases e níveis separados de Viewport e Render, Solidificar, Triangular, Bisel, Booleano (união, diferença, interseção, objeto ou coleção, tolerância, faces coplanares e resolvedor exato por aritmética racional em malhas pequenas com caminho tolerante em malhas densas), Deformar simples (torção, afunilamento, dobrar e esticar), Moldar em forma (esfera, cilindro com eixo e cubo), Deslocar (normais ou eixo, ruído, Voronoi ou cor de vértice, coordenadas de objeto, UV ou globais), Fundir (primeiro ou centro do grupo), Suavizar (todas as direções ou por eixo), Parafuso, Arame, Decimar, Encolher no alvo, Gaiola, Curva, Pele, Multirresolução e Remesh (voxels, blocos e suavização), com aplicação individual, cópia da pilha e presets.
 - Cena com luzes de ponto, sol e spotlight, câmera da cena, até 8 luzes dinâmicas e exportação de PNG limpo em 1x, 2x e 4K.
 - Importação de OBJ, STL, GLB e GLTF e exportação de OBJ, STL e GLB.
@@ -44,7 +45,7 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 
 - Divisão explícita de trabalho em threads no núcleo durante escultura e remoção de detalhe na topologia dinâmica.
 - Modificadores mais usados em produção: Screw, Wireframe, Decimate, Remesh, Shrinkwrap, Lattice, Curve, Bend, Skin e Geometry Nodes.
-- UV: camadas, costuras, desdobramento automático e manual, empacotamento, editor de UV.
+- UV: seleção de vértices e arestas dentro do editor 2D, averiguar ilhas detalhado e UV de texto (não há primitiva de texto no app; curvas usam o modificador Curva preservando as UVs da malha).
 - Materiais por face, múltiplos slots, texturas de imagem e procedurais, grafo de shaders, pintura de textura e de vértice.
 - Viewport com modos de sombreamento, transparência, texturas, luz de estúdio e sobreposições configuráveis.
 - Renderização PBR com ambiente, sombras, luz de área, profundidade de campo e controle de amostras.
@@ -163,6 +164,8 @@ Critério de aceite: montar um objeto complexo só com modificadores não destru
 - UV para curvas e texto gerados.
 
 Critério de aceite: desdobrar um modelo orgânico e uma peça mecânica, empacotar as ilhas e exportar o layout prontos para pintura.
+
+Status: primeira parte implementada na versão 1.7.0-dev (código 24), com camadas UV no projeto v6, costuras marcadas por seleção e por ângulo com visualização vermelha no viewport, desdobramento por ângulo, conformal e mínimo esticamento, projeções cubo, cilindro, esfera e da vista, empacotamento com margem e rotação, costurar e soldar, densidade de texel e cópia entre ilhas, transformar, alinhar, distribuir e espelhar, editor 2D sobre o viewport com seleção sincronizada, visualização de esticamento e sobreposição, exportação de layout em SVG e PNG e testes de regressão no host. A seleção de vértices e arestas no editor 2D, o averiguar ilhas detalhado e o UV de texto ficam anotados como pendências; não existe primitiva de texto no aplicativo e o modificador Curva preserva as UVs da malha de entrada.
 
 ### Fase 6: Materiais, texturas e pintura
 

@@ -1261,4 +1261,128 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selec
   return Get(handle)->SelectShortestPathOp() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvAddLayer(JNIEnv* env, jobject, jlong handle,
+                                                                                   jstring name, jboolean copy) {
+  return static_cast<jint>(Get(handle)->UVAddLayer(ToStd(env, name), copy == JNI_TRUE));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvRemoveLayer(JNIEnv*, jobject,
+                                                                                         jlong handle, jint index) {
+  return Get(handle)->UVRemoveLayer(static_cast<int>(index)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvSetActiveLayer(JNIEnv*, jobject,
+                                                                                            jlong handle,
+                                                                                            jint index) {
+  return Get(handle)->UVSetActiveLayer(static_cast<int>(index)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvRenameLayer(JNIEnv* env, jobject,
+                                                                                         jlong handle, jint index,
+                                                                                         jstring name) {
+  return Get(handle)->UVRenameLayer(static_cast<int>(index), ToStd(env, name)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvUnwrap(JNIEnv*, jobject, jlong handle,
+                                                                                    jint mode) {
+  return Get(handle)->UVUnwrap(static_cast<int>(mode)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvProject(JNIEnv*, jobject, jlong handle,
+                                                                                     jint mode, jfloat scale,
+                                                                                     jint axis) {
+  return Get(handle)->UVProject(static_cast<int>(mode), scale, static_cast<int>(axis)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvProjectFromView(JNIEnv*, jobject,
+                                                                                             jlong handle) {
+  return Get(handle)->UVProjectFromView() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvMarkSharpSeams(JNIEnv*, jobject,
+                                                                                       jlong handle, jfloat angle) {
+  return static_cast<jint>(Get(handle)->UVMarkSharpSeams(angle));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvClearSeams(JNIEnv*, jobject,
+                                                                                       jlong handle) {
+  return Get(handle)->UVClearSeams() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvPack(JNIEnv*, jobject, jlong handle,
+                                                                                  jfloat margin, jboolean rotate) {
+  return Get(handle)->UVPack(margin, rotate == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvStitch(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->UVStitchSelected() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvWeld(JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->UVWeldSelected() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvSetTexelDensity(JNIEnv*, jobject,
+                                                                                             jlong handle,
+                                                                                             jfloat pixelsPerUnit,
+                                                                                             jfloat textureSize) {
+  return Get(handle)->UVSetTexelDensity(pixelsPerUnit, textureSize) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvCopyTexelDensity(JNIEnv*, jobject,
+                                                                                              jlong handle,
+                                                                                              jboolean all) {
+  return Get(handle)->UVCopyTexelDensity(all == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvTransform(JNIEnv*, jobject,
+                                                                                       jlong handle, jint kind,
+                                                                                       jfloat value, jint axis) {
+  return Get(handle)->UVTransform(static_cast<int>(kind), value, static_cast<int>(axis)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvAlign(JNIEnv*, jobject, jlong handle,
+                                                                                   jint axis, jint mode) {
+  return Get(handle)->UVAlign(static_cast<int>(axis), static_cast<int>(mode)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvDistribute(JNIEnv*, jobject,
+                                                                                       jlong handle, jint axis) {
+  return Get(handle)->UVDistribute(static_cast<int>(axis)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvMirror(JNIEnv*, jobject, jlong handle,
+                                                                                   jint axis) {
+  return Get(handle)->UVMirror(static_cast<int>(axis)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorPick(JNIEnv*, jobject,
+                                                                                       jlong handle, jfloat u,
+                                                                                       jfloat v, jint mode, jint op,
+                                                                                       jfloat tolerance) {
+  return Get(handle)->UVEditorPick(u, v, static_cast<int>(mode), static_cast<int>(op), tolerance) ? JNI_TRUE
+                                                                                                 : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorBoxSelect(
+    JNIEnv*, jobject, jlong handle, jfloat u0, jfloat v0, jfloat u1, jfloat v1, jint mode, jint op) {
+  return Get(handle)->UVEditorBoxSelect(u0, v0, u1, v1, static_cast<int>(mode), static_cast<int>(op)) ? JNI_TRUE
+                                                                                                      : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_exportUVLayout(
+    JNIEnv* env, jobject, jlong handle, jstring path, jboolean png, jint size, jfloat lineWidth,
+    jboolean transparent) {
+  return Get(handle)->ExportUVLayoutToFile(ToStd(env, path), png == JNI_TRUE, static_cast<int>(size), lineWidth,
+                                           transparent == JNI_TRUE)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jobject JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getUVEditorData(JNIEnv* env, jobject,
+                                                                                          jlong handle) {
+  const std::vector<uint8_t> data = Get(handle)->BuildUVEditorData();
+  return MakeDirectBuffer(env, data.empty() ? nullptr : data.data(), data.size());
+}
+
 }  // extern "C"

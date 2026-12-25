@@ -61,7 +61,7 @@ val OBJECT_PALETTE = listOf(
     "#8CD627", "#45B08C", "#E9C46A", "#E05252", "#9B6BCC", "#EDEDED"
 )
 
-enum class PropTab { OBJECT, MODIFIERS, SCENE, PRECISION, FILE }
+enum class PropTab { OBJECT, MODIFIERS, SCENE, UV, PRECISION, FILE }
 
 // ---- Outliner --------------------------------------------------------------
 
@@ -358,6 +358,7 @@ fun PropertiesPanel(
                     PropTabButton(KIconKind.Sliders, "Objeto", tab == PropTab.OBJECT) { tab = PropTab.OBJECT }
                     PropTabButton(KIconKind.Layers, "Modificadores", tab == PropTab.MODIFIERS) { tab = PropTab.MODIFIERS }
                     PropTabButton(KIconKind.Target, "Cena e luzes", tab == PropTab.SCENE) { tab = PropTab.SCENE }
+                    PropTabButton(KIconKind.Marquee, "UV", tab == PropTab.UV) { tab = PropTab.UV }
                     PropTabButton(KIconKind.Move, "Precisão, cursor e snap", tab == PropTab.PRECISION) { tab = PropTab.PRECISION }
                     PropTabButton(KIconKind.Folder, "Arquivo", tab == PropTab.FILE) { tab = PropTab.FILE }
                 }
@@ -371,6 +372,7 @@ fun PropertiesPanel(
                         PropTab.OBJECT -> ObjectProperties(vm)
                         PropTab.MODIFIERS -> ModifierProperties(vm)
                         PropTab.SCENE -> SceneProperties(vm)
+                        PropTab.UV -> UVProperties(vm)
                         PropTab.PRECISION -> PrecisionProperties(vm, onOpenOp)
                         PropTab.FILE -> FileProperties(vm, onImport, onAbout, onHelp, onManual, onUpdates, onExportPng)
                     }
@@ -605,6 +607,411 @@ private fun SculptProperties(vm: EditorViewModel) {
         style = MaterialTheme.typography.labelSmall,
         color = Kz.PaperDim
     )
+}
+
+@Composable
+private fun UVProperties(vm: EditorViewModel) {
+    val active = vm.scene.objects.getOrNull(vm.scene.active)
+    if (active == null) {
+        Text(
+            text = "Nenhum objeto selecionado. Selecione uma malha na cena ou adicione uma primitiva para trabalhar com UV.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        return
+    }
+    val data = vm.uvEditorData
+    var renameIndex by remember { mutableIntStateOf(-1) }
+    var renameText by remember { mutableStateOf("") }
+    var seamAngle by remember { mutableFloatStateOf(45f) }
+    var packMargin by remember { mutableFloatStateOf(0.01f) }
+    var packRotate by remember { mutableStateOf(true) }
+    var projAxis by remember { mutableIntStateOf(1) }
+    var texelPixels by remember { mutableFloatStateOf(128f) }
+    var texelSize by remember { mutableIntStateOf(1024) }
+    val moveStep = 0.05f
+
+    FieldLabel("Editor de UV 2D")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = if (vm.uvEditorVisible) "Fechar editor" else "Abrir editor",
+            onClick = { vm.setUvEditorVisible(!vm.uvEditorVisible) },
+            active = vm.uvEditorVisible,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Selecionar faces",
+            onClick = { vm.setUvSelectMode(0) },
+            active = vm.uvSelectMode == 0,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Selecionar ilhas",
+            onClick = { vm.setUvSelectMode(1) },
+            active = vm.uvSelectMode == 1,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Text(
+        text = "${active.uvLayerNames.size} camada(s) · ${active.uvSeams} costuras · ${active.uvIslands} ilhas" +
+            (data?.let { " · ${it.selectedFaces} faces" } ?: ""),
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.PaperDim
+    )
+    if (data != null) {
+        Text(
+            text = "Esticamento máx. ${formatDecimal(data.maxStretch, 2)} · sobreposição ${data.overlapFaces} faces · densidade ${data.texelDensity} px/un",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (data.overlapFaces > 0) Kz.Ember else Kz.Muted
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Camadas UV")
+    Spacer(Modifier.height(4.dp))
+    if (active.uvLayerNames.isEmpty()) {
+        Text(
+            text = "Use uma projeção ou adicione uma camada para começar.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted
+        )
+    }
+    active.uvLayerNames.forEachIndexed { index, layerName ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp)
+                .clip(FlatShape)
+                .background(if (index == active.uvActive) Kz.PanelHigh else Color.Transparent)
+                .clickable { vm.uvSetActiveLayer(index) }
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .background(if (index == active.uvActive) Kz.Ember else Kz.MutedDark, FlatShape)
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = layerName,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (index == active.uvActive) Kz.Paper else Kz.PaperDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                kind = KIconKind.Trash,
+                onClick = { vm.uvRemoveLayer(index) },
+                enabled = active.uvLayerNames.size > 1,
+                boxSize = 20,
+                iconSize = 11,
+                label = "Remover camada UV"
+            )
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "+ Copiar",
+            onClick = { vm.uvAddLayer(true) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "+ Vazia",
+            onClick = { vm.uvAddLayer(false) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Renomear",
+            onClick = {
+                renameIndex = active.uvActive
+                renameText = active.uvLayerNames.getOrElse(active.uvActive) { "UVMap" }
+            },
+            enabled = active.uvLayerNames.isNotEmpty(),
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Costuras")
+    Spacer(Modifier.height(4.dp))
+    LabeledSlider(
+        label = "Ângulo",
+        value = seamAngle,
+        valueRange = 10f..150f,
+        display = { "${it.roundToInt()}°" },
+        onValueChange = { seamAngle = it },
+        onCommit = {}
+    )
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Marcar por ângulo",
+            onClick = { vm.uvMarkSharpSeams(seamAngle) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Limpar",
+            onClick = { vm.uvClearSeams() },
+            enabled = active.uvSeams > 0,
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(3.dp))
+    Text(
+        text = "Marque arestas no modo Aresta para costurar ou soldar.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Costurar",
+            onClick = { vm.uvStitch() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Soldar",
+            onClick = { vm.uvWeld() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Desdobrar")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "Ângulo", onClick = { vm.uvUnwrap(0) }, modifier = Modifier.weight(1f), height = 24)
+        FlatButton(text = "Conformal", onClick = { vm.uvUnwrap(1) }, modifier = Modifier.weight(1f), height = 24)
+        FlatButton(text = "Mín. esticamento", onClick = { vm.uvUnwrap(2) }, modifier = Modifier.weight(1f), height = 24)
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Projetar da vista",
+            onClick = { vm.uvProjectFromView() },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Projeções")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text = "Eixo", style = MaterialTheme.typography.labelSmall, color = Kz.Muted)
+        listOf("X", "Y", "Z").forEachIndexed { index, label ->
+            FlatButton(
+                text = label,
+                onClick = { projAxis = index },
+                active = projAxis == index,
+                modifier = Modifier.width(28.dp),
+                height = 22
+            )
+        }
+        Spacer(Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "Cubo", onClick = { vm.uvProject(0, 1f, projAxis) }, modifier = Modifier.weight(1f), height = 24)
+        FlatButton(text = "Cilindro", onClick = { vm.uvProject(1, 1f, projAxis) }, modifier = Modifier.weight(1f), height = 24)
+        FlatButton(text = "Esfera", onClick = { vm.uvProject(2, 1f, projAxis) }, modifier = Modifier.weight(1f), height = 24)
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Empacotar ilhas")
+    Spacer(Modifier.height(4.dp))
+    LabeledSlider(
+        label = "Margem",
+        value = packMargin,
+        valueRange = 0f..0.05f,
+        display = { formatDecimal(it, 3) },
+        onValueChange = { packMargin = it },
+        onCommit = {}
+    )
+    Spacer(Modifier.height(3.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        KzCheckbox(checked = packRotate, onCheckedChange = { packRotate = it })
+        Spacer(Modifier.width(5.dp))
+        Text(text = "Girar ilhas", style = MaterialTheme.typography.labelSmall, color = Kz.PaperDim)
+        Spacer(Modifier.weight(1f))
+        FlatButton(
+            text = "Empacotar",
+            onClick = { vm.uvPack(packMargin, packRotate) },
+            primary = true,
+            modifier = Modifier.width(96.dp),
+            height = 24
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Densidade de texel")
+    Spacer(Modifier.height(4.dp))
+    LabeledSlider(
+        label = "Pixels/un",
+        value = texelPixels,
+        valueRange = 32f..512f,
+        display = { "${it.roundToInt()}" },
+        onValueChange = { texelPixels = it },
+        onCommit = {}
+    )
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(256, 512, 1024, 2048).forEach { size ->
+            FlatButton(
+                text = "$size",
+                onClick = { texelSize = size },
+                active = texelSize == size,
+                modifier = Modifier.weight(1f),
+                height = 22
+            )
+        }
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "Aplicar",
+            onClick = { vm.uvSetTexelDensity(texelPixels, texelSize.toFloat()) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "Copiar para todas",
+            onClick = { vm.uvCopyTexelDensity(true) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Transformar")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "U −", onClick = { vm.uvTransform(0, -moveStep, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "U +", onClick = { vm.uvTransform(0, moveStep, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "V −", onClick = { vm.uvTransform(0, -moveStep, 1) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "V +", onClick = { vm.uvTransform(0, moveStep, 1) }, modifier = Modifier.weight(1f), height = 22)
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "Girar −45°", onClick = { vm.uvTransform(2, -45f, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Girar +45°", onClick = { vm.uvTransform(2, 45f, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Escalar 0,9", onClick = { vm.uvTransform(3, 0.9f, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Escalar 1,1", onClick = { vm.uvTransform(3, 1.1f, 0) }, modifier = Modifier.weight(1f), height = 22)
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "Espelhar U", onClick = { vm.uvMirror(0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Espelhar V", onClick = { vm.uvMirror(1) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Distribuir U", onClick = { vm.uvDistribute(0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Distribuir V", onClick = { vm.uvDistribute(1) }, modifier = Modifier.weight(1f), height = 22)
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Alinhar ilhas")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "Esq.", onClick = { vm.uvAlign(0, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Centro U", onClick = { vm.uvAlign(0, 1) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Dir.", onClick = { vm.uvAlign(0, 2) }, modifier = Modifier.weight(1f), height = 22)
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(text = "Base", onClick = { vm.uvAlign(1, 0) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Centro V", onClick = { vm.uvAlign(1, 1) }, modifier = Modifier.weight(1f), height = 22)
+        FlatButton(text = "Topo", onClick = { vm.uvAlign(1, 2) }, modifier = Modifier.weight(1f), height = 22)
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Exportar layout de UV")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        FlatButton(
+            text = "SVG",
+            onClick = { vm.exportUVLayout(png = false, size = texelSize, transparent = false) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+        FlatButton(
+            text = "PNG transparente",
+            onClick = { vm.exportUVLayout(png = true, size = texelSize, transparent = true) },
+            modifier = Modifier.weight(1f),
+            height = 24
+        )
+    }
+    Spacer(Modifier.height(3.dp))
+    Text(
+        text = "O layout usa a camada ativa e vai para Downloads/CaligoModeler.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+    Spacer(Modifier.height(6.dp))
+
+    if (renameIndex >= 0) {
+        Dialog(onDismissRequest = { renameIndex = -1 }) {
+            Surface(
+                shape = FlatShape,
+                color = Kz.Panel,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+                modifier = Modifier.width(300.dp)
+            ) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Kz.InkLift)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Renomear camada UV", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                    }
+                    HDivider()
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        KzTextField(
+                            value = renameText,
+                            onValueChange = { renameText = it.take(32) },
+                            placeholder = "Nome da camada"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = { renameIndex = -1 })
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(
+                            text = "Renomear",
+                            primary = true,
+                            enabled = renameText.isNotBlank(),
+                            onClick = {
+                                vm.uvRenameLayer(renameIndex, renameText)
+                                renameIndex = -1
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

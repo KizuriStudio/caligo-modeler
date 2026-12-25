@@ -249,6 +249,33 @@ object NativeBridge {
     external fun selectBySides(handle: Long, sides: Int): Boolean
     external fun selectShortestPath(handle: Long): Boolean
 
+    external fun uvAddLayer(handle: Long, name: String, copy: Boolean): Int
+    external fun uvRemoveLayer(handle: Long, index: Int): Boolean
+    external fun uvSetActiveLayer(handle: Long, index: Int): Boolean
+    external fun uvRenameLayer(handle: Long, index: Int, name: String): Boolean
+    external fun uvUnwrap(handle: Long, mode: Int): Boolean
+    external fun uvProject(handle: Long, mode: Int, scale: Float, axis: Int): Boolean
+    external fun uvProjectFromView(handle: Long): Boolean
+    external fun uvMarkSharpSeams(handle: Long, angle: Float): Int
+    external fun uvClearSeams(handle: Long): Boolean
+    external fun uvPack(handle: Long, margin: Float, rotate: Boolean): Boolean
+    external fun uvStitch(handle: Long): Boolean
+    external fun uvWeld(handle: Long): Boolean
+    external fun uvSetTexelDensity(handle: Long, pixelsPerUnit: Float, textureSize: Float): Boolean
+    external fun uvCopyTexelDensity(handle: Long, all: Boolean): Boolean
+    external fun uvTransform(handle: Long, kind: Int, value: Float, axis: Int): Boolean
+    external fun uvAlign(handle: Long, axis: Int, mode: Int): Boolean
+    external fun uvDistribute(handle: Long, axis: Int): Boolean
+    external fun uvMirror(handle: Long, axis: Int): Boolean
+    external fun uvEditorPick(handle: Long, u: Float, v: Float, mode: Int, op: Int, tolerance: Float): Boolean
+    external fun uvEditorBoxSelect(
+        handle: Long, u0: Float, v0: Float, u1: Float, v1: Float, mode: Int, op: Int
+    ): Boolean
+    external fun exportUVLayout(
+        handle: Long, path: String, png: Boolean, size: Int, lineWidth: Float, transparent: Boolean
+    ): Boolean
+    external fun getUVEditorData(handle: Long): ByteBuffer?
+
     external fun saveProject(handle: Long, path: String): Boolean
     external fun loadProject(handle: Long, path: String): Boolean
     external fun exportModel(handle: Long, path: String, format: Int): Boolean

@@ -14,6 +14,11 @@ struct Vec2 {
   float y = 0.0f;
 };
 
+inline constexpr Vec2 operator+(const Vec2& a, const Vec2& b) { return {a.x + b.x, a.y + b.y}; }
+inline constexpr Vec2 operator-(const Vec2& a, const Vec2& b) { return {a.x - b.x, a.y - b.y}; }
+inline constexpr Vec2 operator*(const Vec2& a, float s) { return {a.x * s, a.y * s}; }
+inline constexpr Vec2& operator+=(Vec2& a, const Vec2& b) { a.x += b.x; a.y += b.y; return a; }
+
 struct Vec3 {
   float x = 0.0f;
   float y = 0.0f;

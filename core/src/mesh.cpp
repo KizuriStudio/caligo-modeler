@@ -1,5 +1,7 @@
 #include "caligo/mesh.hpp"
 
+#include "caligo/uv.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -210,6 +212,7 @@ bool CornerColorAt(const Mesh& mesh, int face, int corner, Vec4* out) {
 
 void FillCornerUV(Mesh& mesh, const Vec2& value) {
   mesh.cornerUV.assign(mesh.CornerCount(), value);
+  SyncUVLayers(mesh);
 }
 
 void FillCornerColor(Mesh& mesh, const Vec4& value) {
@@ -238,6 +241,7 @@ void GenerateBoxUVs(Mesh& mesh, float scale) {
       mesh.cornerUV.push_back(uv);
     }
   }
+  SyncUVLayers(mesh);
 }
 
 uint16_t FaceMaterialAt(const Mesh& mesh, int face) {
@@ -323,6 +327,17 @@ float VertexWeight(const Mesh& mesh, int group, int vertex) {
 void SyncMeshAttributes(Mesh& mesh) {
   const size_t corners = mesh.CornerCount();
   if (mesh.cornerUV.size() != corners) mesh.cornerUV.clear();
+  if (mesh.activeUVLayer < 0 || mesh.activeUVLayer >= static_cast<int>(mesh.uvLayers.size())) {
+    mesh.activeUVLayer = mesh.uvLayers.empty() ? 0 : static_cast<int>(mesh.uvLayers.size()) - 1;
+  }
+  for (UVLayer& layer : mesh.uvLayers) {
+    if (layer.uv.size() != corners) layer.uv.clear();
+  }
+  SyncUVLayers(mesh);
+  if (mesh.activeUVLayer >= 0 && mesh.activeUVLayer < static_cast<int>(mesh.uvLayers.size())) {
+    const UVLayer& active = mesh.uvLayers[static_cast<size_t>(mesh.activeUVLayer)];
+    if (active.uv.size() == corners && mesh.cornerUV.size() != corners) mesh.cornerUV = active.uv;
+  }
   if (mesh.cornerColor.size() != corners) mesh.cornerColor.clear();
   if (mesh.cornerNormal.size() != corners) mesh.cornerNormal.clear();
   if (!mesh.faceMaterial.empty() && mesh.faceMaterial.size() != mesh.faces.size()) {
@@ -401,6 +416,7 @@ void RemapVertexGroups(Mesh& mesh, const std::vector<int>& remap, size_t newVert
 
 void CompactMesh(Mesh& mesh) {
   const size_t oldCornerCount = mesh.CornerCount();
+  SyncUVLayers(mesh);
   const bool uvValid = mesh.cornerUV.size() == oldCornerCount;
   const bool colorValid = mesh.cornerColor.size() == oldCornerCount;
   const bool normalValid = mesh.cornerNormal.size() == oldCornerCount;
@@ -460,6 +476,11 @@ void CompactMesh(Mesh& mesh) {
     layer.swap(next);
   };
   filterCorners(mesh.cornerUV, uvValid);
+  for (UVLayer& layer : mesh.uvLayers) filterCorners(layer.uv, layer.uv.size() == oldCornerCount);
+  mesh.cornerUV = uvValid ? mesh.cornerUV : std::vector<Vec2>{};
+  for (UVLayer& layer : mesh.uvLayers) {
+    if (layer.uv.size() != mesh.CornerCount()) layer.uv.clear();
+  }
   filterCorners(mesh.cornerColor, colorValid);
   filterCorners(mesh.cornerNormal, normalValid);
 

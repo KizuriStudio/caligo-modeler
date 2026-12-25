@@ -32,12 +32,22 @@ struct VertexGroup {
   std::vector<float> weights;
 };
 
+// A named UV layer. layer 0 starts as "UVMap".
+
 // Corner streams (UV, color, custom normal) follow face order: for face f, its
 // corners start at the sum of the vertex counts of all previous faces.
+struct UVLayer {
+  std::string name = "UVMap";
+  std::vector<Vec2> uv;
+};
+
 struct Mesh {
   std::vector<Vec3> positions;
   std::vector<Face> faces;
+  // Active UV layer. Extra layers live in uvLayers and stay aligned to corners.
   std::vector<Vec2> cornerUV;
+  std::vector<UVLayer> uvLayers;
+  int activeUVLayer = 0;
   std::vector<Vec4> cornerColor;
   std::vector<Vec3> cornerNormal;
   std::vector<uint16_t> faceMaterial;

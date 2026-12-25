@@ -136,6 +136,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var update by mutableStateOf(UpdateUi())
         private set
+    var uvEditorData by mutableStateOf<UvEditorData?>(null)
+        private set
+    var uvEditorVisible by mutableStateOf(false)
+        private set
+    var uvSelectMode by mutableIntStateOf(0)
+        private set
 
     private var geometryVersion = 0
     private var overlayVersion = 0
@@ -373,7 +379,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         heavyScene = memoryBudget > 0 && scene.stats.mem > memoryBudget * 7 / 10
         autosaveHandler.removeCallbacks(autosaveTask)
         if (nowDirty && !heavyScene) autosaveHandler.postDelayed(autosaveTask, 1500)
+        refreshUvEditor()
         return parsed
+    }
+
+    private fun refreshUvEditor() {
+        uvEditorData = if (uvEditorVisible && handle != 0L) {
+            try {
+                parseUvEditorData(NativeBridge.getUVEditorData(handle))
+            } catch (e: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
     }
 
     private fun autosaveFile(): File = File(getApplication<Application>().filesDir, "autosave.caligo")
@@ -1113,6 +1132,174 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             showMessage("Nada para mapear")
         }
+    }
+
+    // ---- UV tools (Phase 5) ----
+
+    fun setUvEditorVisible(visible: Boolean) {
+        uvEditorVisible = visible
+        refreshUvEditor()
+    }
+
+    fun setUvSelectMode(mode: Int) {
+        uvSelectMode = mode.coerceIn(0, 1)
+    }
+
+    private fun uvResult(ok: Boolean, okMessage: String, failMessage: String) {
+        if (ok) {
+            refresh()
+            showMessage(okMessage)
+        } else {
+            showMessage(failMessage)
+        }
+    }
+
+    fun uvAddLayer(copy: Boolean) {
+        if (NativeBridge.uvAddLayer(handle, "", copy) >= 0) {
+            refresh()
+            showMessage(if (copy) "Camada UV copiada" else "Camada UV vazia adicionada")
+        } else {
+            showMessage("Nenhum objeto ativo")
+        }
+    }
+
+    fun uvRemoveLayer(index: Int) {
+        uvResult(NativeBridge.uvRemoveLayer(handle, index), "Camada UV removida", "Mantenha ao menos uma camada UV")
+    }
+
+    fun uvSetActiveLayer(index: Int) {
+        if (NativeBridge.uvSetActiveLayer(handle, index)) refresh()
+    }
+
+    fun uvRenameLayer(index: Int, name: String) {
+        uvResult(NativeBridge.uvRenameLayer(handle, index, name.trim()), "Camada UV renomeada", "Nome inválido")
+    }
+
+    fun uvUnwrap(mode: Int) {
+        val label = when (mode) {
+            0 -> "Desdobrado por ângulo"
+            1 -> "Desdobrado conformal"
+            else -> "Desdobrado com mínimo esticamento"
+        }
+        uvResult(NativeBridge.uvUnwrap(handle, mode), label, "Escolha costuras ou use projeção")
+    }
+
+    fun uvProject(mode: Int, scale: Float, axis: Int) {
+        uvResult(NativeBridge.uvProject(handle, mode, scale, axis), "Projeção UV aplicada", "Nada para mapear")
+    }
+
+    fun uvProjectFromView() {
+        uvResult(NativeBridge.uvProjectFromView(handle), "UVs projetadas da vista", "Nada para mapear")
+    }
+
+    fun uvMarkSharpSeams(angle: Float) {
+        val marked = NativeBridge.uvMarkSharpSeams(handle, angle)
+        if (marked > 0) {
+            refresh()
+            showMessage("$marked arestas marcadas como costura")
+        } else {
+            showMessage("Nenhuma aresta nova acima do ângulo")
+        }
+    }
+
+    fun uvClearSeams() {
+        uvResult(NativeBridge.uvClearSeams(handle), "Costuras removidas", "Não havia costuras")
+    }
+
+    fun uvPack(margin: Float, rotate: Boolean) {
+        uvResult(NativeBridge.uvPack(handle, margin, rotate), "Ilhas empacotadas em 0 a 1", "Nada para empacotar")
+    }
+
+    fun uvStitch() {
+        uvResult(NativeBridge.uvStitch(handle), "Ilhas costuradas", "Selecione arestas de costura no modo Aresta")
+    }
+
+    fun uvWeld() {
+        uvResult(NativeBridge.uvWeld(handle), "Costura soldada", "Selecione arestas de costura no modo Aresta")
+    }
+
+    fun uvSetTexelDensity(pixels: Float, size: Float) {
+        uvResult(NativeBridge.uvSetTexelDensity(handle, pixels, size), "Densidade de texel aplicada", "Nada para ajustar")
+    }
+
+    fun uvCopyTexelDensity(all: Boolean) {
+        uvResult(NativeBridge.uvCopyTexelDensity(handle, all), "Densidade copiada", "Sem ilhas para copiar")
+    }
+
+    fun uvTransform(kind: Int, value: Float, axis: Int) {
+        uvResult(NativeBridge.uvTransform(handle, kind, value, axis), "UVs transformadas", "Nada para transformar")
+    }
+
+    fun uvAlign(axis: Int, mode: Int) {
+        uvResult(NativeBridge.uvAlign(handle, axis, mode), "Ilhas alinhadas", "Nada para alinhar")
+    }
+
+    fun uvDistribute(axis: Int) {
+        uvResult(NativeBridge.uvDistribute(handle, axis), "Ilhas distribuídas", "Precisa de ao menos três ilhas")
+    }
+
+    fun uvMirror(axis: Int) {
+        uvResult(NativeBridge.uvMirror(handle, axis), "UVs espelhadas", "Nada para espelhar")
+    }
+
+    fun uvEditorPick(u: Float, v: Float, island: Boolean, op: Int, tolerance: Float) {
+        if (NativeBridge.uvEditorPick(handle, u, v, if (island) 3 else 2, op, tolerance)) {
+            refresh()
+        } else if (op == 0) {
+            refresh()
+        }
+    }
+
+    fun uvEditorBoxSelect(u0: Float, v0: Float, u1: Float, v1: Float, island: Boolean, op: Int) {
+        if (NativeBridge.uvEditorBoxSelect(handle, u0, v0, u1, v1, if (island) 3 else 2, op)) {
+            refresh()
+        }
+    }
+
+    fun exportUVLayout(png: Boolean, size: Int, transparent: Boolean) {
+        if (importRunning || exportRunning) {
+            showMessage("Aguarde a operação atual terminar")
+            return
+        }
+        val ext = if (png) "png" else "svg"
+        val app = getApplication<Application>()
+        val tmp = File(app.cacheDir, "caligo_uv_${System.currentTimeMillis()}.$ext")
+        val baseName = sanitizeName(scene.name).ifEmpty { "modelo" }
+        val display = "${baseName}_uv.$ext"
+        val docHandle = handle
+        exportRunning = true
+        exportState = "Exportando $display"
+        autosaveHandler.removeCallbacks(autosaveTask)
+        val mainHandler = Handler(Looper.getMainLooper())
+        Thread {
+            var message = "Nada para exportar"
+            var succeeded = false
+            try {
+                val ok = NativeBridge.exportUVLayout(docHandle, tmp.absolutePath, png, size, 1.5f, transparent)
+                if (ok && tmp.exists() && tmp.length() > 0L) {
+                    succeeded = true
+                    message = publishDownload(tmp, display, if (png) "image/png" else "image/svg+xml")
+                }
+            } catch (e: OutOfMemoryError) {
+                message = "Memória insuficiente para exportar este layout"
+            } catch (e: Exception) {
+                message = "Falha ao exportar: ${e.message ?: "erro desconhecido"}"
+            } finally {
+                tmp.delete()
+            }
+            val finalMessage = message
+            mainHandler.post {
+                exportRunning = false
+                exportState = null
+                if (succeeded) {
+                    val nowDirty = dirty
+                    if (nowDirty && !heavyScene && handle == docHandle) {
+                        autosaveHandler.postDelayed(autosaveTask, 1500)
+                    }
+                }
+                showMessage(finalMessage)
+            }
+        }.start()
     }
 
     fun selectAll() {

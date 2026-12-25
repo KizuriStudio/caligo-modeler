@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "caligo/scene.hpp"
+#include "caligo/uv.hpp"
 
 using namespace caligo;
 
@@ -3876,6 +3877,226 @@ void TestObjectPivotRemeshSubdivisionExact() {
   }
 }
 
+void TestUVPhase5() {
+  // UV layers, seams, unwrap, packing and editor data.
+  {
+    Document doc;
+    doc.AddPrimitive(0);
+    auto meshOf = [&]() -> Mesh& { return doc.state.objects.at(static_cast<size_t>(doc.state.active)).mesh; };
+    Check(doc.ActiveObject() != nullptr, "uv: active object exists");
+    Check(doc.UVProject(0, 1.0f, 1), "uv: box projection");
+    Check(meshOf().cornerUV.size() == meshOf().CornerCount(), "uv: box projection fills corners");
+    Check(meshOf().uvLayers.size() == 1 && meshOf().uvLayers[0].uv.size() == meshOf().CornerCount(),
+          "uv: layer zero mirrors corners");
+    const int layer = doc.UVAddLayer("Detalhe", true);
+    Check(layer == 1 && meshOf().uvLayers.size() == 2, "uv: add copied layer");
+    Check(meshOf().activeUVLayer == 1 && meshOf().cornerUV.size() == meshOf().uvLayers[1].uv.size() &&
+              Near(meshOf().cornerUV[0].x, meshOf().uvLayers[1].uv[0].x),
+          "uv: new layer becomes active");
+    Check(doc.UVRenameLayer(1, "Costura"), "uv: rename layer");
+    Check(meshOf().uvLayers[1].name == "Costura", "uv: renamed");
+    Check(doc.UVSetActiveLayer(0), "uv: set active layer zero");
+    Check(meshOf().activeUVLayer == 0, "uv: active layer zero");
+    Check(doc.UVRemoveLayer(1), "uv: remove extra layer");
+    Check(meshOf().uvLayers.size() == 1, "uv: one layer left");
+    Check(!doc.UVRemoveLayer(0), "uv: last layer protected");
+    Check(doc.Undo(), "uv: undo remove layer");
+    Check(meshOf().uvLayers.size() == 2, "uv: undo restores layer");
+    Check(!doc.UVDistribute(0), "uv: distribute needs at least three islands");
+
+    // Whole closed box is one island until seams split it.
+    const UVIslandSet closed = ComputeUVIslands(meshOf());
+    Check(closed.count == 1, "uv: closed box without seams is one island");
+    const int marked = doc.UVMarkSharpSeams(30.0f);
+    Check(marked == 12, "uv: sharp seams mark all box edges");
+    Check(CountSeamEdges(meshOf()) == 12, "uv: seam count");
+    Check(ComputeUVIslands(meshOf()).count == 6, "uv: box with seams has six islands");
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"uvSeams\":12") != std::string::npos, "uv: scene json exposes seams");
+    Check(json.find("\"uvLayers\":[{\"name\":\"UVMap\"},{\"name\":\"Costura\"}]") != std::string::npos,
+          "uv: scene json exposes layers");
+    Check(doc.UVSetActiveLayer(0), "uv: back to layer zero for unwrap");
+
+    Check(doc.UVUnwrap(0), "uv: angle unwrap");
+    Check(meshOf().cornerUV.size() == meshOf().CornerCount(), "uv: unwrap fills corners");
+    bool finite = true;
+    for (const Vec2& p : meshOf().cornerUV) finite = finite && std::isfinite(p.x) && std::isfinite(p.y);
+    Check(finite, "uv: unwrap coordinates finite");
+    Check(doc.UVPack(0.02f, true), "uv: pack islands");
+    float mnU = 1.0e9f, mxU = -1.0e9f, mnV = 1.0e9f, mxV = -1.0e9f;
+    for (const Vec2& p : meshOf().cornerUV) {
+      mnU = std::min(mnU, p.x);
+      mxU = std::max(mxU, p.x);
+      mnV = std::min(mnV, p.y);
+      mxV = std::max(mxV, p.y);
+    }
+    Check(mnU >= -1.0e-4f && mnV >= -1.0e-4f && mxU <= 1.0001f && mxV <= 1.0001f, "uv: packed inside zero to one");
+    Check(mxU - mnU > 0.5f || mxV - mnV > 0.5f, "uv: pack uses the texture space");
+    for (int mode = 1; mode <= 2; ++mode) {
+      Check(doc.UVUnwrap(mode), mode == 1 ? "uv: conformal unwrap" : "uv: minimum stretch unwrap");
+      finite = true;
+      for (const Vec2& p : meshOf().cornerUV) finite = finite && std::isfinite(p.x) && std::isfinite(p.y);
+      Check(finite, "uv: conformal unwrap finite");
+      Check(doc.UVPack(0.01f, true), "uv: pack conformal islands");
+    }
+
+    // Stretch, overlap and density metrics.
+    const UVFaceMetrics metrics = MeasureUV(meshOf(), true);
+    bool anyOverlap = false;
+    for (uint8_t v : metrics.overlap) anyOverlap = anyOverlap || v != 0;
+    Check(!anyOverlap, "uv: packed islands do not overlap");
+    Check(doc.UVSetTexelDensity(128.0f, 512.0f), "uv: set texel density");
+    const UVFaceMetrics after = MeasureUV(meshOf(), false);
+    Check(std::fabs(1.0f / std::max(after.medianDensity, 1.0e-9f) - 512.0f / 128.0f) < 0.05f,
+          "uv: texel density matches target");
+    Check(CopyUVTexelDensity(meshOf(), true, nullptr), "uv: copy texel density to all islands");
+
+    // Transform, align, distribute and mirror.
+    doc.state.mode = SelectionMode::Object;
+    const Vec2 beforeTransform = meshOf().cornerUV[0];
+    Check(doc.UVTransform(0, 0.05f, 0), "uv: move all uvs");
+    Check(Near(meshOf().cornerUV[0].x, beforeTransform.x + 0.05f), "uv: moved as expected");
+    Check(doc.UVAlign(0, 0), "uv: align left");
+    Check(doc.UVDistribute(0), "uv: distribute islands");
+    Check(doc.UVMirror(0), "uv: mirror uvs");
+    Check(doc.UVTransform(2, 45.0f, 0), "uv: rotate uvs");
+    Check(doc.UVTransform(3, 0.9f, 0), "uv: scale uvs");
+    Check(doc.UVPack(0.01f, false), "uv: repack after transforms");
+
+    // Projections.
+    Check(doc.UVProject(1, 1.0f, 1), "uv: cylinder projection");
+    Check(doc.UVProject(2, 1.0f, 1), "uv: sphere projection");
+    Check(doc.UVProject(0, 1.0f, 1), "uv: box projection again");
+    doc.camera = Camera{};
+    Check(doc.UVProjectFromView(), "uv: project from view");
+    finite = true;
+    for (const Vec2& p : meshOf().cornerUV) finite = finite && std::isfinite(p.x) && std::isfinite(p.y);
+    Check(finite, "uv: camera projection finite");
+
+    // Picking and selection sync with the 3D selection.
+    Check(doc.UVProject(0, 2.0f, 1), "uv: reset box projection for picking");
+    doc.state.mode = SelectionMode::Object;
+    doc.state.sel.Resize(meshOf());
+    const Vec2 pickPoint = meshOf().cornerUV[0];
+    Check(doc.UVEditorPick(pickPoint.x, pickPoint.y, 2, 0, 0.02f), "uv: pick face in editor");
+    int selectedFaces = 0;
+    for (uint8_t s : doc.state.sel.faces) selectedFaces += s ? 1 : 0;
+    Check(selectedFaces >= 1, "uv: pick selects face for 3D sync");
+    Check(doc.state.mode == SelectionMode::Face, "uv: pick switches selection to faces");
+    Check(doc.UVEditorBoxSelect(-2.5f, -2.5f, 2.5f, 2.5f, 3, 0), "uv: box select islands");
+    selectedFaces = 0;
+    for (uint8_t s : doc.state.sel.faces) selectedFaces += s ? 1 : 0;
+    Check(selectedFaces == 6, "uv: box select island mode selects all");
+    Check(doc.UVEditorBoxSelect(20.0f, 20.0f, 20.1f, 20.1f, 2, 0), "uv: empty box select clears");
+    selectedFaces = 0;
+    for (uint8_t s : doc.state.sel.faces) selectedFaces += s ? 1 : 0;
+    Check(selectedFaces == 0, "uv: empty box clears selection");
+
+    // Stitch and weld selected seams on the unwrapped layer.
+    Check(doc.UVSetActiveLayer(0), "uv: layer zero active for stitch");
+    Check(doc.UVUnwrap(0), "uv: unwrap before stitch");
+    Check(doc.UVPack(0.02f, true), "uv: pack before stitch");
+    doc.state.sel.edges.clear();
+    const Topology topo = BuildTopology(meshOf());
+    uint64_t seamKey = 0;
+    for (size_t e = 0; e < topo.edges.size(); ++e) {
+      const uint64_t key = EdgeKey(topo.edges[e].a, topo.edges[e].b);
+      const EdgeAttribute* attr = FindEdgeAttribute(meshOf(), key);
+      if (attr && (attr->flags & kEdgeSeam) && topo.edgeFaces[e].size() == 2) {
+        seamKey = key;
+        break;
+      }
+    }
+    Check(seamKey != 0, "uv: box has seam edge between two faces");
+    doc.state.sel.edges.insert(seamKey);
+    const int islandsBeforeStitch = ComputeUVIslands(meshOf()).count;
+    Check(doc.UVStitchSelected(), "uv: stitch selected seam");
+    Check(ComputeUVIslands(meshOf()).count == islandsBeforeStitch - 1, "uv: stitch merges two islands");
+    uint64_t otherSeam = 0;
+    for (size_t e = 0; e < topo.edges.size(); ++e) {
+      const uint64_t key = EdgeKey(topo.edges[e].a, topo.edges[e].b);
+      if (key == seamKey) continue;
+      const EdgeAttribute* attr = FindEdgeAttribute(meshOf(), key);
+      if (attr && (attr->flags & kEdgeSeam) && topo.edgeFaces[e].size() == 2) {
+        otherSeam = key;
+        break;
+      }
+    }
+    Check(otherSeam != 0, "uv: second seam edge available");
+    doc.state.sel.edges.clear();
+    doc.state.sel.edges.insert(otherSeam);
+    Check(doc.UVWeldSelected(), "uv: weld selected seam");
+
+    // Editor data buffer.
+    const std::vector<uint8_t> data = doc.BuildUVEditorData();
+    Check(data.size() >= 32, "uv: editor data header present");
+    if (data.size() >= 32) {
+      int32_t header[8] = {};
+      std::memcpy(header, data.data(), sizeof(header));
+      Check(header[0] == 6 && header[1] == 24, "uv: editor data counts");
+      Check(header[2] == 2 && header[6] == 1, "uv: editor data layers and hasUV flag");
+      Check(header[3] == 0 && header[4] == 10, "uv: editor data active layer and seams");
+    }
+
+    // Export layout files.
+    const std::string svgPath = "/tmp/opencode/caligo_uv_test.svg";
+    const std::string pngPath = "/tmp/opencode/caligo_uv_test.png";
+    Check(doc.ExportUVLayoutToFile(svgPath, false, 256, 1.0f, false), "uv: export svg layout");
+    Check(doc.ExportUVLayoutToFile(pngPath, true, 256, 1.0f, true), "uv: export png layout");
+    std::ifstream svg(svgPath);
+    std::string svgText((std::istreambuf_iterator<char>(svg)), std::istreambuf_iterator<char>());
+    Check(svgText.find("<svg") != std::string::npos && svgText.find("<polygon") != std::string::npos,
+          "uv: svg layout has polygons");
+    std::ifstream png(pngPath, std::ios::binary);
+    std::vector<char> pngHead(8, 0);
+    png.read(pngHead.data(), 8);
+    Check(pngHead.size() == 8 && static_cast<unsigned char>(pngHead[0]) == 0x89 && pngHead[1] == 'P' &&
+              pngHead[2] == 'N' && pngHead[3] == 'G',
+          "uv: png layout signature");
+    std::remove(svgPath.c_str());
+    std::remove(pngPath.c_str());
+  }
+
+  // Project round trip keeps UV layers and the new project version loads.
+  {
+    const std::string path = "/tmp/opencode/caligo_uv_project.caligo";
+    {
+      Document doc;
+      doc.AddPrimitive(0);
+      doc.UVProject(0, 1.0f, 1);
+      doc.UVAddLayer("Camada B", false);
+      doc.UVRenameLayer(1, "Casco");
+      doc.UVMarkSharpSeams(30.0f);
+      doc.UVUnwrap(1);
+      doc.UVPack(0.02f, true);
+      Check(doc.SaveProject(path), "uv: save project v6");
+    }
+    {
+      Document doc;
+      Check(doc.LoadProject(path), "uv: load project v6");
+      const Object* obj = doc.ActiveObject();
+      Check(obj != nullptr && obj->mesh.uvLayers.size() == 2, "uv: layers survive save");
+      if (obj && obj->mesh.uvLayers.size() == 2) {
+        Check(obj->mesh.uvLayers[1].name == "Casco", "uv: layer name survives save");
+        Check(obj->mesh.activeUVLayer == 1, "uv: active layer survives save");
+        Check(obj->mesh.cornerUV.size() == obj->mesh.CornerCount(), "uv: corners survive save");
+        Check(CountSeamEdges(obj->mesh) == 12, "uv: seams survive save");
+      }
+    }
+    std::remove(path.c_str());
+  }
+
+  // Conformal unwrap on an open plane grid produces finite coordinates.
+  {
+    Mesh grid = MakeGrid(2.0f, 2.0f, 4);
+    const bool ok = UnwrapMeshUV(grid, 1);
+    Check(ok, "uv: conformal unwrap on open grid");
+    bool finite = true;
+    for (const Vec2& p : grid.cornerUV) finite = finite && std::isfinite(p.x) && std::isfinite(p.y);
+    Check(finite && grid.cornerUV.size() == grid.CornerCount(), "uv: open grid corners valid");
+  }
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -3904,6 +4125,7 @@ int main() {
   TestPhase3Modeling();
   TestPhase4Modifiers();
   TestObjectPivotRemeshSubdivisionExact();
+  TestUVPhase5();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

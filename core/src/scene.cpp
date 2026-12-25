@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "caligo/uv.hpp"
 #include "io_internal.hpp"
 
 namespace caligo {
@@ -369,6 +370,7 @@ size_t Document::EstimateMemoryBytes(const DocumentState& st) {
     bytes += o.mesh.faceMaterial.capacity() * sizeof(uint16_t);
     bytes += o.mesh.edgeAttributes.capacity() * sizeof(EdgeAttribute);
     for (const VertexGroup& g : o.mesh.vertexGroups) bytes += g.weights.capacity() * sizeof(float) + g.name.capacity() + 32;
+    for (const UVLayer& layer : o.mesh.uvLayers) bytes += layer.uv.capacity() * sizeof(Vec2) + layer.name.capacity() + 32;
     bytes += o.modifiers.capacity() * sizeof(Modifier);
     bytes += o.extraMaterials.capacity() * sizeof(Material);
   }
@@ -5494,6 +5496,7 @@ void Document::BuildLines() {
   }
   lineVertices.reserve(wireFloats);
   const float wire[4] = {0.035f, 0.035f, 0.035f, 0.72f};
+  const float seamColor[4] = {0.95f, 0.22f, 0.22f, 0.95f};
   for (int e = 0; e < static_cast<int>(topo.edges.size()); ++e) {
     const Edge& edge = topo.edges[e];
     bool selected = false;
@@ -5507,7 +5510,9 @@ void Document::BuildLines() {
         }
       }
     }
-    const float* color = selected ? accent : wire;
+    const EdgeAttribute* attr = FindEdgeAttribute(obj->mesh, EdgeKey(edge.a, edge.b));
+    const bool seam = attr && (attr->flags & kEdgeSeam) != 0;
+    const float* color = selected ? accent : (seam ? seamColor : wire);
     pushWorld(WorldPoint(*obj, obj->mesh.positions[edge.a]), color);
     pushWorld(WorldPoint(*obj, obj->mesh.positions[edge.b]), color);
   }
@@ -5817,6 +5822,19 @@ std::string Document::SceneJson() const {
     }
     out << "],";
     out << "\"hasUV\":" << (o.mesh.cornerUV.size() == o.mesh.CornerCount() ? "true" : "false") << ",";
+    out << "\"uvActive\":" << o.mesh.activeUVLayer << ",";
+    out << "\"uvLayers\":[";
+    for (size_t ui = 0; ui < o.mesh.uvLayers.size(); ++ui) {
+      if (ui > 0) out << ",";
+      out << "{\"name\":\"" << JsonEscape(o.mesh.uvLayers[ui].name) << "\"}";
+    }
+    out << "],";
+    out << "\"uvSeams\":" << CountSeamEdges(o.mesh) << ",";
+    out << "\"uvIslands\":"
+        << (o.mesh.cornerUV.size() == o.mesh.CornerCount() && !o.mesh.faces.empty()
+                ? ComputeUVIslands(o.mesh).count
+                : 0)
+        << ",";
     out << "\"materials\":[";
     for (int mi = 0; mi < o.MaterialCount(); ++mi) {
       const Material& mat = o.MaterialSlot(mi);

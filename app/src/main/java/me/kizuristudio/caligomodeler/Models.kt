@@ -2,6 +2,7 @@ package me.kizuristudio.caligomodeler
 
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 const val TOOL_SELECT = 0
 const val TOOL_MOVE = 1
@@ -135,6 +136,10 @@ data class ObjectUi(
     val groups: Int = 0,
     val groupNames: List<String> = emptyList(),
     val hasUV: Boolean = false,
+    val uvActive: Int = 0,
+    val uvLayerNames: List<String> = emptyList(),
+    val uvSeams: Int = 0,
+    val uvIslands: Int = 0,
     val materials: List<MaterialUi> = emptyList()
 )
 
@@ -403,6 +408,10 @@ fun parseSceneJson(json: String): SceneUi {
                         groups = o.optInt("groups", 0),
                         groupNames = parseStringList(o.optJSONArray("groupNames")),
                         hasUV = o.optBoolean("hasUV", false),
+                        uvActive = o.optInt("uvActive", 0),
+                        uvLayerNames = parseUvLayerNames(o.optJSONArray("uvLayers")),
+                        uvSeams = o.optInt("uvSeams", 0),
+                        uvIslands = o.optInt("uvIslands", 0),
                         materials = materials
                     )
                 )
@@ -586,4 +595,88 @@ fun rgbToHex(r: Float, g: Float, b: Float): String {
     val gi = (g.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
     val bi = (b.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
     return String.format("#%02X%02X%02X", ri, gi, bi)
+}
+
+private fun parseUvLayerNames(json: org.json.JSONArray?): List<String> {
+    if (json == null) return emptyList()
+    val out = ArrayList<String>(json.length())
+    for (i in 0 until json.length()) {
+        val layer = json.optJSONObject(i) ?: continue
+        out.add(layer.optString("name", "UVMap"))
+    }
+    return out
+}
+
+data class UvEditorData(
+    val faceCount: Int,
+    val cornerCount: Int,
+    val layerCount: Int,
+    val activeLayer: Int,
+    val seamCount: Int,
+    val islandCount: Int,
+    val hasUV: Boolean,
+    val texelDensity: Int,
+    val faceStart: IntArray,
+    val faceLen: IntArray,
+    val faceIsland: IntArray,
+    val uvs: FloatArray,
+    val stretch: FloatArray,
+    val overlap: BooleanArray,
+    val selected: BooleanArray
+) {
+    val selectedFaces: Int get() = selected.count { it }
+    val overlapFaces: Int get() = overlap.count { it }
+    val maxStretch: Float get() = stretch.maxOrNull() ?: 0f
+}
+
+fun parseUvEditorData(buffer: ByteBuffer?): UvEditorData? {
+    if (buffer == null) return null
+    return try {
+        val data = buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        if (data.remaining() < 32) return null
+        val faceCount = data.int
+        val cornerCount = data.int
+        val layerCount = data.int
+        val activeLayer = data.int
+        val seamCount = data.int
+        val islandCount = data.int
+        val hasUV = data.int != 0
+        val texelDensity = data.int
+        if (faceCount < 0 || cornerCount < 0) return null
+        val headerBytes = 32
+        val faceStartBytes = faceCount * 4
+        val faceLenBytes = faceCount * 4
+        val faceIslandBytes = faceCount * 4
+        val uvBytes = cornerCount * 8
+        val stretchBytes = faceCount * 4
+        val flagBytes = faceCount * 2
+        val needed = headerBytes + faceStartBytes + faceLenBytes + faceIslandBytes + uvBytes + stretchBytes + flagBytes
+        if (data.remaining() < needed - headerBytes) return null
+        val faceStart = IntArray(faceCount) { data.int }
+        val faceLen = IntArray(faceCount) { data.int }
+        val faceIsland = IntArray(faceCount) { data.int }
+        val uvs = FloatArray(cornerCount * 2) { data.float }
+        val stretch = FloatArray(faceCount) { data.float }
+        val overlap = BooleanArray(faceCount) { data.get() != 0.toByte() }
+        val selected = BooleanArray(faceCount) { data.get() != 0.toByte() }
+        UvEditorData(
+            faceCount = faceCount,
+            cornerCount = cornerCount,
+            layerCount = layerCount,
+            activeLayer = activeLayer,
+            seamCount = seamCount,
+            islandCount = islandCount,
+            hasUV = hasUV,
+            texelDensity = texelDensity,
+            faceStart = faceStart,
+            faceLen = faceLen,
+            faceIsland = faceIsland,
+            uvs = uvs,
+            stretch = stretch,
+            overlap = overlap,
+            selected = selected
+        )
+    } catch (e: Exception) {
+        null
+    }
 }

@@ -87,7 +87,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Coluna de ferramentas à esquerda do viewport: Esculpir, Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
                 "Viewport central: é a área 3D onde você vê, seleciona e manipula a cena. No topo ficam o seletor de modo e as opções da ferramenta ativa.",
                 "Canto superior direito do viewport: gizmo de navegação com os eixos X, Y e Z e botões redondos de aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva e ortográfica.",
-                "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena e Arquivo. O Outliner mostra a hierarquia em árvore, com setas para abrir e fechar os filhos e recuo por nível. Arraste a divisória para redimensionar ou recolher o painel.",
+                "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena, UV, Precisão e Arquivo. O Outliner mostra a hierarquia em árvore, com setas para abrir e fechar os filhos e recuo por nível. Arraste a divisória para redimensionar ou recolher o painel.",
                 "Barra de status inferior: dica da ferramenta ativa, contagem de vértices, arestas, faces e triângulos e a versão instalada."
             ),
             paragraph(
@@ -364,7 +364,38 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "GLB e GLTF importados trazem os materiais e as texturas de cor base para os slots do objeto. Use Gerar UV em caixa para criar coordenadas de textura simples quando a malha ainda não tem UV; a textura passa a aparecer no viewport e nas exportações que suportam material."
             ),
             note(
-                "Cada slot tem sua própria textura de cor base. Cores por canto de face e UVs ficam guardados no projeto e sobrevivem a operações que preservam os atributos da malha."
+                "Cada slot tem sua própria textura de cor base. Cores por canto de face e camadas de UV ficam guardadas no projeto e sobrevivem a operações que preservam os atributos da malha; para desdobrar, projetar e empacotar use a aba UV."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "UV",
+        summary = "Camadas de UV, costuras, desdobramento, projeções, empacotamento, editor 2D e exportação de layout.",
+        blocks = listOf(
+            paragraph(
+                "A aba UV do painel de propriedades reúne as ferramentas para desdobrar a malha ativa e preparar a textura. Um objeto pode ter várias camadas de UV; a camada ativa é a que aparece no viewport, no editor 2D e nas exportações."
+            ),
+            titledSteps(
+                "Desdobrar e empacotar em poucos passos",
+                "Selecione o objeto e abra a aba UV.",
+                "Para uma peça simples, toque em Cubo, Cilindro ou Esfera e escolha o eixo da projeção. Para uma forma orgânica, use Ângulo, Conformal ou Mín. esticamento.",
+                "Se quiser controlar onde a malha abre, no modo Aresta selecione as arestas e use Marcar como costura; o ângulo da seção Costuras marca de uma vez todas as arestas acima do limite.",
+                "Ajuste a margem e toque em Empacotar para encaixar as ilhas dentro do quadrado de 0 a 1 sem sobreposição.",
+                "Toque em Abrir editor para ver e editar as UVs em 2D sobre o viewport."
+            ),
+            bullets(
+                "Camadas UV: + Copiar duplica a camada ativa, + Vazia cria uma camada nova e a lixeira remove a camada escolhida. A camada ativa ganha o marcador laranja.",
+                "Costuras: as arestas marcadas aparecem em vermelho no viewport quando a malha está nos modos de edição. Costurar junta duas ilhas pela aresta selecionada e Soldar aproxima os cantos; as duas limpam a marca da costura.",
+                "Desdobrar: Ângulo dobra a ilha pelas arestas de costura, Conformal distribui o esticamento de modo uniforme e Mín. esticamento relaxa o resultado conformal.",
+                "Projeções: Cubo, Cilindro e Esfera usam o eixo escolhido, e Projetar da vista usa a câmera atual do viewport.",
+                "Editor 2D: toque para selecionar uma face ou uma ilha, arraste para selecionar em caixa e use dois dedos para mover e aproximar. O modo de seleção Substituir, Somar ou Subtrair vale para o editor de UV e fica sincronizado com a seleção 3D.",
+                "Densidade de texel: escolha os pixels por unidade e o tamanho da textura, toque em Aplicar e use Copiar para todas para igualar as ilhas.",
+                "Transformar e alinhar: mover em U e V, girar, escalar, espelhar, distribuir e alinhar as ilhas selecionadas.",
+                "Avisos: o editor pinta em laranja claro as faces selecionadas, em vermelho as faces com sobreposição e em tom quente o esticamento alto.",
+                "Exportar layout: SVG ou PNG transparente com as ilhas da camada ativa vão para Downloads/CaligoModeler."
+            ),
+            note(
+                "O editor de UV trabalha na camada ativa do objeto ativo. Se nenhuma face estiver selecionada no modo de edição, as ferramentas de transformação e alinhamento valem para a malha inteira, como no modo Objeto."
             )
         )
     ),
@@ -381,10 +412,10 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Hierarquia: escolha um pai para o objeto ativo na seção Hierarquia. O filho passa a herdar a transformação do pai e aparece recuado abaixo dele no Outliner. Mover o pai move os filhos; mover o filho age só nele. Um objeto não pode ser pai de si mesmo nem criar um ciclo.",
                 "Duplicar um objeto com filhos copia a subárvore inteira e apaga um pai reparenta os filhos para a raiz. Toda importação cria uma raiz principal com o nome do arquivo, e GLB e GLTF mantêm os nós vazios, a hierarquia e as transformações locais dentro dela.",
                 "Coleções: na aba Cena, crie coleções, oculte ou mostre uma coleção inteira pelo ícone de olho e mova o objeto ativo para a coleção escolhida. Ocultar uma coleção oculta todos os objetos dela.",
-                "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo."
+                "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo. A aba UV traz o editor 2D, camadas, desdobramento e empacotamento."
             ),
             note(
-                "Projetos antigos dos formatos v1, v2 e v3 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos e sem marcas de aresta."
+                "Projetos antigos dos formatos v1 a v5 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos, sem marcas de aresta e uma camada de UV sincronizada com os cantos gravados."
             )
         )
     ),

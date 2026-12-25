@@ -352,6 +352,32 @@ class Document {
   bool SetActiveMaterialSlot(int slot);
   int AddImageAsset(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes);
 
+  // Phase 5 UV tools for the active object. All of them record undo.
+  int UVAddLayer(const std::string& layerName, bool copyCurrent);
+  bool UVRemoveLayer(int index);
+  bool UVSetActiveLayer(int index);
+  bool UVRenameLayer(int index, const std::string& layerName);
+  bool UVUnwrap(int mode);
+  bool UVProject(int mode, float scale, int axis);
+  bool UVProjectFromView();
+  int UVMarkSharpSeams(float angleDeg);
+  bool UVClearSeams();
+  bool UVPack(float margin, bool allowRotate);
+  bool UVStitchSelected();
+  bool UVWeldSelected();
+  bool UVSetTexelDensity(float pixelsPerUnit, float textureSize);
+  bool UVCopyTexelDensity(bool all);
+  bool UVTransform(int kind, float value, int axis);
+  bool UVAlign(int axis, int mode);
+  bool UVDistribute(int axis);
+  bool UVMirror(int axis);
+  bool UVEditorPick(float u, float v, int mode, int op, float tolerance);
+  bool UVEditorBoxSelect(float u0, float v0, float u1, float v1, int mode, int op);
+  bool ExportUVLayoutToFile(const std::string& path, bool png, int size, float lineWidth, bool transparent);
+  // Packed UV editor buffer: header, face tables, UV corners, stretch and
+  // selection used by the 2D UV canvas.
+  std::vector<uint8_t> BuildUVEditorData() const;
+
   // Attribute tools for the active object.
   // Phase 3 precision, snapping and history.
   void SetCursor3D(const Vec3& value);

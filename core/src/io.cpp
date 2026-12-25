@@ -18,7 +18,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 5;
+constexpr uint32_t kProjectVersion = 6;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -342,6 +342,14 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     writeCornerVec2(object.mesh.cornerUV);
     writeCornerVec4(object.mesh.cornerColor);
     writeCornerVec3(object.mesh.cornerNormal);
+    const uint32_t uvLayerCount = static_cast<uint32_t>(object.mesh.uvLayers.size());
+    WritePod(out, uvLayerCount);
+    for (const UVLayer& layer : object.mesh.uvLayers) {
+      WriteString(out, layer.name);
+      writeCornerVec2(layer.uv);
+    }
+    const int32_t activeUVLayer = static_cast<int32_t>(object.mesh.activeUVLayer);
+    WritePod(out, activeUVLayer);
     const uint32_t faceMaterialCount = static_cast<uint32_t>(object.mesh.faceMaterial.size());
     WritePod(out, faceMaterialCount);
     for (uint16_t slot : object.mesh.faceMaterial) WritePod(out, slot);
@@ -563,6 +571,27 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
         return true;
       };
       if (!readCornerUV() || !readCornerColor() || !readCornerNormal()) return false;
+      if (version >= 6) {
+        uint32_t uvLayerCount = 0;
+        if (!ReadPod(in, uvLayerCount) || uvLayerCount > 64) return false;
+        object.mesh.uvLayers.resize(uvLayerCount);
+        for (UVLayer& layer : object.mesh.uvLayers) {
+          if (!ReadString(in, layer.name)) return false;
+          uint32_t count = 0;
+          if (!ReadPod(in, count)) return false;
+          if (count > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(count) * sizeof(Vec2), "abrir o projeto")) {
+            return false;
+          }
+          layer.uv.resize(count);
+          for (Vec2& value : layer.uv) {
+            if (!ReadPod(in, value.x) || !ReadPod(in, value.y)) return false;
+          }
+        }
+        int32_t activeUVLayer = 0;
+        if (!ReadPod(in, activeUVLayer)) return false;
+        object.mesh.activeUVLayer =
+            uvLayerCount == 0 ? 0 : ClampInt(activeUVLayer, 0, static_cast<int>(uvLayerCount) - 1);
+      }
       uint32_t materialCount = 0;
       if (!ReadPod(in, materialCount)) return false;
       if (materialCount > 0 && !doc.CheckMemoryBudget(static_cast<size_t>(materialCount) * sizeof(uint16_t), "abrir o projeto")) {

@@ -55,8 +55,12 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -210,6 +214,17 @@ fun EditorScreen(vm: EditorViewModel) {
                                 .align(Alignment.TopEnd)
                                 .padding(8.dp)
                         )
+
+                        if (vm.uvEditorVisible) {
+                            UVEditorPanel(
+                                vm = vm,
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 8.dp, top = 46.dp, bottom = 30.dp)
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(0.48f)
+                            )
+                        }
 
                         if (vm.sculptMode) {
                             ViewHint(
@@ -1790,6 +1805,299 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
             onClick = { if (!vm.sculptMode) vm.toggleLoop() },
             size = 30
         )
+    }
+}
+
+// ---- UV editor overlay -----------------------------------------------------
+
+private class UvCanvasView {
+    var width = 0f
+    var height = 0f
+    var zoom by mutableFloatStateOf(1f)
+    var panX by mutableFloatStateOf(0f)
+    var panY by mutableFloatStateOf(0f)
+    var box by mutableStateOf<MarqueeRect?>(null)
+
+    fun side(): Float = minOf(width, height) * 0.86f * zoom
+    fun originX(): Float = (width - side()) * 0.5f + panX
+    fun originY(): Float = (height - side()) * 0.5f + panY
+
+    fun toScreen(u: Float, v: Float): Offset {
+        val s = side()
+        return Offset(originX() + u * s, originY() + (1f - v) * s)
+    }
+
+    fun toUv(x: Float, y: Float): FloatArray {
+        val s = side().coerceAtLeast(1f)
+        return floatArrayOf((x - originX()) / s, 1f - (y - originY()) / s)
+    }
+
+    fun reset() {
+        zoom = 1f
+        panX = 0f
+        panY = 0f
+    }
+}
+
+@Composable
+private fun UVEditorPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
+    val data = vm.uvEditorData
+    val view = remember { UvCanvasView() }
+    val island = vm.uvSelectMode == 1
+    Column(
+        modifier = modifier
+            .background(Kz.Panel.copy(alpha = 0.97f), FlatShape)
+            .border(1.dp, Kz.Border, FlatShape)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(26.dp)
+                .background(Kz.InkLift)
+                .padding(start = 8.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "UV 2D",
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = Kz.Paper
+            )
+            Spacer(Modifier.width(4.dp))
+            FlatButton(
+                text = "Faces",
+                onClick = { vm.setUvSelectMode(0) },
+                active = !island,
+                height = 20
+            )
+            Spacer(Modifier.width(2.dp))
+            FlatButton(
+                text = "Ilhas",
+                onClick = { vm.setUvSelectMode(1) },
+                active = island,
+                height = 20
+            )
+            Spacer(Modifier.weight(1f))
+            IconButton(
+                kind = KIconKind.Frame,
+                onClick = { view.reset() },
+                boxSize = 22,
+                iconSize = 12,
+                label = "Encaixar UV na vista"
+            )
+            IconButton(
+                kind = KIconKind.Close,
+                onClick = { vm.setUvEditorVisible(false) },
+                boxSize = 22,
+                iconSize = 11,
+                label = "Fechar editor de UV"
+            )
+        }
+        HDivider(color = Kz.Border)
+        val current = data
+        if (current == null || !current.hasUV || current.faceCount == 0) {
+            Text(
+                text = "A camada ativa não tem UVs. Na aba UV, desdobre ou projete a malha para começar.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Kz.Muted,
+                modifier = Modifier.padding(10.dp)
+            )
+            return@Column
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .background(Kz.Ink)
+        ) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .pointerInput(vm, island) {
+                        uvCanvasGestures(vm, view, island)
+                    }
+            ) {
+                view.width = size.width
+                view.height = size.height
+                drawUvCanvas(view, current)
+            }
+            Text(
+                text = "${if (island) "Ilhas" else "Faces"} · ${current.selectedFaces}/${current.faceCount} selecionadas · toque para marcar, arraste para caixa, dois dedos movem e aproximam",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.PaperDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(4.dp)
+                    .background(Kz.Ink.copy(alpha = 0.55f), FlatShape)
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            )
+            view.box?.let { rect ->
+                MarqueeOverlay(rect = rect, modifier = Modifier.matchParentSize())
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawUvCanvas(view: UvCanvasView, data: UvEditorData) {
+    val side = view.side()
+    val ox = view.originX()
+    val oy = view.originY()
+    if (side < 2f) return
+    val cells = 8
+    val cell = side / cells
+    for (iy in 0 until cells) {
+        for (ix in 0 until cells) {
+            val light = (ix + iy) % 2 == 0
+            drawRect(
+                color = if (light) Kz.InkLift.copy(alpha = 0.55f) else Kz.Panel.copy(alpha = 0.45f),
+                topLeft = Offset(ox + ix * cell, oy + iy * cell),
+                size = Size(cell, cell)
+            )
+        }
+    }
+    for (k in 0..4) {
+        val t = k / 4f
+        val color = if (k == 2) Kz.BorderStrong.copy(alpha = 0.75f) else Kz.Border.copy(alpha = 0.55f)
+        drawLine(color, Offset(ox + t * side, oy), Offset(ox + t * side, oy + side), strokeWidth = 1f)
+        drawLine(color, Offset(ox, oy + t * side), Offset(ox + side, oy + t * side), strokeWidth = 1f)
+    }
+    drawRect(
+        color = Kz.BorderStrong,
+        topLeft = Offset(ox, oy),
+        size = Size(side, side),
+        style = Stroke(width = 1.5f)
+    )
+    fun drawFaces(selectedPass: Boolean) {
+        for (f in 0 until data.faceCount) {
+            val isSelected = data.selected[f]
+            if (isSelected != selectedPass) continue
+            val start = data.faceStart[f]
+            val len = data.faceLen[f]
+            if (start < 0 || len < 3 || start + len > data.cornerCount) continue
+            val path = Path()
+            for (k in 0 until len) {
+                val u = data.uvs[(start + k) * 2]
+                val v = data.uvs[(start + k) * 2 + 1]
+                val p = view.toScreen(u, v)
+                if (k == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+            }
+            path.close()
+            val overlap = data.overlap[f]
+            val stretch = data.stretch[f]
+            val fill = when {
+                isSelected -> Kz.Ember.copy(alpha = 0.26f)
+                overlap -> Kz.Danger.copy(alpha = 0.24f)
+                stretch > 0.35f -> Color(0xFFE0A030).copy(alpha = 0.14f)
+                else -> Color.Transparent
+            }
+            if (fill != Color.Transparent) drawPath(path, fill)
+            val strokeColor = when {
+                isSelected -> Kz.Ember
+                overlap -> Kz.Danger
+                else -> Kz.PaperDim.copy(alpha = 0.6f)
+            }
+            drawPath(
+                path = path,
+                color = strokeColor,
+                style = Stroke(
+                    width = if (isSelected) 1.7f else 1f,
+                    join = StrokeJoin.Miter
+                )
+            )
+        }
+    }
+    drawFaces(false)
+    drawFaces(true)
+}
+
+private suspend fun androidx.compose.ui.input.pointer.PointerInputScope.uvCanvasGestures(
+    vm: EditorViewModel,
+    view: UvCanvasView,
+    island: Boolean
+) {
+    awaitEachGesture {
+        val first = awaitFirstDown(requireUnconsumed = false)
+        val slop = viewConfiguration.touchSlop
+        val downX = first.position.x
+        val downY = first.position.y
+        var lastX = downX
+        var lastY = downY
+        var moved = false
+        var twoFinger = false
+        var boxing = false
+        var lastCentroid: Offset? = null
+        var lastSpan = 0f
+        while (true) {
+            val event = awaitPointerEvent()
+            if (event.type == PointerEventType.Scroll) continue
+            val pressed = event.changes.filter { it.pressed }
+            if (pressed.isEmpty()) break
+            if (pressed.size >= 2) {
+                moved = true
+                twoFinger = true
+                if (boxing) {
+                    boxing = false
+                    view.box = null
+                }
+                var sumX = 0f
+                var sumY = 0f
+                for (change in pressed) {
+                    sumX += change.position.x
+                    sumY += change.position.y
+                }
+                val centroid = Offset(sumX / pressed.size, sumY / pressed.size)
+                var spanSum = 0f
+                for (change in pressed) {
+                    spanSum += hypot(change.position.x - centroid.x, change.position.y - centroid.y)
+                }
+                val span = spanSum / pressed.size
+                val prevCentroid = lastCentroid
+                val prevSpan = lastSpan
+                lastCentroid = centroid
+                lastSpan = span
+                if (prevCentroid != null && prevSpan > 1f) {
+                    val anchor = view.toUv(centroid.x, centroid.y)
+                    view.panX += centroid.x - prevCentroid.x
+                    view.panY += centroid.y - prevCentroid.y
+                    if (span > 1f) {
+                        val factor = (span / prevSpan).coerceIn(0.5f, 2f)
+                        view.zoom = (view.zoom * factor).coerceIn(0.25f, 24f)
+                    }
+                    val side = view.side()
+                    view.panX = centroid.x - ((view.width - side) * 0.5f + anchor[0] * side)
+                    view.panY = centroid.y - ((view.height - side) * 0.5f + (1f - anchor[1]) * side)
+                }
+                for (change in pressed) change.consume()
+            } else {
+                val change = pressed[0]
+                val x = change.position.x
+                val y = change.position.y
+                if (!twoFinger) {
+                    if (!moved && hypot(x - downX, y - downY) > slop) {
+                        moved = true
+                        boxing = true
+                    }
+                    if (boxing) {
+                        view.box = MarqueeRect(downX, downY, x, y)
+                    }
+                    lastX = x
+                    lastY = y
+                }
+                change.consume()
+            }
+        }
+        if (twoFinger) {
+            // The two finger gesture already panned and zoomed.
+        } else if (boxing) {
+            view.box = null
+            val a = view.toUv(downX, downY)
+            val b = view.toUv(lastX, lastY)
+            vm.uvEditorBoxSelect(a[0], a[1], b[0], b[1], island, vm.selectionOp)
+        } else if (!moved) {
+            val p = view.toUv(downX, downY)
+            vm.uvEditorPick(p[0], p[1], island, vm.selectionOp, 0.02f)
+        }
     }
 }
 
