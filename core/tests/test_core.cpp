@@ -3649,12 +3649,17 @@ void TestImportHierarchy() {
     Check(doc.ApplyTransform(2, 0, 2.0f), "scale imported root");
     doc.SelectObject(static_cast<int>(base + 1));
     const Mat4 worldChild = ObjectWorldMatrix(doc.state.objects[base + 1], doc.state.objects);
+    const Aabb childBox = MeshBounds(doc.state.objects[base + 1].mesh);
+    const Vec3 localCenter = (childBox.min + childBox.max) * 0.5f;
+    const Vec4 worldCenter =
+        Mat4MulVec4(worldChild, {localCenter.x, localCenter.y, localCenter.z, 1.0f});
+    const Vec3 expectedPivot{worldCenter.x, worldCenter.y, worldCenter.z};
     bool pivotVisible = false;
     const Vec3 pivot = doc.SelectionPivot(&pivotVisible);
-    Check(pivotVisible && Near(pivot.x, worldChild.m[12], 1.0e-4f) &&
-              Near(pivot.y, worldChild.m[13], 1.0e-4f) &&
-              Near(pivot.z, worldChild.m[14], 1.0e-4f),
-          "selection pivot follows parent hierarchy");
+    Check(pivotVisible && Near(pivot.x, expectedPivot.x, 1.0e-4f) &&
+              Near(pivot.y, expectedPivot.y, 1.0e-4f) &&
+              Near(pivot.z, expectedPivot.z, 1.0e-4f),
+          "selection pivot follows parent hierarchy at geometry center");
     const Vec3 childBefore{worldChild.m[12], worldChild.m[13], worldChild.m[14]};
     Check(doc.ApplyTransform(0, 1, 1.0f), "move child under scaled parent");
     const Mat4 worldChildAfter = ObjectWorldMatrix(doc.state.objects[base + 1], doc.state.objects);
@@ -3703,6 +3708,174 @@ void TestImportHierarchy() {
   Check(gotVertex && firstX > 3.5f, "obj export applies parent hierarchy transform");
 }
 
+void TestObjectPivotRemeshSubdivisionExact() {
+  auto volume = [](const Mesh& mesh) {
+    float total = 0.0f;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const auto& v = mesh.faces[f].v;
+      for (size_t i = 1; i + 1 < v.size(); ++i) {
+        const Vec3& a = mesh.positions[v[0]];
+        const Vec3& b = mesh.positions[v[i]];
+        const Vec3& c = mesh.positions[v[i + 1]];
+        total += Dot(a, Cross(b, c)) / 6.0f;
+      }
+    }
+    return std::fabs(total);
+  };
+
+  // Bounding box center of the evaluated geometry in object mode.
+  {
+    Document doc;
+    Object& obj = doc.state.objects[0];
+    obj.mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    for (Vec3& p : obj.mesh.positions) p.x += 0.5f;
+    obj.position = {0.0f, 0.0f, 0.0f};
+    obj.rotation = {0.0f, 0.0f, 0.0f, 1.0f};
+    obj.scale = {1.0f, 1.0f, 1.0f};
+    doc.SetPivotMode(0);
+    bool visible = false;
+    const Vec3 pivot = doc.SelectionPivot(&visible);
+    Check(visible && Near(pivot.x, 0.5f, 1.0e-4f) && Near(pivot.y, 0.5f, 1.0e-4f) &&
+              Near(pivot.z, 0.0f, 1.0e-4f),
+          "object pivot at geometry center");
+    Check(doc.ApplyTransform(1, 2, 90.0f), "rotate object around geometry center");
+    const Mat4 rotatedWorld = ObjectWorldMatrix(doc.state.objects[0], doc.state.objects);
+    const Vec4 rotatedCenter = Mat4MulVec4(rotatedWorld, {0.5f, 0.5f, 0.0f, 1.0f});
+    Check(Near(rotatedCenter.x, 0.5f, 1.0e-4f) && Near(rotatedCenter.y, 0.5f, 1.0e-4f) &&
+              Near(rotatedCenter.z, 0.0f, 1.0e-4f),
+          "object rotation keeps geometry center fixed");
+    Check(Near(obj.position.x, 0.5f, 1.0e-4f) && Near(obj.position.y, 0.0f, 1.0e-4f) &&
+              Near(obj.position.z, 0.5f, 1.0e-4f),
+          "object rotation orbits origin around geometry center");
+    Check(doc.Undo(), "undo object rotation around center");
+    Check(doc.ApplyTransform(2, 0, 2.0f), "scale object around geometry center");
+    const Mat4 scaledWorld = ObjectWorldMatrix(doc.state.objects[0], doc.state.objects);
+    const Vec4 scaledCenter = Mat4MulVec4(scaledWorld, {0.5f, 0.5f, 0.0f, 1.0f});
+    Check(Near(scaledCenter.x, 0.5f, 1.0e-4f) && Near(scaledCenter.y, 0.5f, 1.0e-4f) &&
+              Near(doc.state.objects[0].position.x, -0.5f, 1.0e-4f) &&
+              Near(doc.state.objects[0].position.y, -0.5f, 1.0e-4f) &&
+              Near(doc.state.objects[0].scale.x, 2.0f, 1.0e-4f),
+          "object scale keeps geometry center fixed and moves origin");
+    Check(doc.Undo(), "undo object scale around center");
+    doc.SetPivotMode(5);
+    const Vec3 originPivot = doc.SelectionPivot(&visible);
+    Check(visible && Near(originPivot.x, 0.0f, 1.0e-4f) && Near(originPivot.y, 0.0f, 1.0e-4f) &&
+              Near(originPivot.z, 0.0f, 1.0e-4f),
+          "origin pivot mode keeps object origin");
+    Check(doc.ApplyTransform(1, 2, 90.0f), "rotate object around origin");
+    Check(Near(doc.state.objects[0].position.x, 0.0f, 1.0e-4f) &&
+              Near(doc.state.objects[0].position.z, 0.0f, 1.0e-4f),
+          "origin pivot rotates in place");
+    doc.SetCursor3D({2.0f, 0.0f, 0.0f});
+    doc.SetPivotMode(1);
+    const Vec3 cursorPivot = doc.SelectionPivot(&visible);
+    Check(visible && Near(cursorPivot.x, 2.0f, 1.0e-4f) && Near(cursorPivot.y, 0.0f, 1.0e-4f) &&
+              Near(cursorPivot.z, 0.0f, 1.0e-4f),
+          "cursor pivot follows cursor in object mode");
+    doc.SetPivotMode(0);
+  }
+
+  // Remesh modifier: voxels, blocks and smoothing.
+  {
+    Document doc;
+    Check(doc.AddModifier(static_cast<int>(ModifierType::Remesh)), "add remesh modifier");
+    Check(doc.state.objects[0].modifiers.size() == 1 &&
+              doc.state.objects[0].modifiers[0].type == ModifierType::Remesh,
+          "remesh modifier stored");
+    const Modifier& mod = doc.state.objects[0].modifiers[0];
+    Check(Near(mod.params[0], 0.0f) && Near(mod.params[1], 0.1f) && Near(mod.params[2], 2.0f),
+          "remesh modifier defaults");
+    Check(doc.SetModifierParam(0, 1, 0.25f) && Near(doc.state.objects[0].modifiers[0].params[1], 0.25f),
+          "remesh voxel size");
+    Check(doc.SetModifierParam(0, 2, 3.0f) && Near(doc.state.objects[0].modifiers[0].params[2], 3.0f),
+          "remesh smooth iterations");
+    Check(doc.SetModifierParam(0, 0, 9.0f) && Near(doc.state.objects[0].modifiers[0].params[0], 2.0f),
+          "remesh mode clamps");
+    Check(!doc.SetModifierParam(0, 3, 1.0f), "remesh rejects unused param");
+    const Mesh smoothed = EvaluateObject(doc.state.objects[0], nullptr, 0, false);
+    Check(!smoothed.Empty() && IsClosedManifold(smoothed), "remesh smoothing mode closed");
+    doc.SetModifierParam(0, 0, 0.0f);
+    const Mesh voxels = EvaluateObject(doc.state.objects[0], nullptr, 0, false);
+    Check(!voxels.Empty() && IsClosedManifold(voxels), "remesh voxel mode closed");
+    doc.SetModifierParam(0, 0, 1.0f);
+    const Mesh blocks = EvaluateObject(doc.state.objects[0], nullptr, 0, false);
+    Check(!blocks.Empty() && IsClosedManifold(blocks), "remesh block mode closed");
+    bool allQuads = true;
+    for (const Face& face : blocks.faces) {
+      if (face.v.size() != 4) allQuads = false;
+    }
+    Check(allQuads, "remesh block mode outputs quads");
+
+    const Mesh directBlocks = BlockRemeshMesh(MakeBox(1.0f, 1.0f, 1.0f), 0.25f);
+    Check(!directBlocks.Empty(), "block remesh direct produces mesh");
+    const Aabb bounds = MeshBounds(directBlocks);
+    Check(bounds.max.x - bounds.min.x > 0.9f && bounds.max.x - bounds.min.x < 1.6f,
+          "block remesh keeps bounds");
+    const Mesh directVoxels = RemeshModifierMesh(MakeBox(1.0f, 1.0f, 1.0f), 0, 0.25f, 2);
+    Check(!directVoxels.Empty() && IsClosedManifold(directVoxels), "remesh helper voxel mode");
+    const Mesh directSmooth = RemeshModifierMesh(MakeBox(1.0f, 1.0f, 1.0f), 2, 0.25f, 2);
+    Check(!directSmooth.Empty() && IsClosedManifold(directSmooth), "remesh helper smooth mode");
+  }
+
+  // Subdivision viewport and render levels.
+  {
+    Object obj;
+    obj.mesh = MakeBox(1.0f, 1.0f, 1.0f);
+    obj.modifiers.push_back({ModifierType::Subdivision, true, {1.0f, 2.0f, 0.0f, 0.0f}});
+    const Mesh viewport = EvaluateObject(obj, nullptr, 0, false);
+    const Mesh render = EvaluateObject(obj, nullptr, 0, true);
+    Check(viewport.FaceCount() == 24, "subdivision viewport level used by default");
+    Check(render.FaceCount() == 96, "subdivision render level used for exports");
+    obj.modifiers[0].params[0] = 0.0f;
+    Check(EvaluateObject(obj, nullptr, 0, false).FaceCount() == 6,
+          "subdivision viewport level zero keeps cage");
+    Check(EvaluateObject(obj, nullptr, 0, true).FaceCount() == 96,
+          "subdivision render level independent from viewport");
+
+    Document doc;
+    doc.state.objects[0].modifiers.push_back({ModifierType::Subdivision, true, {0.0f, 1.0f, 0.0f, 0.0f}});
+    const std::string objPath = "/tmp/caligo_modeler_render_level.obj";
+    Check(doc.ExportModel(objPath, static_cast<int>(ExportFormat::Obj)), "export obj with render level");
+    std::ifstream in(objPath);
+    int vertexLines = 0;
+    int faceLines = 0;
+    std::string line;
+    while (std::getline(in, line)) {
+      if (line.rfind("v ", 0) == 0) ++vertexLines;
+      if (line.rfind("f ", 0) == 0) ++faceLines;
+    }
+    Check(vertexLines == 26 && faceLines == 24, "obj export uses subdivision render level");
+  }
+
+  // Exact rational boolean: volumes, coplanar faces and shared faces.
+  {
+    const Mesh box = MakeBox(1.0f, 1.0f, 1.0f);
+    Mesh shifted = box;
+    for (Vec3& p : shifted.positions) p.x += 0.25f;
+    const Mesh uni = BooleanMeshExact(box, shifted, 0, 1.0e-5f);
+    const Mesh diff = BooleanMeshExact(box, shifted, 1, 1.0e-5f);
+    const Mesh inter = BooleanMeshExact(box, shifted, 2, 1.0e-5f);
+    Check(Near(volume(uni), 1.25f, 1.0e-3f), "exact boolean union volume");
+    Check(Near(volume(diff), 0.25f, 1.0e-3f), "exact boolean difference volume");
+    Check(Near(volume(inter), 0.75f, 1.0e-3f), "exact boolean intersection volume");
+    Check(IsClosedManifold(uni) && IsClosedManifold(diff) && IsClosedManifold(inter),
+          "exact boolean results are closed manifolds");
+
+    const Mesh sameUnion = BooleanMeshExact(box, box, 0, 1.0e-5f);
+    const Mesh sameDiff = BooleanMeshExact(box, box, 1, 1.0e-5f);
+    Check(Near(volume(sameUnion), 1.0f, 1.0e-3f), "exact boolean coplanar identical union volume");
+    Check(sameDiff.Empty() || volume(sameDiff) < 1.0e-4f, "exact boolean identical difference is empty");
+
+    Mesh touching = box;
+    for (Vec3& p : touching.positions) p.x += 1.0f;
+    const Mesh touchUnion = BooleanMeshExact(box, touching, 0, 1.0e-5f);
+    Check(Near(volume(touchUnion), 2.0f, 1.0e-3f), "exact boolean touching shared face union volume");
+
+    const Mesh tolResult = BooleanMeshTol(box, shifted, 0, 1.0e-5f);
+    Check(Near(volume(tolResult), 1.25f, 1.0e-3f), "boolean modifier path uses exact solver on small meshes");
+  }
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -3730,6 +3903,7 @@ int main() {
   TestSculptUpdateRegression();
   TestPhase3Modeling();
   TestPhase4Modifiers();
+  TestObjectPivotRemeshSubdivisionExact();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

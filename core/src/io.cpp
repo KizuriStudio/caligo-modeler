@@ -749,7 +749,7 @@ bool ExportOBJFile(const Document& doc, const std::string& path) {
   bool any = false;
   for (const Object& object : doc.state.objects) {
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object, &doc.state.objects);
+    const Mesh eval = EvaluateObject(object, &doc.state.objects, 0, true);
     if (eval.faces.empty()) continue;
     any = true;
     out << "o " << ObjName(object.name) << "\n";
@@ -778,7 +778,7 @@ bool ExportSTLFile(const Document& doc, const std::string& path) {
   std::vector<Tri> tris;
   for (const Object& object : doc.state.objects) {
     if (!object.visible) continue;
-    const Mesh eval = EvaluateObject(object, &doc.state.objects);
+    const Mesh eval = EvaluateObject(object, &doc.state.objects, 0, true);
     const Mat4 world = ObjectWorldMatrix(object, doc.state.objects);
     auto worldPoint = [&](int index) {
       const Vec3& p = eval.positions[static_cast<size_t>(index)];
@@ -835,7 +835,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
     if (object.mesh.Empty() && !object.HasEnabledModifiers()) continue;
-    const Mesh eval = EvaluateObject(object, &doc.state.objects);
+    const Mesh eval = EvaluateObject(object, &doc.state.objects, 0, true);
     if (eval.faces.empty()) continue;
     const Topology topo = BuildTopology(eval);
     std::vector<Vec3> faceNormals(eval.FaceCount());

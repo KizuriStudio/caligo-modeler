@@ -146,6 +146,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Snap arredonda o arraste para grade de 0,25, giro de 15 graus e escala de 0,1. O valor atual aparece no centro inferior do viewport.",
                 "Na aba Precisão do painel lateral, o Snap magnético tem alvos separados para vértice, aresta, face, meio, incremento e rotação, com ajuste do incremento e do passo de giro.",
                 "Ainda na aba Precisão ficam a trava de eixo X, Y ou Z para o arraste, o espelho de transformação em X, Y ou Z, o pivô de rotação e escala e o Cursor 3D.",
+                "No modo Objeto, o pivô padrão é o centro da caixa delimitadora da malha avaliada em mundo, então giros e escalas mantêm a geometria no lugar. Origem do objeto usa o ponto base do objeto e Cursor 3D usa o ponto marcado.",
+                "No modo de edição, o pivô Mediana usa o centro dos vértices selecionados; Ativo, o último vértice selecionado; Caixa, o centro da caixa dos selecionados.",
                 "O Cursor 3D pode ser digitado em X, Y e Z ou capturado no viewport pelo botão Capturar cursor. Com ele como pivô, giros e escalas acontecem ao redor do ponto marcado."
             ),
             paragraph(
@@ -243,11 +245,11 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             bullets(
                 "Espelho: reflete o objeto em um dos eixos, com opção de cortar no plano para não duplicar a parte central.",
                 "Array: repete o objeto em linha ao longo de um eixo, com quantidade e deslocamento.",
-                "Subdivisão: suaviza com Catmull-Clark em níveis de 0 a 4, respeitando marcas de crease das arestas e com opção de manter cantos totalmente vinculados na posição original.",
+                "Subdivisão: suaviza com Catmull-Clark e tem níveis separados de Viewport e Render, de 0 a 4. O viewport usa o nível de visualização; exportações OBJ, STL e GLB usam o nível de renderização. Respeita marcas de crease das arestas e tem opção de manter cantos totalmente vinculados na posição original.",
                 "Solidificar: dá espessura à superfície do objeto.",
                 "Triangular: transforma as faces em triângulos para exportação ou acabamento.",
                 "Bisel: chanfra as arestas com largura e segmentos.",
-                "Booleano: combina com outro objeto ou com toda uma coleção por união, diferença ou interseção, com tolerância de solda ajustável e tratamento de faces coplanares.",
+                "Booleano: combina com outro objeto ou com toda uma coleção por união, diferença ou interseção, com tolerância de solda ajustável e tratamento de faces coplanares. Malhas pequenas usam aritmética racional exata; malhas densas usam o caminho tolerante para manter a resposta interativa.",
                 "Deformar simples: torce, afunila, dobra ou estica o objeto ao redor de X, Y ou Z, com ângulo ou fator ajustável.",
                 "Moldar em forma: puxa os vértices em direção a uma esfera, cilindro ou cubo, com intensidade de 0 a 1 e eixo do cilindro escolhido.",
                 "Deslocar: move os vértices pelas normais ou por um eixo, amostrando ruído, Voronoi ou a cor dos vértices, com coordenadas de objeto, UV ou globais.",
@@ -260,7 +262,8 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Gaiola (Lattice): deforma a malha por interpolação com os pontos de outro objeto tratado como grade de controle.",
                 "Curva: deforma a malha ao longo do caminho de outro objeto, dobrando para o lado ou esticando, usando a ordem dos vértices do caminho.",
                 "Pele (Skin): gera volume ao redor das arestas com raio ajustável, fechando pontas e vértices isolados com tampas.",
-                "Multirresolução: subdivide a malha em níveis de 1 a 4 para preparar a escultura. Para esculpir guardando os níveis intermediários, use o painel Escultura."
+                "Multirresolução: subdivide a malha em níveis de 1 a 4 para preparar a escultura. Para esculpir guardando os níveis intermediários, use o painel Escultura.",
+                "Remesh: recria a malha em voxels, em blocos com faces quadradas ou em voxels seguidos de suavização, com tamanho de voxel e iterações de suavização ajustáveis."
             ),
             paragraph(
                 "Na pilha, as setas mudam a ordem em que os modificadores são calculados, o quadrado liga e desliga cada um, Aplicar este modificador grava na malha o resultado até aquele ponto da pilha e Aplicar todos grava de uma vez."

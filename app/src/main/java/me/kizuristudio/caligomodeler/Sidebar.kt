@@ -1383,18 +1383,34 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                 }
             }
             MODIFIER_SUBDIVISION -> {
-                val level = modifier.params[0].toInt().coerceIn(0, 4)
+                val viewLevel = modifier.params[0].roundToInt().coerceIn(0, 4)
+                val renderLevel = modifier.params[1].roundToInt().coerceIn(0, 4)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    FieldLabel("Nível", Modifier.weight(1f))
+                    FieldLabel("Viewport", Modifier.weight(1f))
                     for (option in 0..4) {
                         FlatButton(
                             text = option.toString(),
                             onClick = { vm.setModifierParam(index, 0, option.toFloat()) },
-                            active = level == option,
-                            height = 24
+                            active = viewLevel == option,
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(3.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FieldLabel("Render", Modifier.weight(1f))
+                    for (option in 0..4) {
+                        FlatButton(
+                            text = option.toString(),
+                            onClick = { vm.setModifierParam(index, 1, option.toFloat()) },
+                            active = renderLevel == option,
+                            height = 22
                         )
                     }
                 }
@@ -1403,6 +1419,12 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                     checked = modifier.params[2] > 0.5f,
                     onCheckedChange = { vm.setModifierParam(index, 2, if (it) 1f else 0f) },
                     label = "Manter cantos totalmente vinculados"
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = "O viewport usa o nível de visualização. Exportações OBJ, STL e GLB usam o nível de renderização.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted
                 )
             }
             MODIFIER_SOLIDIFY -> {
@@ -1967,6 +1989,53 @@ private fun ModifierPanel(vm: EditorViewModel, index: Int, modifier: ModifierUi,
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Subdivide para escultura. O detalhe é editado no modo Esculpir com multirresolução.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted
+                )
+            }
+            MODIFIER_REMESH -> {
+                val remeshMode = modifier.params[0].roundToInt().coerceIn(0, 2)
+                val remeshNames = listOf("Voxels", "Blocos", "Suavização")
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    remeshNames.forEachIndexed { value, name ->
+                        FlatButton(
+                            text = name,
+                            onClick = { vm.setModifierParam(index, 0, value.toFloat()) },
+                            active = remeshMode == value,
+                            modifier = Modifier.weight(1f),
+                            height = 22
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                var voxelSize by remember(modifier.params[1]) {
+                    mutableFloatStateOf(modifier.params[1].coerceIn(0.01f, 0.5f))
+                }
+                LabeledSlider(
+                    label = "Tamanho do voxel",
+                    value = voxelSize,
+                    valueRange = 0.01f..0.5f,
+                    display = { formatDecimal(it, 2) },
+                    onValueChange = { voxelSize = it },
+                    onCommit = { vm.setModifierParam(index, 1, voxelSize) }
+                )
+                if (remeshMode == 2) {
+                    Spacer(Modifier.height(4.dp))
+                    val iterations = modifier.params[2].roundToInt().coerceIn(0, 10)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        FieldLabel("Iterações de suavização", Modifier.weight(1f))
+                        Stepper(
+                            valueText = iterations.toString(),
+                            onMinus = { if (iterations > 0) vm.setModifierParam(index, 2, (iterations - 1).toFloat()) },
+                            onPlus = { if (iterations < 10) vm.setModifierParam(index, 2, (iterations + 1).toFloat()) },
+                            canMinus = iterations > 0,
+                            canPlus = iterations < 10
+                        )
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "Recria a malha em voxels ou blocos. A suavização aplica iterações extras de relaxamento depois da remalhagem.",
                     style = MaterialTheme.typography.labelSmall,
                     color = Kz.Muted
                 )
@@ -2767,7 +2836,13 @@ private fun PrecisionProperties(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit
     Spacer(Modifier.height(10.dp))
     FieldLabel("Pivô de transformação")
     Spacer(Modifier.height(4.dp))
-    val pivots = listOf(0 to "Mediana", 1 to "Cursor 3D", 3 to "Ativo", 4 to "Caixa", 5 to "Origem")
+    val pivots = listOf(
+        0 to if (vm.scene.mode == MODE_OBJECT) "Centro" else "Mediana",
+        1 to "Cursor 3D",
+        3 to "Ativo",
+        4 to "Caixa",
+        5 to "Origem"
+    )
     for (row in 0 until 3) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (col in 0..1) {

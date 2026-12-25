@@ -47,6 +47,7 @@ const val MODIFIER_LATTICE = 16
 const val MODIFIER_CURVE = 17
 const val MODIFIER_SKIN = 18
 const val MODIFIER_MULTIRES = 19
+const val MODIFIER_REMESH = 20
 
 const val PRIMITIVE_BOX = 0
 const val PRIMITIVE_SPHERE = 1
@@ -75,10 +76,10 @@ val SCULPT_BRUSH_NAMES = listOf(
 )
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
-val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar", "Parafuso", "Arame", "Decimar", "Encolher no alvo", "Gaiola", "Curva", "Pele", "Multirresolução")
+val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar", "Parafuso", "Arame", "Decimar", "Encolher no alvo", "Gaiola", "Curva", "Pele", "Multirresolução", "Remesh")
 val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
 val PIVOT_MODE_NAMES = mapOf(
-    0 to "Mediana",
+    0 to "Centro / Mediana",
     1 to "Cursor 3D",
     2 to "Mediana",
     3 to "Ativo",

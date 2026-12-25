@@ -1459,6 +1459,7 @@ bool Document::AddModifier(int type) {
   else if (modifier.type == ModifierType::Curve) modifier.params = {0.0f, -1.0f, 1.0f, 0.0f};
   else if (modifier.type == ModifierType::Skin) modifier.params = {0.1f, 0.0f, 0.0f, 0.0f};
   else if (modifier.type == ModifierType::Multires) modifier.params = {1.0f, 0.0f, 0.0f, 0.0f};
+  else if (modifier.type == ModifierType::Remesh) modifier.params = {0.0f, 0.1f, 2.0f, 0.0f};
   else if (modifier.type == ModifierType::Boolean) {
     modifier.params = {0.0f, -1.0f, -1.0f, 0.0001f};
     for (int i = 0; i < static_cast<int>(state.objects.size()); ++i) {
@@ -1704,6 +1705,12 @@ bool Document::SetModifierParam(int index, int param, float value) {
       break;
     case ModifierType::Multires:
       if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 1, 4));
+      else return false;
+      break;
+    case ModifierType::Remesh:
+      if (param == 0) modifier.params[0] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 2));
+      else if (param == 1) modifier.params[1] = Clamp(value, 0.005f, 2.0f);
+      else if (param == 2) modifier.params[2] = static_cast<float>(ClampInt(static_cast<int>(value + 0.5f), 0, 10));
       else return false;
       break;
     case ModifierType::Boolean:
@@ -4186,10 +4193,9 @@ void Document::ApplyRotate(float angle, const Vec3& axis) {
     const Mat4 parentWorld = ParentWorldMatrix(*obj, state.objects);
     const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
     const Vec3 worldOrigin{world.m[12], world.m[13], world.m[14]};
-    if (pivotMode == 1) {
-      const Vec3 nextOrigin = cursor3D + QuatRotate(q, worldOrigin - cursor3D);
-      obj->position += WorldVectorToParentSpace(*obj, state.objects, nextOrigin - worldOrigin);
-    }
+    const Vec3 pivot = SelectionPivot(nullptr);
+    const Vec3 nextOrigin = pivot + QuatRotate(q, worldOrigin - pivot);
+    obj->position += WorldVectorToParentSpace(*obj, state.objects, nextOrigin - worldOrigin);
     const Quat parentRotation = RotationFromAffineMatrix(parentWorld);
     const Quat localRotation = QuatMultiply(
         QuatMultiply(QuatMultiply(InverseRotation(parentRotation), q), parentRotation), obj->rotation);
@@ -4228,13 +4234,12 @@ void Document::ApplyScale(float factor, int axis) {
   if (state.mode == SelectionMode::Object) {
     const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
     const Vec3 worldOrigin{world.m[12], world.m[13], world.m[14]};
-    if (pivotMode == 1) {
-      Vec3 d = worldOrigin - cursor3D;
-      if (axis < 0) d = d * factor;
-      else d[axis] *= factor;
-      const Vec3 nextOrigin = cursor3D + d;
-      obj->position += WorldVectorToParentSpace(*obj, state.objects, nextOrigin - worldOrigin);
-    }
+    const Vec3 pivot = SelectionPivot(nullptr);
+    Vec3 d = worldOrigin - pivot;
+    if (axis < 0) d = d * factor;
+    else d[axis] *= factor;
+    const Vec3 nextOrigin = pivot + d;
+    obj->position += WorldVectorToParentSpace(*obj, state.objects, nextOrigin - worldOrigin);
     if (axis < 0) obj->scale = obj->scale * factor;
     else obj->scale[axis] *= factor;
     return;
@@ -5060,6 +5065,19 @@ Vec3 Document::SelectionPivot(bool* visible) const {
     return {0.0f, 0.0f, 0.0f};
   }
   if (state.mode == SelectionMode::Object) {
+    if (pivotMode == 1) {
+      if (visible) *visible = true;
+      return cursor3D;
+    }
+    if (pivotMode != 5) {
+      const Mesh* evaluated = EvaluatedMesh(state.active);
+      const Mesh& geometry = (evaluated && !evaluated->positions.empty()) ? *evaluated : obj->mesh;
+      const Aabb box = MeshBounds(geometry);
+      if (box.valid) {
+        if (visible) *visible = true;
+        return WorldPoint(*obj, (box.min + box.max) * 0.5f);
+      }
+    }
     if (visible) *visible = true;
     const Mat4 world = ObjectWorldMatrix(*obj, state.objects);
     return {world.m[12], world.m[13], world.m[14]};

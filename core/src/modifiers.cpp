@@ -407,6 +407,60 @@ Mesh CsgPolygonsToMesh(const std::vector<CsgPolygon>& polys, float tolerance) {
   return out;
 }
 
+// Tolerant BSP path used for dense meshes, where the exact rational solver
+// would allocate too many big integers to stay interactive on devices.
+Mesh BooleanMeshFastTol(const Mesh& a, const Mesh& b, int operation, float tolerance) {
+  if (a.faces.empty()) return operation == 0 ? b : a;
+  if (b.faces.empty()) return operation == 2 ? Mesh{} : a;
+  CsgNode nodeA;
+  CsgNode nodeB;
+  nodeA.Build(MeshToCsgPolygons(a));
+  nodeB.Build(MeshToCsgPolygons(b));
+  if (operation == 0) {
+    nodeA.ClipTo(nodeB);
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    std::vector<CsgPolygon> extra;
+    nodeB.AllPolygons(extra);
+    nodeA.Build(extra);
+  } else if (operation == 1) {
+    nodeA.Invert();
+    nodeA.ClipTo(nodeB);
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    std::vector<CsgPolygon> extra;
+    nodeB.AllPolygons(extra);
+    nodeA.Build(extra);
+    nodeA.Invert();
+  } else {
+    nodeA.Invert();
+    nodeB.ClipTo(nodeA);
+    nodeB.Invert();
+    nodeA.ClipTo(nodeB);
+    nodeB.ClipTo(nodeA);
+    std::vector<CsgPolygon> extra;
+    nodeB.AllPolygons(extra);
+    nodeA.Build(extra);
+    nodeA.Invert();
+  }
+  std::vector<CsgPolygon> result;
+  nodeA.AllPolygons(result);
+  return CsgPolygonsToMesh(result, tolerance);
+}
+
+int BooleanTriangleCount(const Mesh& mesh) {
+  int triangles = 0;
+  for (const Face& face : mesh.faces) {
+    const int sides = static_cast<int>(face.v.size());
+    if (sides >= 3) triangles += sides - 2;
+  }
+  return triangles;
+}
+
 Mesh SimpleDeformMesh(const Mesh& input, int mode, int axis, float amount) {
   Mesh out = input;
   if (out.positions.empty()) return out;
@@ -557,46 +611,11 @@ Mesh DisplaceMeshFull(const Mesh& input, float strength, int direction, int coor
 }  // namespace
 
 Mesh BooleanMeshTol(const Mesh& a, const Mesh& b, int operation, float tolerance) {
-  if (a.faces.empty()) return operation == 0 ? b : a;
-  if (b.faces.empty()) return operation == 2 ? Mesh{} : a;
-  CsgNode nodeA;
-  CsgNode nodeB;
-  nodeA.Build(MeshToCsgPolygons(a));
-  nodeB.Build(MeshToCsgPolygons(b));
-  if (operation == 0) {
-    nodeA.ClipTo(nodeB);
-    nodeB.ClipTo(nodeA);
-    nodeB.Invert();
-    nodeB.ClipTo(nodeA);
-    nodeB.Invert();
-    std::vector<CsgPolygon> extra;
-    nodeB.AllPolygons(extra);
-    nodeA.Build(extra);
-  } else if (operation == 1) {
-    nodeA.Invert();
-    nodeA.ClipTo(nodeB);
-    nodeB.ClipTo(nodeA);
-    nodeB.Invert();
-    nodeB.ClipTo(nodeA);
-    nodeB.Invert();
-    std::vector<CsgPolygon> extra;
-    nodeB.AllPolygons(extra);
-    nodeA.Build(extra);
-    nodeA.Invert();
-  } else {
-    nodeA.Invert();
-    nodeB.ClipTo(nodeA);
-    nodeB.Invert();
-    nodeA.ClipTo(nodeB);
-    nodeB.ClipTo(nodeA);
-    std::vector<CsgPolygon> extra;
-    nodeB.AllPolygons(extra);
-    nodeA.Build(extra);
-    nodeA.Invert();
+  constexpr int kExactTriangleBudget = 320;
+  if (BooleanTriangleCount(a) + BooleanTriangleCount(b) <= kExactTriangleBudget) {
+    return BooleanMeshExact(a, b, operation, tolerance);
   }
-  std::vector<CsgPolygon> result;
-  nodeA.AllPolygons(result);
-  return CsgPolygonsToMesh(result, tolerance);
+  return BooleanMeshFastTol(a, b, operation, tolerance);
 }
 
 Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation) {
@@ -859,6 +878,17 @@ Mesh SmoothMeshAxis(const Mesh& input, int iterations, float factor, int axis) {
     }
     out.positions.swap(next);
   }
+  return out;
+}
+
+Mesh RemeshModifierMesh(const Mesh& input, int mode, float voxelSize, int smoothIterations) {
+  if (input.Empty()) return input;
+  mode = ClampInt(mode, 0, 2);
+  voxelSize = Clamp(voxelSize, 0.005f, 2.0f);
+  smoothIterations = ClampInt(smoothIterations, 0, 10);
+  Mesh out = mode == 1 ? BlockRemeshMesh(input, voxelSize) : VoxelRemeshMesh(input, voxelSize);
+  if (out.Empty()) return input;
+  if (mode == 2 && smoothIterations > 0) out = SmoothMeshAxis(out, smoothIterations, 0.5f, 0);
   return out;
 }
 
@@ -1563,7 +1593,7 @@ Mesh CatmullClarkCreased(const Mesh& mesh, int levels, bool keepCorners) {
   return current;
 }
 
-Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int depth) {
+Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int depth, bool render) {
   Mesh mesh = object.mesh;
   auto toSelfLocal = [&](const Object& other, Mesh operand) {
     const auto safeScale = [](const Vec3& sc) {
@@ -1584,7 +1614,7 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
     if (!scene || depth >= 2 || index < 0 || index >= static_cast<int>(scene->size())) return Mesh{};
     const Object& other = (*scene)[static_cast<size_t>(index)];
     if (&other == &object) return Mesh{};
-    Mesh piece = EvaluateObject(other, nullptr, depth + 1);
+    Mesh piece = EvaluateObject(other, nullptr, depth + 1, render);
     if (piece.positions.empty()) return piece;
     return toSelfLocal(other, std::move(piece));
   };
@@ -1603,8 +1633,8 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
         break;
       }
       case ModifierType::Subdivision: {
-        const int level = static_cast<int>(modifier.params[0] + 0.5f);
-        if (level > 0) mesh = CatmullClarkCreased(mesh, level, modifier.params[2] > 0.5f);
+        const int level = static_cast<int>((render ? modifier.params[1] : modifier.params[0]) + 0.5f);
+        if (level > 0) mesh = CatmullClarkCreased(mesh, ClampInt(level, 0, 4), modifier.params[2] > 0.5f);
         break;
       }
       case ModifierType::Solidify: {
@@ -1659,7 +1689,7 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
           for (int i = 0; i < static_cast<int>(scene->size()); ++i) {
             const Object& other = (*scene)[static_cast<size_t>(i)];
             if (&other == &object || other.collection != collectionIndex) continue;
-            Mesh piece = EvaluateObject(other, nullptr, depth + 1);
+            Mesh piece = EvaluateObject(other, nullptr, depth + 1, render);
             if (!piece.positions.empty()) operands.push_back(toSelfLocal(other, std::move(piece)));
           }
         } else {
@@ -1667,7 +1697,7 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
           if (targetIndex < 0 || targetIndex >= static_cast<int>(scene->size())) break;
           const Object& target = (*scene)[static_cast<size_t>(targetIndex)];
           if (&target == &object) break;
-          Mesh piece = EvaluateObject(target, nullptr, depth + 1);
+          Mesh piece = EvaluateObject(target, nullptr, depth + 1, render);
           if (!piece.positions.empty()) operands.push_back(toSelfLocal(target, std::move(piece)));
         }
         for (Mesh& piece : operands) mesh = BooleanMeshTol(mesh, piece, operation, tolerance);
@@ -1715,6 +1745,12 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
       case ModifierType::Multires: {
         const int level = static_cast<int>(modifier.params[0] + 0.5f);
         if (level > 0) mesh = CatmullClark(mesh, ClampInt(level, 1, 4));
+        break;
+      }
+      case ModifierType::Remesh: {
+        const int mode = ClampInt(static_cast<int>(modifier.params[0] + 0.5f), 0, 2);
+        mesh = RemeshModifierMesh(mesh, mode, modifier.params[1],
+                                  static_cast<int>(modifier.params[2] + 0.5f));
         break;
       }
     }

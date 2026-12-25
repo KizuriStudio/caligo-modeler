@@ -30,11 +30,12 @@ enum class ModifierType : int {
   Lattice = 16,
   Curve = 17,
   Skin = 18,
-  Multires = 19
+  Multires = 19,
+  Remesh = 20
 };
 
 // Highest numeric value accepted when loading modifier types from files.
-inline constexpr int kMaxModifierType = 19;
+inline constexpr int kMaxModifierType = 20;
 
 struct Modifier {
   ModifierType type = ModifierType::Mirror;
@@ -181,12 +182,17 @@ enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, To
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
 std::vector<Light> DefaultLights();
 
-Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene = nullptr, int depth = 0);
+// Evaluates the modifier stack. render selects Subdivision render levels for
+// exports and other offline renders; the viewport uses the viewport levels.
+Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene = nullptr, int depth = 0,
+                    bool render = false);
 Mesh SolidifyMesh(const Mesh& mesh, float thickness);
 Mesh TriangulateMesh(const Mesh& mesh);
 Mesh MirrorMesh(const Mesh& mesh, int axisMask, bool clip = false);
 Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation);
 Mesh BooleanMeshTol(const Mesh& a, const Mesh& b, int operation, float tolerance);
+// Exact boolean solver using rational arithmetic on homogeneous coordinates.
+Mesh BooleanMeshExact(const Mesh& a, const Mesh& b, int operation, float tolerance);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
 // Same as CatmullClark, but edge crease attributes sharpen the surface and
@@ -200,6 +206,9 @@ Mesh ShrinkwrapMesh(const Mesh& input, const Mesh& target, int mode, float offse
 Mesh LatticeMesh(const Mesh& input, const Mesh& lattice);
 Mesh CurveModifierMesh(const Mesh& input, const Mesh& path, int mode, float factor, int axis);
 Mesh SkinMesh(const Mesh& input, float radius, int smoothIterations);
+// Remesh modifier. mode 0 voxels, 1 blocks, 2 voxels with smoothing.
+Mesh RemeshModifierMesh(const Mesh& input, int mode, float voxelSize, int smoothIterations);
+Mesh BlockRemeshMesh(const Mesh& input, float voxelSize);
 Mesh BendOrStretchMesh(const Mesh& input, int mode, int axis, float amount);
 // Welds vertices within tolerance. mode 0 keeps the first vertex of each
 // cluster, mode 1 moves them to the cluster centroid.

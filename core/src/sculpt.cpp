@@ -1427,4 +1427,159 @@ Mesh VoxelRemeshMesh(const Mesh& mesh, float voxelSize) {
   return out;
 }
 
+Mesh BlockRemeshMesh(const Mesh& mesh, float voxelSize) {
+  if (mesh.Empty()) return Mesh{};
+  const Aabb bounds = MeshBounds(mesh);
+  if (!bounds.valid) return Mesh{};
+  std::vector<TriData> tris;
+  std::vector<Vec3> vertexNormals(mesh.VertexCount(), Vec3{0.0f, 0.0f, 0.0f});
+  std::unordered_map<uint64_t, Vec3> edgeNormals;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const auto faceTris = TriangulateFace(mesh, f);
+    for (const auto& tri : faceTris) {
+      const int ia = tri[0];
+      const int ib = tri[1];
+      const int ic = tri[2];
+      if (ia < 0 || ib < 0 || ic < 0 || ia >= mesh.VertexCount() || ib >= mesh.VertexCount() ||
+          ic >= mesh.VertexCount())
+        continue;
+      TriData t;
+      t.a = mesh.positions[ia];
+      t.b = mesh.positions[ib];
+      t.c = mesh.positions[ic];
+      t.v[0] = ia;
+      t.v[1] = ib;
+      t.v[2] = ic;
+      const Vec3 cross = Cross(t.b - t.a, t.c - t.a);
+      const float area2 = Length(cross);
+      if (area2 < 1.0e-10f) continue;
+      t.normal = cross / area2;
+      const Vec3& a = t.a;
+      const Vec3& b = t.b;
+      const Vec3& c = t.c;
+      const Vec3 ab = Normalize(b - a);
+      const Vec3 ac = Normalize(c - a);
+      const Vec3 ba = -ab;
+      const Vec3 bc = Normalize(c - b);
+      const Vec3 ca = -ac;
+      const Vec3 cb = -bc;
+      const float angA = std::acos(Clamp(Dot(ab, ac), -1.0f, 1.0f));
+      const float angB = std::acos(Clamp(Dot(ba, bc), -1.0f, 1.0f));
+      const float angC = std::acos(Clamp(Dot(ca, cb), -1.0f, 1.0f));
+      vertexNormals[ia] += t.normal * angA;
+      vertexNormals[ib] += t.normal * angB;
+      vertexNormals[ic] += t.normal * angC;
+      edgeNormals[EdgeKey(ia, ib)] += t.normal;
+      edgeNormals[EdgeKey(ib, ic)] += t.normal;
+      edgeNormals[EdgeKey(ic, ia)] += t.normal;
+      tris.push_back(t);
+    }
+  }
+  if (tris.empty()) return Mesh{};
+  for (Vec3& n : vertexNormals) {
+    if (LengthSq(n) > 1.0e-12f) n = Normalize(n);
+  }
+  for (auto& entry : edgeNormals) {
+    if (LengthSq(entry.second) > 1.0e-12f) entry.second = Normalize(entry.second);
+  }
+
+  const Vec3 extent = bounds.max - bounds.min;
+  float cell = voxelSize;
+  if (!(cell > 1.0e-5f)) cell = std::max(extent.x, std::max(extent.y, extent.z)) * 0.05f;
+  if (!(cell > 1.0e-5f)) cell = 0.05f;
+  int nx = 0;
+  int ny = 0;
+  int nz = 0;
+  constexpr double kMaxCells = 4.5e6;
+  for (int attempt = 0; attempt < 64; ++attempt) {
+    const double dx = std::ceil(static_cast<double>(extent.x) / cell) + 2.0;
+    const double dy = std::ceil(static_cast<double>(extent.y) / cell) + 2.0;
+    const double dz = std::ceil(static_cast<double>(extent.z) / cell) + 2.0;
+    const double cells = (dx + 1.0) * (dy + 1.0) * (dz + 1.0);
+    if (cells <= kMaxCells) {
+      nx = std::max(1, static_cast<int>(dx));
+      ny = std::max(1, static_cast<int>(dy));
+      nz = std::max(1, static_cast<int>(dz));
+      break;
+    }
+    cell *= 1.35f;
+  }
+  if (nx <= 0 || ny <= 0 || nz <= 0) return Mesh{};
+  const size_t totalCells = static_cast<size_t>(nx) * static_cast<size_t>(ny) * static_cast<size_t>(nz);
+  if (totalCells == 0 || totalCells > static_cast<size_t>(kMaxCells) + 64) return Mesh{};
+  const Vec3 origin = bounds.min - Vec3{cell, cell, cell};
+  auto cellIndex = [&](int i, int j, int k) -> size_t {
+    return static_cast<size_t>(i) +
+           static_cast<size_t>(nx) * (static_cast<size_t>(j) + static_cast<size_t>(ny) * static_cast<size_t>(k));
+  };
+  const MeshDistanceBvh bvh(std::move(tris));
+  std::vector<uint8_t> inside(totalCells, 0);
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        const Vec3 center{origin.x + (static_cast<float>(i) + 0.5f) * cell,
+                          origin.y + (static_cast<float>(j) + 0.5f) * cell,
+                          origin.z + (static_cast<float>(k) + 0.5f) * cell};
+        inside[cellIndex(i, j, k)] = bvh.SignedDistance(center, vertexNormals, edgeNormals) < 0.0f ? 1 : 0;
+      }
+    }
+  }
+  auto solidAt = [&](int i, int j, int k) -> bool {
+    if (i < 0 || j < 0 || k < 0 || i >= nx || j >= ny || k >= nz) return false;
+    return inside[cellIndex(i, j, k)] != 0;
+  };
+
+  Mesh out;
+  const int cx = nx + 1;
+  const int cy = ny + 1;
+  const int cz = nz + 1;
+  const size_t totalCorners = static_cast<size_t>(cx) * static_cast<size_t>(cy) * static_cast<size_t>(cz);
+  if (totalCorners > static_cast<size_t>(kMaxCells) + 4096) return Mesh{};
+  std::vector<int> cornerVertex(totalCorners, -1);
+  auto cornerId = [&](int ci, int cj, int ck) -> int {
+    const size_t index = static_cast<size_t>(ci) +
+                         static_cast<size_t>(cx) * (static_cast<size_t>(cj) + static_cast<size_t>(cy) * ck);
+    int& id = cornerVertex[index];
+    if (id < 0) {
+      id = static_cast<int>(out.positions.size());
+      out.positions.push_back({origin.x + static_cast<float>(ci) * cell, origin.y + static_cast<float>(cj) * cell,
+                               origin.z + static_cast<float>(ck) * cell});
+    }
+    return id;
+  };
+  auto pushQuad = [&](int i0, int j0, int k0, int i1, int j1, int k1, int i2, int j2, int k2, int i3, int j3,
+                      int k3) {
+    Face face;
+    face.v = {cornerId(i0, j0, k0), cornerId(i1, j1, k1), cornerId(i2, j2, k2), cornerId(i3, j3, k3)};
+    out.faces.push_back(std::move(face));
+  };
+  for (int k = 0; k < nz; ++k) {
+    for (int j = 0; j < ny; ++j) {
+      for (int i = 0; i < nx; ++i) {
+        if (!solidAt(i, j, k)) continue;
+        if (!solidAt(i + 1, j, k)) {
+          pushQuad(i + 1, j, k, i + 1, j + 1, k, i + 1, j + 1, k + 1, i + 1, j, k + 1);
+        }
+        if (!solidAt(i - 1, j, k)) {
+          pushQuad(i, j, k, i, j, k + 1, i, j + 1, k + 1, i, j + 1, k);
+        }
+        if (!solidAt(i, j + 1, k)) {
+          pushQuad(i, j + 1, k, i, j + 1, k + 1, i + 1, j + 1, k + 1, i + 1, j + 1, k);
+        }
+        if (!solidAt(i, j - 1, k)) {
+          pushQuad(i, j, k, i + 1, j, k, i + 1, j, k + 1, i, j, k + 1);
+        }
+        if (!solidAt(i, j, k + 1)) {
+          pushQuad(i, j, k + 1, i + 1, j, k + 1, i + 1, j + 1, k + 1, i, j + 1, k + 1);
+        }
+        if (!solidAt(i, j, k - 1)) {
+          pushQuad(i, j, k, i, j + 1, k, i + 1, j + 1, k, i + 1, j, k);
+        }
+      }
+    }
+  }
+  CompactMesh(out);
+  return out;
+}
+
 }  // namespace caligo

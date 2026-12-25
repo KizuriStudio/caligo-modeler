@@ -1592,6 +1592,7 @@ private fun MenuBar(
                 MenuAction("Adicionar Curva", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_CURVE) })
                 MenuAction("Adicionar Pele", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SKIN) })
                 MenuAction("Adicionar Multirresolução", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MULTIRES) })
+                MenuAction("Adicionar Remesh", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_REMESH) })
             }
         }
 
