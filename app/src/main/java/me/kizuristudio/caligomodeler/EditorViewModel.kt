@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -92,6 +93,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var loopT by mutableFloatStateOf(0.5f)
         private set
     var framePacket by mutableStateOf(RenderPacket())
+        private set
+    var viewMode by mutableIntStateOf(1)
         private set
     var snackbar by mutableStateOf<String?>(null)
         private set
@@ -349,6 +352,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             imageBytesProvider = { idx ->
                 if (handle != 0L) NativeBridge.getImageBytes(handle, idx) else null
             },
+            imageMimeProvider = { idx ->
+                if (handle != 0L) NativeBridge.getImageMime(handle, idx) else null
+            },
+            viewMode = viewMode,
             lights = scene.lights,
             view = viewM,
             proj = projM,
@@ -1000,13 +1007,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         opacity: Float,
         image: Int
     ): Boolean {
+        val active = scene.objects.getOrNull(scene.active) ?: return false
+        val mat = active.materials.getOrNull(slot) ?: return false
         val rgb = hexToRgb(colorHex)
-        val ok = NativeBridge.setMaterialSlot(
+        val ok = NativeBridge.setMaterialSlotFull(
             handle, slot, rgb[0], rgb[1], rgb[2], roughness, metalness,
-            emissive[0], emissive[1], emissive[2], emission, opacity, image, -1, -1
+            emissive[0], emissive[1], emissive[2], emission, opacity, image,
+            mat.normalImage, mat.mrImage, mat.occlusionImage,
+            mat.normalStrength, mat.occlusionStrength, mat.mapMode,
+            mat.scaleU, mat.scaleV, mat.offsetU, mat.offsetV, mat.rotation
         )
         if (ok) refresh()
         return ok
+    }
+
+    private fun updateMaterialSlot(slot: Int, transform: (MaterialUi) -> MaterialUi): Boolean {
+        val active = scene.objects.getOrNull(scene.active) ?: return false
+        val mat = active.materials.getOrNull(slot) ?: return false
+        val next = transform(mat)
+        val rgb = hexToRgb(next.colorHex)
+        val ok = NativeBridge.setMaterialSlotFull(
+            handle, slot, rgb[0], rgb[1], rgb[2], next.roughness, next.metalness,
+            next.emissive[0], next.emissive[1], next.emissive[2], next.emission, next.opacity,
+            next.image, next.normalImage, next.mrImage, next.occlusionImage,
+            next.normalStrength, next.occlusionStrength, next.mapMode,
+            next.scaleU, next.scaleV, next.offsetU, next.offsetV, next.rotation
+        )
+        if (ok) refresh()
+        return ok
+    }
+
+    private fun activeMaterialUi(): MaterialUi? {
+        val active = scene.objects.getOrNull(scene.active) ?: return null
+        return active.materials.getOrNull(active.matSlot)
     }
 
     fun addMaterialSlot() {
@@ -1049,6 +1082,220 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val active = scene.objects.getOrNull(scene.active) ?: return
         val mat = active.materials.getOrNull(slot) ?: return
         setMaterialSlot(slot, mat.colorHex, mat.roughness, metalness, mat.emissive, mat.emission, mat.opacity, mat.image)
+    }
+
+    fun setMaterialEmissiveColor(slot: Int, colorHex: String) {
+        val rgb = hexToRgb(colorHex)
+        updateMaterialSlot(slot) { it.copy(emissive = floatArrayOf(rgb[0], rgb[1], rgb[2])) }
+    }
+
+    fun setMaterialOpacity(slot: Int, opacity: Float) {
+        updateMaterialSlot(slot) { it.copy(opacity = opacity.coerceIn(0f, 1f)) }
+    }
+
+    fun setMaterialEmission(slot: Int, emission: Float) {
+        updateMaterialSlot(slot) { it.copy(emission = emission.coerceIn(0f, 20f)) }
+    }
+
+    fun setMaterialNormalStrength(slot: Int, strength: Float) {
+        updateMaterialSlot(slot) { it.copy(normalStrength = strength.coerceIn(0f, 4f)) }
+    }
+
+    fun setMaterialOcclusionStrength(slot: Int, strength: Float) {
+        updateMaterialSlot(slot) { it.copy(occlusionStrength = strength.coerceIn(0f, 1f)) }
+    }
+
+    fun setMaterialMapMode(slot: Int, mode: Int) {
+        updateMaterialSlot(slot) { it.copy(mapMode = mode.coerceIn(0, 4)) }
+    }
+
+    fun setMaterialScaleU(slot: Int, value: Float) {
+        updateMaterialSlot(slot) { it.copy(scaleU = value.coerceIn(-64f, 64f)) }
+    }
+
+    fun setMaterialScaleV(slot: Int, value: Float) {
+        updateMaterialSlot(slot) { it.copy(scaleV = value.coerceIn(-64f, 64f)) }
+    }
+
+    fun setMaterialOffsetU(slot: Int, value: Float) {
+        updateMaterialSlot(slot) { it.copy(offsetU = value.coerceIn(-64f, 64f)) }
+    }
+
+    fun setMaterialOffsetV(slot: Int, value: Float) {
+        updateMaterialSlot(slot) { it.copy(offsetV = value.coerceIn(-64f, 64f)) }
+    }
+
+    fun setMaterialRotation(slot: Int, radians: Float) {
+        updateMaterialSlot(slot) { it.copy(rotation = radians.coerceIn(-64f, 64f)) }
+    }
+
+    fun setMaterialImage(slot: Int, kind: Int, image: Int) {
+        updateMaterialSlot(slot) {
+            when (kind) {
+                0 -> it.copy(image = image)
+                1 -> it.copy(normalImage = image)
+                2 -> it.copy(mrImage = image)
+                else -> it.copy(occlusionImage = image)
+            }
+        }
+    }
+
+    fun addProceduralTexture(kind: Int) {
+        val active = scene.objects.getOrNull(scene.active)
+        val mat = activeMaterialUi()
+        val seed = (scene.images.size * 17 + kind * 31 + 3) and 0x7FFFFFFF
+        val index = NativeBridge.addProceduralTexture(
+            handle, kind.coerceIn(0, 6), 256, 256, seed, 1.0f,
+            0.86f, 0.86f, 0.86f, 0.24f, 0.26f, 0.30f
+        )
+        if (index < 0) {
+            showMessage("Não foi possível gerar a textura procedural")
+            return
+        }
+        if (active != null && mat != null && !mat.useNodes) {
+            if (updateMaterialSlot(active.matSlot) { it.copy(image = index) }) {
+                showMessage("Textura procedural aplicada à cor base")
+                return
+            }
+        }
+        refresh()
+        showMessage("Textura procedural criada")
+    }
+
+    fun addImageRgba(name: String, width: Int, height: Int, rgba: ByteArray, assignKind: Int = 0) {
+        val index = NativeBridge.addImageRgba(handle, name, width, height, rgba)
+        if (index < 0) {
+            showMessage("Não foi possível adicionar a imagem")
+            return
+        }
+        val active = scene.objects.getOrNull(scene.active)
+        val mat = activeMaterialUi()
+        if (active != null && mat != null && !mat.useNodes) {
+            if (updateMaterialSlot(active.matSlot) {
+                    when (assignKind) {
+                        0 -> it.copy(image = index)
+                        1 -> it.copy(normalImage = index)
+                        2 -> it.copy(mrImage = index)
+                        else -> it.copy(occlusionImage = index)
+                    }
+                }) {
+                showMessage("Imagem adicionada ao material")
+                return
+            }
+        }
+        refresh()
+        showMessage("Imagem adicionada")
+    }
+
+    fun importImageFromUri(uri: Uri) {
+        try {
+            val resolver = getApplication<Application>().contentResolver
+            var displayName = "Imagem importada"
+            try {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIndex >= 0) {
+                            val queried = cursor.getString(nameIndex)
+                            if (!queried.isNullOrBlank()) displayName = queried
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                // Keep the fallback name if the provider does not expose a display name.
+            }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                showMessage("Arquivo de imagem inválido")
+                return
+            }
+            var sample = 1
+            while (bounds.outWidth / sample > 2048 || bounds.outHeight / sample > 2048) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            if (bitmap == null) {
+                showMessage("Não foi possível ler a imagem")
+                return
+            }
+            val width = bitmap.width
+            val height = bitmap.height
+            val pixels = IntArray(width * height)
+            bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+            bitmap.recycle()
+            val rgba = ByteArray(width * height * 4)
+            for (i in pixels.indices) {
+                val color = pixels[i]
+                val offset = i * 4
+                rgba[offset] = ((color shr 16) and 0xFF).toByte()
+                rgba[offset + 1] = ((color shr 8) and 0xFF).toByte()
+                rgba[offset + 2] = (color and 0xFF).toByte()
+                rgba[offset + 3] = ((color ushr 24) and 0xFF).toByte()
+            }
+            addImageRgba(displayName, width, height, rgba, 0)
+        } catch (e: OutOfMemoryError) {
+            showMessage("Memória insuficiente para importar a imagem")
+        } catch (e: Throwable) {
+            showMessage("Não foi possível importar a imagem")
+        }
+    }
+
+    fun setViewMode(mode: Int) {
+        val next = mode.coerceIn(0, 2)
+        if (viewMode == next) return
+        viewMode = next
+        publish()
+    }
+
+    fun setMaterialNodesEnabled(enabled: Boolean) {
+        if (NativeBridge.materialSetNodesEnabled(handle, enabled)) {
+            refresh()
+            showMessage(if (enabled) "Nós do material ativados" else "Nós do material desativados")
+        }
+    }
+
+    fun resetMaterialGraph() {
+        if (NativeBridge.materialResetGraph(handle)) {
+            refresh()
+            showMessage("Grafo padrão restaurado")
+        }
+    }
+
+    fun addMaterialNode(type: Int) {
+        val mat = activeMaterialUi() ?: return
+        val count = mat.nodes.size
+        val x = 40f + (count % 4) * 190f
+        val y = 40f + (count / 4) * 120f
+        if (NativeBridge.materialAddNode(handle, type, x, y) > 0) refresh()
+    }
+
+    fun removeMaterialNode(nodeId: Int) {
+        if (NativeBridge.materialRemoveNode(handle, nodeId)) {
+            refresh()
+        } else {
+            showMessage("Este nó não pode ser removido")
+        }
+    }
+
+    fun updateMaterialNode(nodeId: Int, params: FloatArray, colorA: FloatArray, colorB: FloatArray) {
+        if (NativeBridge.materialUpdateNode(handle, nodeId, params, colorA, colorB)) refresh()
+    }
+
+    fun moveMaterialNode(nodeId: Int, x: Float, y: Float) {
+        if (NativeBridge.materialMoveNode(handle, nodeId, x, y)) refresh()
+    }
+
+    fun addMaterialLink(fromNode: Int, fromSocket: Int, toNode: Int, toSocket: Int) {
+        if (NativeBridge.materialAddLink(handle, fromNode, fromSocket, toNode, toSocket)) {
+            refresh()
+            showMessage("Nós conectados")
+        } else {
+            showMessage("Conexão inválida ou criaria um ciclo")
+        }
+    }
+
+    fun removeMaterialLink(linkIndex: Int) {
+        if (NativeBridge.materialRemoveLink(handle, linkIndex)) refresh()
     }
 
     fun addCollection() {

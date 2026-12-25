@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "caligo/material.hpp"
 #include "caligo/scene.hpp"
 #include "caligo/uv.hpp"
 
@@ -1903,6 +1904,23 @@ void WriteLegacyProject(const std::string& path, uint32_t version) {
   const uint32_t n = 3;
   TestWritePod(out, n);
   for (int32_t i = 0; i < 3; ++i) TestWritePod(out, i);
+  if (version >= 4) {
+    const int32_t parent = -1;
+    TestWritePod(out, parent);
+    TestWritePod(out, static_cast<uint32_t>(0));  // collection
+    TestWritePod(out, static_cast<uint32_t>(0));  // active material slot
+    TestWritePod(out, static_cast<uint32_t>(0));  // extra materials
+    TestWritePod(out, static_cast<uint32_t>(0));  // corner UV
+    TestWritePod(out, static_cast<uint32_t>(0));  // corner colors
+    TestWritePod(out, static_cast<uint32_t>(0));  // corner normals
+    if (version >= 6) {
+      TestWritePod(out, static_cast<uint32_t>(0));  // UV layers
+      TestWritePod(out, static_cast<int32_t>(0));   // active UV layer
+    }
+    TestWritePod(out, static_cast<uint32_t>(0));  // face material
+    TestWritePod(out, static_cast<uint32_t>(0));  // edge attributes
+    TestWritePod(out, static_cast<uint32_t>(0));  // vertex groups
+  }
   const uint32_t active = 0;
   const uint32_t mode = 0;
   TestWritePod(out, active);
@@ -1920,6 +1938,16 @@ void WriteLegacyProject(const std::string& path, uint32_t version) {
     TestWritePod(out, activeLight);
     const uint32_t lightCount = 0;
     TestWritePod(out, lightCount);
+  }
+  if (version >= 4) {
+    TestWritePod(out, static_cast<uint32_t>(1));  // collections
+    TestWriteString(out, "Cena");
+    const uint8_t collectionVisible = 1;
+    TestWritePod(out, collectionVisible);
+    TestWritePod(out, static_cast<uint32_t>(0));  // images
+  }
+  if (version >= 5) {
+    TestWritePod(out, static_cast<uint32_t>(0));  // modifier presets
   }
 }
 
@@ -2513,7 +2541,7 @@ void TestPhase1Foundation() {
   }
 
   // Legacy v1, v2 and v3 files still load with safe defaults.
-  for (uint32_t version : {1u, 2u, 3u}) {
+  for (uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u}) {
     const std::string path = "/tmp/caligo_modeler_legacy_v" + std::to_string(version) + ".caligo";
     WriteLegacyProject(path, version);
     Document legacy;
@@ -4097,6 +4125,282 @@ void TestUVPhase5() {
   }
 }
 
+
+void TestPhase6Materials() {
+  // Procedural textures: every kind creates a raw RGBA image and undo works.
+  {
+    Document doc;
+    doc.state.objects.clear();
+    doc.state.active = -1;
+    doc.AddPrimitive(0);
+    const size_t baseImages = doc.state.images.size();
+    for (int kind = 0; kind <= kMaxProceduralTexture; ++kind) {
+      const int index = doc.AddProceduralTexture(kind, 32, 16, 7 + kind, 2.0f, {0.9f, 0.8f, 0.7f},
+                                                 {0.1f, 0.2f, 0.3f});
+      Check(index >= 0 && index == static_cast<int>(baseImages) + kind, "material: procedural texture added");
+    }
+    Check(doc.state.images.size() == baseImages + 7, "material: all seven procedural kinds");
+    bool valid = true;
+    bool different = false;
+    for (size_t i = baseImages; i < doc.state.images.size(); ++i) {
+      const ImageAsset& img = doc.state.images[i];
+      const size_t expected = 8 + 32u * 16u * 4u;
+      const bool headerOk = img.bytes.size() == expected && img.bytes[0] == 32 && img.bytes[1] == 0 &&
+                            img.bytes[2] == 0 && img.bytes[3] == 0 && img.bytes[4] == 16 && img.bytes[5] == 0 &&
+                            img.bytes[6] == 0 && img.bytes[7] == 0;
+      valid = valid && img.mime == "image/x-caligo-rgba" && headerOk && img.name.rfind("Procedural ", 0) == 0;
+      if (i > baseImages && img.bytes != doc.state.images[i - 1].bytes) different = true;
+    }
+    Check(valid, "material: procedural images use raw RGBA header");
+    Check(different, "material: procedural kinds produce different pixels");
+    Vec3 rgb{0.0f, 0.0f, 0.0f};
+    float alpha = 0.0f;
+    Check(SampleImageAsset(doc.state.images, static_cast<int>(baseImages), 0.3f, 0.6f, &rgb, &alpha),
+          "material: sample raw image");
+    Check(rgb.x >= 0.0f && rgb.x <= 1.0f && rgb.y >= 0.0f && rgb.y <= 1.0f && rgb.z >= 0.0f && rgb.z <= 1.0f &&
+              Near(alpha, 1.0f),
+          "material: sampled color in range");
+    Check(!SampleImageAsset(doc.state.images, 999, 0.5f, 0.5f, &rgb, &alpha),
+          "material: sample out of range fails");
+    const int extra = doc.AddProceduralTexture(0, 16, 16, 3, 1.0f, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f});
+    Check(extra == static_cast<int>(baseImages) + 7, "material: extra procedural index");
+    Check(doc.Undo(), "material: undo procedural texture");
+    Check(doc.state.images.size() == baseImages + 7, "material: undo removes procedural texture");
+    Check(doc.Redo(), "material: redo procedural texture");
+    Check(doc.state.images.size() == baseImages + 8, "material: redo restores procedural texture");
+  }
+
+  // Full basic material fields reach SurfaceGroup and the scene JSON.
+  {
+    Document doc;
+    doc.state.objects.clear();
+    doc.state.active = -1;
+    doc.AddPrimitive(0);
+    const size_t baseImages = doc.state.images.size();
+    for (int kind = 0; kind <= 4; ++kind) {
+      doc.AddProceduralTexture(kind, 16, 16, 11 + kind, 1.5f, {0.8f, 0.8f, 0.8f}, {0.2f, 0.2f, 0.2f});
+    }
+    const int base = static_cast<int>(baseImages);
+    Material mat = doc.ActiveObject()->material;
+    mat.color = {0.2f, 0.4f, 0.6f};
+    mat.roughness = 0.4f;
+    mat.metalness = 0.25f;
+    mat.emissive = {0.1f, 0.2f, 0.3f};
+    mat.emissionStrength = 1.5f;
+    mat.opacity = 0.75f;
+    mat.baseColorImage = base;
+    mat.normalImage = base + 1;
+    mat.metallicRoughnessImage = base + 2;
+    mat.occlusionImage = base + 3;
+    mat.normalStrength = 0.6f;
+    mat.occlusionStrength = 0.8f;
+    mat.mapMode = 1;
+    mat.scaleU = 2.0f;
+    mat.scaleV = 3.0f;
+    mat.offsetU = 0.1f;
+    mat.offsetV = -0.2f;
+    mat.rotation = 0.3f;
+    Check(doc.SetMaterialSlot(0, mat), "material: set full slot");
+    doc.BuildSurface();
+    Check(doc.surfaceGroups.size() == 1, "material: one surface group");
+    if (doc.surfaceGroups.size() == 1) {
+      const auto& g = doc.surfaceGroups[0];
+      Check(g.baseImage == base && g.normalImage == base + 1 && g.mrImage == base + 2 && g.occlusionImage == base + 3,
+            "material: surface group carries four images");
+      Check(g.mapMode == 1 && Near(g.scaleU, 2.0f) && Near(g.scaleV, 3.0f) && Near(g.offsetU, 0.1f) &&
+                Near(g.offsetV, -0.2f) && Near(g.rotation, 0.3f),
+            "material: surface group carries mapping");
+      Check(Near(g.normalStrength, 0.6f) && Near(g.occlusionStrength, 0.8f),
+            "material: surface group carries strengths");
+    }
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"normalImage\":") != std::string::npos &&
+              json.find("\"mrImage\":") != std::string::npos &&
+              json.find("\"occlusionImage\":") != std::string::npos,
+          "material: scene json exposes maps");
+    Check(json.find("\"normalStrength\":") != std::string::npos &&
+              json.find("\"occlusionStrength\":") != std::string::npos &&
+              json.find("\"mapMode\":1") != std::string::npos,
+          "material: scene json exposes strengths and mapping");
+    Check(json.find("\"images\":[") != std::string::npos && json.find("Procedural ") != std::string::npos,
+          "material: scene json lists images");
+    Check(json.find("\"useNodes\":false") != std::string::npos, "material: scene json exposes node flag");
+
+    // Graph compilation: default graph, bump normal map, math driven roughness.
+    Check(doc.SetMaterialNodesEnabled(true), "material: enable nodes");
+    const Material& afterEnable = doc.ActiveObject()->material;
+    Check(afterEnable.useNodes && afterEnable.nodes.size() == 5, "material: default graph has five nodes");
+    Check(afterEnable.baseColorImage == base, "material: default graph uses base image");
+    Check(afterEnable.mapMode == 1 && Near(afterEnable.scaleU, 2.0f) && Near(afterEnable.scaleV, 3.0f),
+          "material: default graph carries mapping");
+    int bsdfId = -1;
+    int imageId = -1;
+    int outputId = -1;
+    for (const MaterialNode& node : afterEnable.nodes) {
+      if (node.type == MaterialNodeType::Principled) bsdfId = node.id;
+      if (node.type == MaterialNodeType::Image) imageId = node.id;
+      if (node.type == MaterialNodeType::Output) outputId = node.id;
+    }
+    Check(bsdfId > 0 && imageId > 0 && outputId > 0, "material: default graph node types found");
+    const int bumpId = doc.MaterialAddNode(MaterialNodeType::Bump, 220.0f, 300.0f);
+    Check(bumpId > 0, "material: add bump node");
+    Check(doc.MaterialAddLink(imageId, mat_socket::kImageColor, bumpId, mat_socket::kBumpHeight),
+          "material: link image to bump height");
+    Check(doc.MaterialAddLink(bumpId, 0, bsdfId, mat_socket::kPrincipledNormal),
+          "material: link bump to principled normal");
+    {
+      const Material& m = doc.ActiveObject()->material;
+      const bool hasBump = m.normalImage >= 0 && m.normalImage < static_cast<int>(doc.state.images.size()) &&
+                           doc.state.images[static_cast<size_t>(m.normalImage)].name.find("_bump") != std::string::npos;
+      Check(hasBump, "material: bump bakes a normal map");
+    }
+    const int mathId = doc.MaterialAddNode(MaterialNodeType::Math, 220.0f, 430.0f);
+    Check(mathId > 0, "material: add math node");
+    MaterialNode mathNode;
+    bool mathFound = false;
+    for (const MaterialNode& node : doc.ActiveObject()->material.nodes) {
+      if (node.id == mathId) {
+        mathNode = node;
+        mathFound = true;
+      }
+    }
+    mathNode.params[0] = 2.0f;  // multiply
+    mathNode.params[1] = 2.0f;
+    mathNode.params[2] = 0.5f;
+    Check(mathFound && doc.MaterialUpdateNode(mathNode), "material: update math node");
+    Check(doc.MaterialAddLink(mathId, 0, bsdfId, mat_socket::kPrincipledRoughness),
+          "material: link math to roughness");
+    {
+      const Material& m = doc.ActiveObject()->material;
+      const bool hasMr = m.metallicRoughnessImage >= 0 &&
+                         m.metallicRoughnessImage < static_cast<int>(doc.state.images.size()) &&
+                         doc.state.images[static_cast<size_t>(m.metallicRoughnessImage)].name.find("_mr") !=
+                             std::string::npos;
+      Check(hasMr && Near(m.roughness, 1.0f) && Near(m.metalness, 1.0f), "material: graph bakes MR map");
+    }
+    Check(!doc.MaterialAddLink(mathId, 0, mathId, mat_socket::kMathA), "material: self link rejected");
+    Check(!doc.MaterialAddLink(bsdfId, 0, mathId, mat_socket::kMathA), "material: cycle link rejected");
+    Check(!doc.MaterialRemoveNode(bsdfId), "material: principled node protected");
+    Check(!doc.MaterialRemoveNode(outputId), "material: output node protected");
+    Check(doc.MaterialRemoveNode(bumpId), "material: remove bump node");
+    {
+      const Material& m = doc.ActiveObject()->material;
+      Check(m.normalImage == -1, "material: removing bump clears compiled normal map");
+    }
+    doc.BuildSurface();
+    Check(!doc.surfaceGroups.empty() && doc.surfaceGroups[0].mrImage >= 0,
+          "material: compiled MR map reaches surface group");
+    Check(doc.MaterialResetGraph(), "material: reset graph");
+    Check(IsMaterialGraphValid(doc.ActiveObject()->material) && doc.ActiveObject()->material.nodes.size() == 5,
+          "material: reset graph restores default nodes");
+    Check(doc.SetMaterialNodesEnabled(false), "material: disable nodes");
+    Check(!doc.ActiveObject()->material.useNodes, "material: nodes disabled");
+  }
+
+  // Project version 7 round trip for full slot zero material fields.
+  {
+    const std::string path = "/tmp/caligo_modeler_material_v7.caligo";
+    ImageAsset firstImage;
+    {
+      Document doc;
+      doc.state.objects.clear();
+      doc.state.active = -1;
+      doc.AddPrimitive(0);
+      for (int kind = 0; kind <= 3; ++kind) {
+        doc.AddProceduralTexture(kind, 16, 16, 5 + kind, 1.2f, {0.7f, 0.7f, 0.7f}, {0.25f, 0.25f, 0.25f});
+      }
+      Material mat = doc.ActiveObject()->material;
+      mat.color = {0.3f, 0.5f, 0.7f};
+      mat.roughness = 0.35f;
+      mat.metalness = 0.45f;
+      mat.emissive = {0.1f, 0.2f, 0.3f};
+      mat.emissionStrength = 1.25f;
+      mat.opacity = 0.6f;
+      mat.baseColorImage = 0;
+      mat.normalImage = 1;
+      mat.metallicRoughnessImage = 2;
+      mat.occlusionImage = 3;
+      mat.normalStrength = 0.5f;
+      mat.occlusionStrength = 0.7f;
+      mat.mapMode = 3;
+      mat.scaleU = 2.5f;
+      mat.scaleV = -1.0f;
+      mat.offsetU = 0.3f;
+      mat.offsetV = -0.4f;
+      mat.rotation = 0.2f;
+      Check(doc.SetMaterialSlot(0, mat), "material: configure slot zero for save");
+      firstImage = doc.state.images[0];
+      Check(doc.SaveProject(path), "material: save project v7");
+    }
+    {
+      Document doc;
+      Check(doc.LoadProject(path), "material: load project v7");
+      const Object* obj = doc.ActiveObject();
+      Check(obj != nullptr, "material: loaded object exists");
+      if (obj) {
+        const Material& m = obj->material;
+        Check(m.baseColorImage == 0 && m.normalImage == 1 && m.metallicRoughnessImage == 2 && m.occlusionImage == 3,
+              "material: v7 keeps slot zero images");
+        Check(Near(m.emissive.x, 0.1f) && Near(m.emissive.y, 0.2f) && Near(m.emissive.z, 0.3f) &&
+                  Near(m.emissionStrength, 1.25f) && Near(m.opacity, 0.6f),
+              "material: v7 keeps slot zero emission and opacity");
+        Check(Near(m.normalStrength, 0.5f) && Near(m.occlusionStrength, 0.7f) && m.mapMode == 3 &&
+                  Near(m.scaleU, 2.5f) && Near(m.scaleV, -1.0f) && Near(m.offsetU, 0.3f) &&
+                  Near(m.offsetV, -0.4f) && Near(m.rotation, 0.2f),
+              "material: v7 keeps strengths and mapping");
+        Check(!m.useNodes, "material: v7 keeps node flag off");
+      }
+      Check(doc.state.images.size() == 4 && doc.state.images[0].bytes == firstImage.bytes &&
+                doc.state.images[0].mime == "image/x-caligo-rgba",
+            "material: v7 keeps raw images");
+    }
+    std::remove(path.c_str());
+  }
+
+  // Project version 7 round trip for a node graph.
+  {
+    const std::string path = "/tmp/caligo_modeler_material_graph_v7.caligo";
+    {
+      Document doc;
+      doc.state.objects.clear();
+      doc.state.active = -1;
+      doc.AddPrimitive(0);
+      doc.AddProceduralTexture(0, 16, 16, 9, 1.0f, {0.8f, 0.8f, 0.8f}, {0.2f, 0.2f, 0.2f});
+      Material mat = doc.ActiveObject()->material;
+      mat.baseColorImage = 0;
+      Check(doc.SetMaterialSlot(0, mat), "material: base image for graph save");
+      Check(doc.SetMaterialNodesEnabled(true), "material: enable graph for save");
+      int bsdfId = -1;
+      for (const MaterialNode& node : doc.ActiveObject()->material.nodes) {
+        if (node.type == MaterialNodeType::Principled) bsdfId = node.id;
+      }
+      const int mathId = doc.MaterialAddNode(MaterialNodeType::Math, 180.0f, 360.0f);
+      Check(mathId > 0 && bsdfId > 0, "material: graph save nodes");
+      Check(doc.MaterialAddLink(mathId, 0, bsdfId, mat_socket::kPrincipledRoughness),
+            "material: graph save link");
+      Check(doc.SaveProject(path), "material: save project graph v7");
+    }
+    {
+      Document doc;
+      Check(doc.LoadProject(path), "material: load project graph v7");
+      const Object* obj = doc.ActiveObject();
+      Check(obj != nullptr, "material: graph loaded object exists");
+      if (obj) {
+        const Material& m = obj->material;
+        Check(m.useNodes && m.nodes.size() == 6 && m.links.size() == 5, "material: v7 keeps nodes and links");
+        Check(IsMaterialGraphValid(m), "material: v7 graph remains valid");
+        const bool hasMr = m.metallicRoughnessImage >= 0 &&
+                           m.metallicRoughnessImage < static_cast<int>(doc.state.images.size()) &&
+                           doc.state.images[static_cast<size_t>(m.metallicRoughnessImage)].name.find("_mr") !=
+                               std::string::npos;
+        Check(hasMr && Near(m.roughness, 1.0f) && Near(m.metalness, 1.0f),
+              "material: v7 recompiles graph on load");
+      }
+    }
+    std::remove(path.c_str());
+  }
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -4126,6 +4430,7 @@ int main() {
   TestPhase4Modifiers();
   TestObjectPivotRemeshSubdivisionExact();
   TestUVPhase5();
+  TestPhase6Materials();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

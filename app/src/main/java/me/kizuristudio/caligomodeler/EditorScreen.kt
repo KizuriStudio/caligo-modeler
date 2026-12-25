@@ -2425,6 +2425,31 @@ private fun NavControls(vm: EditorViewModel, modifier: Modifier = Modifier) {
             active = vm.ortho,
             onClick = { vm.toggleOrtho() }
         )
+        Spacer(Modifier.height(2.dp))
+        ViewModeSwitch(vm)
+    }
+}
+
+@Composable
+private fun ViewModeSwitch(vm: EditorViewModel) {
+    val names = listOf("Sólido", "Material", "Render")
+    Row(
+        modifier = Modifier
+            .height(24.dp)
+            .clip(FlatShape)
+            .background(Kz.Panel.copy(alpha = 0.92f))
+            .border(1.dp, Kz.Border, FlatShape)
+            .padding(horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        for (mode in 0..2) {
+            HeaderToggle(
+                text = names[mode],
+                active = vm.viewMode == mode,
+                onClick = { vm.setViewMode(mode) }
+            )
+        }
     }
 }
 

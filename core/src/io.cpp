@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "caligo/material.hpp"
 #include "caligo/scene.hpp"
 
 namespace caligo {
@@ -18,7 +19,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 6;
+constexpr uint32_t kProjectVersion = 7;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -118,12 +119,7 @@ void Align4(std::vector<uint8_t>& out) {
   while (out.size() % 4 != 0) out.push_back(0);
 }
 
-void WriteMaterial(std::ostream& out, const Material& material) {
-  WritePod(out, material.color.x);
-  WritePod(out, material.color.y);
-  WritePod(out, material.color.z);
-  WritePod(out, material.roughness);
-  WritePod(out, material.metalness);
+void WriteMaterialTail(std::ostream& out, const Material& material) {
   WritePod(out, material.emissive.x);
   WritePod(out, material.emissive.y);
   WritePod(out, material.emissive.z);
@@ -132,11 +128,138 @@ void WriteMaterial(std::ostream& out, const Material& material) {
   WritePod(out, static_cast<int32_t>(material.baseColorImage));
   WritePod(out, static_cast<int32_t>(material.normalImage));
   WritePod(out, static_cast<int32_t>(material.metallicRoughnessImage));
+  WritePod(out, static_cast<int32_t>(material.occlusionImage));
+  WritePod(out, material.normalStrength);
+  WritePod(out, material.occlusionStrength);
+  const int32_t mapMode = static_cast<int32_t>(material.mapMode);
+  WritePod(out, mapMode);
+  WritePod(out, material.scaleU);
+  WritePod(out, material.scaleV);
+  WritePod(out, material.offsetU);
+  WritePod(out, material.offsetV);
+  WritePod(out, material.rotation);
+  const uint8_t useNodes = material.useNodes ? 1 : 0;
+  WritePod(out, useNodes);
+  const uint32_t nodeCount = static_cast<uint32_t>(material.nodes.size());
+  WritePod(out, nodeCount);
+  for (const MaterialNode& node : material.nodes) {
+    WritePod(out, static_cast<int32_t>(node.id));
+    WritePod(out, static_cast<uint32_t>(node.type));
+    WritePod(out, node.x);
+    WritePod(out, node.y);
+    for (float p : node.params) WritePod(out, p);
+    WritePod(out, node.colorA.x);
+    WritePod(out, node.colorA.y);
+    WritePod(out, node.colorA.z);
+    WritePod(out, node.colorB.x);
+    WritePod(out, node.colorB.y);
+    WritePod(out, node.colorB.z);
+  }
+  const uint32_t linkCount = static_cast<uint32_t>(material.links.size());
+  WritePod(out, linkCount);
+  for (const MaterialLink& link : material.links) {
+    WritePod(out, static_cast<int32_t>(link.fromNode));
+    WritePod(out, static_cast<int32_t>(link.fromSocket));
+    WritePod(out, static_cast<int32_t>(link.toNode));
+    WritePod(out, static_cast<int32_t>(link.toSocket));
+  }
 }
 
-bool ReadMaterial(std::istream& in, Material& material) {
+bool ReadMaterialTail(std::istream& in, Material& material, uint32_t version) {
+  int32_t baseImage = -1;
+  int32_t normalImage = -1;
+  int32_t mrImage = -1;
+  int32_t occlusionImage = -1;
+  int32_t mapMode = 0;
+  uint8_t useNodes = 0;
+  if (!ReadPod(in, material.emissive.x) || !ReadPod(in, material.emissive.y) || !ReadPod(in, material.emissive.z)) {
+    return false;
+  }
+  if (!ReadPod(in, material.emissionStrength) || !ReadPod(in, material.opacity)) return false;
+  if (!ReadPod(in, baseImage) || !ReadPod(in, normalImage) || !ReadPod(in, mrImage)) return false;
+  material.baseColorImage = static_cast<int>(baseImage);
+  material.normalImage = static_cast<int>(normalImage);
+  material.metallicRoughnessImage = static_cast<int>(mrImage);
+  material.emissive = {Clamp(material.emissive.x, 0.0f, 1.0f), Clamp(material.emissive.y, 0.0f, 1.0f),
+                       Clamp(material.emissive.z, 0.0f, 1.0f)};
+  material.emissionStrength = std::isfinite(material.emissionStrength) ? Clamp(material.emissionStrength, 0.0f, 20.0f) : 0.0f;
+  material.opacity = std::isfinite(material.opacity) ? Clamp(material.opacity, 0.0f, 1.0f) : 1.0f;
+  if (!ReadPod(in, occlusionImage) || !ReadPod(in, material.normalStrength) || !ReadPod(in, material.occlusionStrength)) {
+    return false;
+  }
+  if (!ReadPod(in, mapMode) || !ReadPod(in, material.scaleU) || !ReadPod(in, material.scaleV) ||
+      !ReadPod(in, material.offsetU) || !ReadPod(in, material.offsetV) || !ReadPod(in, material.rotation)) {
+    return false;
+  }
+  if (!ReadPod(in, useNodes)) return false;
+  material.occlusionImage = static_cast<int>(occlusionImage);
+  material.mapMode = ClampInt(static_cast<int>(mapMode), 0, 4);
+  material.normalStrength = std::isfinite(material.normalStrength) ? Clamp(material.normalStrength, 0.0f, 4.0f) : 1.0f;
+  material.occlusionStrength =
+      std::isfinite(material.occlusionStrength) ? Clamp(material.occlusionStrength, 0.0f, 1.0f) : 1.0f;
+  material.scaleU = std::isfinite(material.scaleU) ? Clamp(material.scaleU, -64.0f, 64.0f) : 1.0f;
+  material.scaleV = std::isfinite(material.scaleV) ? Clamp(material.scaleV, -64.0f, 64.0f) : 1.0f;
+  material.offsetU = std::isfinite(material.offsetU) ? Clamp(material.offsetU, -64.0f, 64.0f) : 0.0f;
+  material.offsetV = std::isfinite(material.offsetV) ? Clamp(material.offsetV, -64.0f, 64.0f) : 0.0f;
+  material.rotation = std::isfinite(material.rotation) ? Clamp(material.rotation, -64.0f, 64.0f) : 0.0f;
+  material.useNodes = useNodes != 0;
+  uint32_t nodeCount = 0;
+  if (!ReadPod(in, nodeCount) || nodeCount > 256) return false;
+  material.nodes.resize(nodeCount);
+  for (MaterialNode& node : material.nodes) {
+    int32_t id = 0;
+    uint32_t type = 0;
+    if (!ReadPod(in, id) || !ReadPod(in, type) || type > static_cast<uint32_t>(kMaxMaterialNodeType)) return false;
+    node.id = id;
+    node.type = static_cast<MaterialNodeType>(type);
+    if (!ReadPod(in, node.x) || !ReadPod(in, node.y)) return false;
+    node.x = std::isfinite(node.x) ? Clamp(node.x, 0.0f, 4000.0f) : 0.0f;
+    node.y = std::isfinite(node.y) ? Clamp(node.y, 0.0f, 4000.0f) : 0.0f;
+    for (float& p : node.params) {
+      if (!ReadPod(in, p)) return false;
+      if (!std::isfinite(p)) p = 0.0f;
+    }
+    if (!ReadPod(in, node.colorA.x) || !ReadPod(in, node.colorA.y) || !ReadPod(in, node.colorA.z) ||
+        !ReadPod(in, node.colorB.x) || !ReadPod(in, node.colorB.y) || !ReadPod(in, node.colorB.z)) {
+      return false;
+    }
+    float* colors[6] = {&node.colorA.x, &node.colorA.y, &node.colorA.z, &node.colorB.x, &node.colorB.y, &node.colorB.z};
+    for (float* c : colors) {
+      if (!std::isfinite(*c)) *c = 0.0f;
+    }
+  }
+  uint32_t linkCount = 0;
+  if (!ReadPod(in, linkCount) || linkCount > 1024) return false;
+  material.links.resize(linkCount);
+  for (MaterialLink& link : material.links) {
+    int32_t fromNode = -1;
+    int32_t fromSocket = 0;
+    int32_t toNode = -1;
+    int32_t toSocket = 0;
+    if (!ReadPod(in, fromNode) || !ReadPod(in, fromSocket) || !ReadPod(in, toNode) || !ReadPod(in, toSocket)) {
+      return false;
+    }
+    link = {static_cast<int>(fromNode), static_cast<int>(fromSocket), static_cast<int>(toNode),
+            static_cast<int>(toSocket)};
+  }
+  (void)version;
+  return true;
+}
+
+void WriteMaterial(std::ostream& out, const Material& material) {
+  WritePod(out, material.color.x);
+  WritePod(out, material.color.y);
+  WritePod(out, material.color.z);
+  WritePod(out, material.roughness);
+  WritePod(out, material.metalness);
+  WriteMaterialTail(out, material);
+}
+
+bool ReadMaterial(std::istream& in, Material& material, uint32_t version) {
   if (!ReadPod(in, material.color.x) || !ReadPod(in, material.color.y) || !ReadPod(in, material.color.z)) return false;
   if (!ReadPod(in, material.roughness) || !ReadPod(in, material.metalness)) return false;
+  if (version >= 7) return ReadMaterialTail(in, material, version);
+  // Version 4 to 6 extra material layout.
   if (!ReadPod(in, material.emissive.x) || !ReadPod(in, material.emissive.y) || !ReadPod(in, material.emissive.z)) {
     return false;
   }
@@ -369,6 +492,7 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
       WritePod(out, weightCount);
       for (float weight : group.weights) WritePod(out, weight);
     }
+    WriteMaterialTail(out, object.material);
   }
   const uint32_t active = static_cast<uint32_t>(doc.state.active);
   WritePod(out, active);
@@ -536,7 +660,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       }
       object.extraMaterials.resize(extraCount);
       for (Material& extra : object.extraMaterials) {
-        if (!ReadMaterial(in, extra)) return false;
+        if (!ReadMaterial(in, extra, version)) return false;
       }
       const auto readCornerUV = [&]() -> bool {
         uint32_t count = 0;
@@ -628,6 +752,9 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
           if (!ReadPod(in, weight)) return false;
         }
       }
+      if (version >= 7) {
+        if (!ReadMaterialTail(in, object.material, version)) return false;
+      }
       SyncMeshAttributes(object.mesh);
     }
     st.objects.push_back(std::move(object));
@@ -718,6 +845,22 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
         if (material.normalImage < 0 || material.normalImage >= imageCountValue) material.normalImage = -1;
         if (material.metallicRoughnessImage < 0 || material.metallicRoughnessImage >= imageCountValue) {
           material.metallicRoughnessImage = -1;
+        }
+        if (material.occlusionImage < 0 || material.occlusionImage >= imageCountValue) material.occlusionImage = -1;
+      }
+    }
+    for (int oi = 0; oi < static_cast<int>(st.objects.size()); ++oi) {
+      Object& object = st.objects[static_cast<size_t>(oi)];
+      for (int slot = 0; slot < object.MaterialCount(); ++slot) {
+        Material& material = object.MaterialSlot(slot);
+        if (material.useNodes) {
+          if (!IsMaterialGraphValid(material)) {
+            material.useNodes = false;
+            material.nodes.clear();
+            material.links.clear();
+          } else {
+            CompileMaterialGraph(st, material, "o" + std::to_string(oi) + "_s" + std::to_string(slot));
+          }
         }
       }
     }

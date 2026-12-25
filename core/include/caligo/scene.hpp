@@ -49,6 +49,45 @@ struct ModifierPreset {
   std::vector<Modifier> stack;
 };
 
+enum class MaterialNodeType : int {
+  Output = 0,
+  Principled = 1,
+  Image = 2,
+  UVMap = 3,
+  Mapping = 4,
+  MixColor = 5,
+  ColorRamp = 6,
+  Math = 7,
+  Bump = 8,
+  NormalMap = 9
+};
+
+inline constexpr int kMaxMaterialNodeType = 9;
+
+// One node in the material graph. Socket indices stay fixed for each type:
+// Output in 0 Surface. Principled in 0 Base Color, 1 Metallic, 2 Roughness,
+// 3 Emission Color, 4 Emission Strength, 5 Alpha, 6 Normal, 7 Occlusion; out 0 BSDF.
+// Image in 0 Vector, out 0 Color and 1 Alpha. UVMap out 0 UV.
+// Mapping in 0 Vector, out 0 Vector. MixColor in 0 Fac, 1 A, 2 B; out 0 Color.
+// ColorRamp in 0 Fac, 1 Color; out 0 Color. Math in 0 A, 1 B; out 0 Value.
+// Bump in 0 Height, 1 Strength; out 0 Normal. NormalMap in 0 Color, 1 Strength; out 0 Normal.
+struct MaterialNode {
+  int id = 0;
+  MaterialNodeType type = MaterialNodeType::Principled;
+  float x = 0.0f;
+  float y = 0.0f;
+  std::array<float, 8> params{0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  Vec3 colorA{0.8f, 0.8f, 0.8f};
+  Vec3 colorB{0.2f, 0.2f, 0.2f};
+};
+
+struct MaterialLink {
+  int fromNode = -1;
+  int fromSocket = 0;
+  int toNode = -1;
+  int toSocket = 0;
+};
+
 struct Material {
   Vec3 color{0.85f, 0.81f, 0.74f};
   float roughness = 0.55f;
@@ -59,6 +98,19 @@ struct Material {
   int baseColorImage = -1;
   int normalImage = -1;
   int metallicRoughnessImage = -1;
+  int occlusionImage = -1;
+  float normalStrength = 1.0f;
+  float occlusionStrength = 1.0f;
+  // 0 UV, 1 box, 2 sphere, 3 cylinder, 4 object coordinates.
+  int mapMode = 0;
+  float scaleU = 1.0f;
+  float scaleV = 1.0f;
+  float offsetU = 0.0f;
+  float offsetV = 0.0f;
+  float rotation = 0.0f;
+  bool useNodes = false;
+  std::vector<MaterialNode> nodes;
+  std::vector<MaterialLink> links;
 };
 
 struct ImageAsset {
@@ -351,6 +403,18 @@ class Document {
   bool AssignMaterialSlot(int slot, bool selectedFacesOnly);
   bool SetActiveMaterialSlot(int slot);
   int AddImageAsset(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes);
+  int AddImageAssetUndo(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes);
+  // kind: 0 noise, 1 voronoi, 2 wave, 3 checker, 4 gradient, 5 musgrave, 6 fractal noise.
+  int AddProceduralTexture(int kind, int width, int height, int seed, float scale, Vec3 colorA, Vec3 colorB);
+  bool SetMaterialNodesEnabled(bool enabled);
+  bool SetMaterialGraph(std::vector<MaterialNode> nodes, std::vector<MaterialLink> links);
+  bool MaterialResetGraph();
+  int MaterialAddNode(MaterialNodeType type, float x, float y);
+  bool MaterialRemoveNode(int nodeId);
+  bool MaterialUpdateNode(const MaterialNode& node);
+  bool MaterialMoveNode(int nodeId, float x, float y);
+  bool MaterialAddLink(int fromNode, int fromSocket, int toNode, int toSocket);
+  bool MaterialRemoveLink(int linkIndex);
 
   // Phase 5 UV tools for the active object. All of them record undo.
   int UVAddLayer(const std::string& layerName, bool copyCurrent);
@@ -551,11 +615,28 @@ class Document {
   void BuildOverlay();
   // Interleaved surface vertex: pos(3) normal(3) color(4 RGBA) uv(2) rough(1) metal(1) emissive(3).
   static constexpr int kSurfaceFloats = 17;
+  // Surface group record: kSurfaceGroupInts ints followed by kSurfaceGroupFloats floats.
+  // Ints: indexOffset, indexCount, baseImage, normalImage, occlusionImage, mrImage, object, mapMode.
+  // Floats: scaleU, scaleV, offsetU, offsetV, rotationRadians, normalStrength, occlusionStrength.
+  static constexpr int kSurfaceGroupInts = 8;
+  static constexpr int kSurfaceGroupFloats = 7;
+  static constexpr int kSurfaceGroupStrideInts = kSurfaceGroupInts + kSurfaceGroupFloats;
   struct SurfaceGroup {
     uint32_t indexOffset = 0;
     uint32_t indexCount = 0;
-    int image = -1;
+    int baseImage = -1;
+    int normalImage = -1;
+    int occlusionImage = -1;
+    int mrImage = -1;
     int object = -1;
+    int mapMode = 0;
+    float scaleU = 1.0f;
+    float scaleV = 1.0f;
+    float offsetU = 0.0f;
+    float offsetV = 0.0f;
+    float rotation = 0.0f;
+    float normalStrength = 1.0f;
+    float occlusionStrength = 1.0f;
   };
   std::vector<uint32_t> surfaceIndices;
   std::vector<float> surfaceVertices;

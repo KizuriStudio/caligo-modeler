@@ -45,7 +45,22 @@ class CaligoRenderer(
     private var uSurfaceNormalModel = 0
     private var uSurfaceCamPos = 0
     private var uSurfaceBaseTex = 0
-    private var uSurfaceHasTex = 0
+    private var uSurfaceNormalTex = 0
+    private var uSurfaceOccTex = 0
+    private var uSurfaceMrTex = 0
+    private var uSurfaceHasBase = 0
+    private var uSurfaceHasNormal = 0
+    private var uSurfaceHasOcc = 0
+    private var uSurfaceHasMr = 0
+    private var uSurfaceMapMode = 0
+    private var uSurfaceScaleU = 0
+    private var uSurfaceScaleV = 0
+    private var uSurfaceOffsetU = 0
+    private var uSurfaceOffsetV = 0
+    private var uSurfaceRotation = 0
+    private var uSurfaceNormalStrength = 0
+    private var uSurfaceOccStrength = 0
+    private var uSurfaceViewMode = 0
     private var uLineViewProj = 0
     private var uPointViewProj = 0
     private var uPointScale = 0
@@ -69,8 +84,19 @@ class CaligoRenderer(
     private var surfaceIndexCount = 0
     private var groupOffsets = IntArray(0)
     private var groupCounts = IntArray(0)
-    private var groupImages = IntArray(0)
+    private var groupBaseImages = IntArray(0)
+    private var groupNormalImages = IntArray(0)
+    private var groupOccImages = IntArray(0)
+    private var groupMrImages = IntArray(0)
     private var groupObjects = IntArray(0)
+    private var groupMapModes = IntArray(0)
+    private var groupScaleU = FloatArray(0)
+    private var groupScaleV = FloatArray(0)
+    private var groupOffsetU = FloatArray(0)
+    private var groupOffsetV = FloatArray(0)
+    private var groupRotation = FloatArray(0)
+    private var groupNormalStrength = FloatArray(0)
+    private var groupOccStrength = FloatArray(0)
     private val textureIds = HashMap<Int, Int>()
     private var lineVbo = 0
     private var lineVertexCount = 0
@@ -126,7 +152,9 @@ uniform mat4 uViewProj;
 uniform mat4 uModel;
 uniform mat3 uNormalModel;
 out vec3 vPos;
+out vec3 vLocalPos;
 out vec3 vNormal;
+out vec3 vLocalNormal;
 out vec4 vColor;
 out vec2 vUv;
 out float vRough;
@@ -135,6 +163,8 @@ out vec3 vEmissive;
 void main() {
   vec4 world = uModel * vec4(aPos, 1.0);
   vPos = world.xyz;
+  vLocalPos = aPos;
+  vLocalNormal = aNormal;
   vNormal = uNormalModel * aNormal;
   vColor = aColor;
   vUv = aUv;
@@ -148,7 +178,9 @@ void main() {
         private const val SURFACE_FRAGMENT_SHADER = """#version 300 es
 precision highp float;
 in vec3 vPos;
+in vec3 vLocalPos;
 in vec3 vNormal;
+in vec3 vLocalNormal;
 in vec4 vColor;
 in vec2 vUv;
 in float vRough;
@@ -162,8 +194,59 @@ uniform vec3 uLightDir[8];
 uniform vec3 uLightColor[8];
 uniform vec3 uLightParams[8];
 uniform sampler2D uBaseTex;
-uniform int uHasTex;
+uniform sampler2D uNormalTex;
+uniform sampler2D uOccTex;
+uniform sampler2D uMrTex;
+uniform int uHasBase;
+uniform int uHasNormal;
+uniform int uHasOcc;
+uniform int uHasMr;
+uniform int uMapMode;
+uniform int uViewMode;
+uniform float uScaleU;
+uniform float uScaleV;
+uniform float uOffsetU;
+uniform float uOffsetV;
+uniform float uRotation;
+uniform float uNormalStrength;
+uniform float uOccStrength;
 out vec4 fragColor;
+
+vec2 mappedUv(vec3 p, vec3 n) {
+  vec2 uv = vUv;
+  if (uMapMode == 1) {
+    vec3 an = abs(n);
+    if (an.y >= an.x && an.y >= an.z) uv = p.xz;
+    else if (an.x >= an.z) uv = p.zy;
+    else uv = p.xy;
+  } else if (uMapMode == 2) {
+    vec3 d = normalize(p);
+    uv = vec2(atan(d.z, d.x) / 6.2831853 + 0.5, asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5);
+  } else if (uMapMode == 3) {
+    uv = vec2(atan(p.z, p.x) / 6.2831853 + 0.5, p.y);
+  } else if (uMapMode == 4) {
+    uv = vec2(p.x, p.z) * 0.5 + 0.5;
+  }
+  uv *= vec2(uScaleU, uScaleV);
+  float c = cos(uRotation);
+  float s = sin(uRotation);
+  uv = mat2(c, -s, s, c) * uv;
+  return uv + vec2(uOffsetU, uOffsetV);
+}
+
+vec3 perturbNormal(vec3 N, vec3 p, vec2 uv, vec3 mapN) {
+  vec3 dp1 = dFdx(p);
+  vec3 dp2 = dFdy(p);
+  vec2 duv1 = dFdx(uv);
+  vec2 duv2 = dFdy(uv);
+  vec3 dp2perp = cross(dp2, N);
+  vec3 dp1perp = cross(N, dp1);
+  vec3 T = dp2perp * duv1.x + dp1perp * duv2.x;
+  vec3 B = dp2perp * duv1.y + dp1perp * duv2.y;
+  float invmax = inversesqrt(max(dot(T, T), dot(B, B)) + 1.0e-8);
+  mat3 tbn = mat3(T * invmax, B * invmax, N);
+  return normalize(tbn * mapN);
+}
 
 vec3 shade(vec3 n, vec3 v, vec3 l, vec3 lightColor, float rough, float metal, vec3 base) {
   float ndl = max(dot(n, l), 0.0);
@@ -181,9 +264,30 @@ void main() {
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   vec3 v = normalize(uCamPos - vPos);
+  vec2 uv = mappedUv(vLocalPos, normalize(vLocalNormal));
+  float mode = float(uViewMode);
   vec3 base = vColor.rgb;
-  if (uHasTex == 1) {
-    base *= texture(uBaseTex, vUv).rgb;
+  float texAlpha = 1.0;
+  if (mode > 0.5 && uHasBase == 1) {
+    vec4 tex = texture(uBaseTex, uv);
+    base *= tex.rgb;
+    texAlpha = tex.a;
+  }
+  float rough = vRough;
+  float metal = vMetal;
+  if (mode > 0.5 && uHasMr == 1) {
+    vec3 mr = texture(uMrTex, uv).rgb;
+    rough = clamp(rough * mr.g, 0.03, 1.0);
+    metal = clamp(metal * mr.b, 0.0, 1.0);
+  }
+  float ao = 1.0;
+  if (mode > 0.5 && uHasOcc == 1) {
+    ao = mix(1.0, texture(uOccTex, uv).r, clamp(uOccStrength, 0.0, 1.0));
+  }
+  if (mode > 0.5 && uHasNormal == 1) {
+    vec3 mapN = texture(uNormalTex, uv).xyz * 2.0 - 1.0;
+    mapN.xy *= uNormalStrength;
+    n = perturbNormal(n, vPos, uv, normalize(mapN));
   }
   vec3 color = vec3(0.0);
   for (int i = 0; i < 8; i++) {
@@ -203,17 +307,17 @@ void main() {
         att *= smoothstep(uLightParams[i].y, uLightParams[i].z, cd);
       }
     }
-    color += shade(n, v, l, uLightColor[i], vRough, vMetal, base) * att;
+    color += shade(n, v, l, uLightColor[i], rough, metal, base) * att;
   }
   float hemi = n.y * 0.5 + 0.5;
-  vec3 ambient = mix(vec3(0.105), vec3(0.195), hemi) * base;
-  color += ambient * mix(1.0, 0.62, vMetal);
+  vec3 ambient = mix(vec3(0.105), vec3(0.195), hemi) * base * ao;
+  color += ambient * mix(1.0, 0.62, metal);
   color += vEmissive;
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  color += rim * vec3(0.07);
+  color += rim * vec3(0.07) * (uViewMode == 2 ? 1.35 : 1.0);
   color = color / (color + vec3(0.86));
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
-  fragColor = vec4(color, clamp(vColor.a, 0.0, 1.0));
+  fragColor = vec4(color, clamp(vColor.a * texAlpha, 0.0, 1.0));
 }
 """
 
@@ -284,7 +388,22 @@ void main() {
         uSurfaceNormalModel = GLES30.glGetUniformLocation(surfaceProgram, "uNormalModel")
         uSurfaceCamPos = GLES30.glGetUniformLocation(surfaceProgram, "uCamPos")
         uSurfaceBaseTex = GLES30.glGetUniformLocation(surfaceProgram, "uBaseTex")
-        uSurfaceHasTex = GLES30.glGetUniformLocation(surfaceProgram, "uHasTex")
+        uSurfaceNormalTex = GLES30.glGetUniformLocation(surfaceProgram, "uNormalTex")
+        uSurfaceOccTex = GLES30.glGetUniformLocation(surfaceProgram, "uOccTex")
+        uSurfaceMrTex = GLES30.glGetUniformLocation(surfaceProgram, "uMrTex")
+        uSurfaceHasBase = GLES30.glGetUniformLocation(surfaceProgram, "uHasBase")
+        uSurfaceHasNormal = GLES30.glGetUniformLocation(surfaceProgram, "uHasNormal")
+        uSurfaceHasOcc = GLES30.glGetUniformLocation(surfaceProgram, "uHasOcc")
+        uSurfaceHasMr = GLES30.glGetUniformLocation(surfaceProgram, "uHasMr")
+        uSurfaceMapMode = GLES30.glGetUniformLocation(surfaceProgram, "uMapMode")
+        uSurfaceViewMode = GLES30.glGetUniformLocation(surfaceProgram, "uViewMode")
+        uSurfaceScaleU = GLES30.glGetUniformLocation(surfaceProgram, "uScaleU")
+        uSurfaceScaleV = GLES30.glGetUniformLocation(surfaceProgram, "uScaleV")
+        uSurfaceOffsetU = GLES30.glGetUniformLocation(surfaceProgram, "uOffsetU")
+        uSurfaceOffsetV = GLES30.glGetUniformLocation(surfaceProgram, "uOffsetV")
+        uSurfaceRotation = GLES30.glGetUniformLocation(surfaceProgram, "uRotation")
+        uSurfaceNormalStrength = GLES30.glGetUniformLocation(surfaceProgram, "uNormalStrength")
+        uSurfaceOccStrength = GLES30.glGetUniformLocation(surfaceProgram, "uOccStrength")
         uLineViewProj = GLES30.glGetUniformLocation(lineProgram, "uViewProj")
         uPointViewProj = GLES30.glGetUniformLocation(pointProgram, "uViewProj")
         uPointScale = GLES30.glGetUniformLocation(pointProgram, "uPointScale")
@@ -314,10 +433,7 @@ void main() {
         uploadedGeometry = -1
         uploadedSculptVersion = -1
         uploadedImageVersion = -1L
-        groupOffsets = IntArray(0)
-        groupCounts = IntArray(0)
-        groupImages = IntArray(0)
-        groupObjects = IntArray(0)
+        resetGroups()
         textureIds.clear()
 
         val grid = buildGrid()
@@ -488,6 +604,24 @@ void main() {
         )
     }
 
+    private fun resetGroups() {
+        groupOffsets = IntArray(0)
+        groupCounts = IntArray(0)
+        groupBaseImages = IntArray(0)
+        groupNormalImages = IntArray(0)
+        groupOccImages = IntArray(0)
+        groupMrImages = IntArray(0)
+        groupObjects = IntArray(0)
+        groupMapModes = IntArray(0)
+        groupScaleU = FloatArray(0)
+        groupScaleV = FloatArray(0)
+        groupOffsetU = FloatArray(0)
+        groupOffsetV = FloatArray(0)
+        groupRotation = FloatArray(0)
+        groupNormalStrength = FloatArray(0)
+        groupOccStrength = FloatArray(0)
+    }
+
     private fun drawSurfaces(packet: RenderPacket, viewProj: FloatArray, eye: FloatArray) {
         if (surfaceIndexCount <= 0) return
         GLES30.glEnable(GLES30.GL_POLYGON_OFFSET_FILL)
@@ -495,8 +629,11 @@ void main() {
         GLES30.glUseProgram(surfaceProgram)
         GLES30.glUniformMatrix4fv(uSurfaceViewProj, 1, false, viewProj, 0)
         GLES30.glUniform3f(uSurfaceCamPos, eye[0], eye[1], eye[2])
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glUniform1i(uSurfaceBaseTex, 0)
+        GLES30.glUniform1i(uSurfaceNormalTex, 1)
+        GLES30.glUniform1i(uSurfaceOccTex, 2)
+        GLES30.glUniform1i(uSurfaceMrTex, 3)
+        GLES30.glUniform1i(uSurfaceViewMode, packet.viewMode.coerceIn(0, 2))
         applyLights(packet)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)
@@ -504,10 +641,31 @@ void main() {
         val identity = RenderPacket.identityMatrix()
         if (groupOffsets.isNotEmpty()) {
             for (i in groupOffsets.indices) {
-                val image = groupImages[i]
-                val tex = if (image >= 0) textureIds[image] ?: 0 else 0
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex)
-                GLES30.glUniform1i(uSurfaceHasTex, if (tex != 0) 1 else 0)
+                val baseTex = textureIds[groupBaseImages[i]] ?: 0
+                val normalTex = if (packet.viewMode > 0) textureIds[groupNormalImages[i]] ?: 0 else 0
+                val occTex = if (packet.viewMode > 0) textureIds[groupOccImages[i]] ?: 0 else 0
+                val mrTex = if (packet.viewMode > 0) textureIds[groupMrImages[i]] ?: 0 else 0
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, baseTex)
+                GLES30.glUniform1i(uSurfaceHasBase, if (baseTex != 0) 1 else 0)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, normalTex)
+                GLES30.glUniform1i(uSurfaceHasNormal, if (normalTex != 0) 1 else 0)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, occTex)
+                GLES30.glUniform1i(uSurfaceHasOcc, if (occTex != 0) 1 else 0)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
+                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, mrTex)
+                GLES30.glUniform1i(uSurfaceHasMr, if (mrTex != 0) 1 else 0)
+                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+                GLES30.glUniform1i(uSurfaceMapMode, groupMapModes[i])
+                GLES30.glUniform1f(uSurfaceScaleU, groupScaleU[i])
+                GLES30.glUniform1f(uSurfaceScaleV, groupScaleV[i])
+                GLES30.glUniform1f(uSurfaceOffsetU, groupOffsetU[i])
+                GLES30.glUniform1f(uSurfaceOffsetV, groupOffsetV[i])
+                GLES30.glUniform1f(uSurfaceRotation, groupRotation[i])
+                GLES30.glUniform1f(uSurfaceNormalStrength, groupNormalStrength[i])
+                GLES30.glUniform1f(uSurfaceOccStrength, groupOccStrength[i])
                 val objectIndex = if (i < groupObjects.size) groupObjects[i] else -1
                 val matrix = objectMatrix(packet, objectIndex) ?: identity
                 GLES30.glUniformMatrix4fv(uSurfaceModel, 1, false, matrix, 0)
@@ -522,12 +680,19 @@ void main() {
         } else {
             GLES30.glUniformMatrix4fv(uSurfaceModel, 1, false, identity, 0)
             GLES30.glUniformMatrix3fv(uSurfaceNormalModel, 1, false, IDENTITY_NORMAL, 0)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-            GLES30.glUniform1i(uSurfaceHasTex, 0)
+            GLES30.glUniform1i(uSurfaceHasBase, 0)
+            GLES30.glUniform1i(uSurfaceHasNormal, 0)
+            GLES30.glUniform1i(uSurfaceHasOcc, 0)
+            GLES30.glUniform1i(uSurfaceHasMr, 0)
+            GLES30.glUniform1i(uSurfaceMapMode, 0)
             GLES30.glDrawElements(GLES30.GL_TRIANGLES, surfaceIndexCount, GLES30.GL_UNSIGNED_INT, 0)
         }
+        for (unit in 3 downTo 0) {
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0 + unit)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
+        }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         for (i in 2..6) disableAttrib(i)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
         GLES30.glDisable(GLES30.GL_POLYGON_OFFSET_FILL)
     }
@@ -544,11 +709,11 @@ void main() {
             } catch (e: Throwable) {
                 null
             } ?: continue
-            val bitmap = try {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val mime = try {
+                packet.imageMimeProvider?.invoke(index)
             } catch (e: Throwable) {
                 null
-            } ?: continue
+            }
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
             if (ids[0] != 0) {
@@ -557,12 +722,43 @@ void main() {
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_REPEAT)
                 GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_REPEAT)
-                GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
-                GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
-                textureIds[index] = ids[0]
+                var uploaded = false
+                if (mime == "image/x-caligo-rgba" && bytes.size >= 8) {
+                    val w = (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8) or
+                        ((bytes[2].toInt() and 0xFF) shl 16) or ((bytes[3].toInt() and 0xFF) shl 24)
+                    val h = (bytes[4].toInt() and 0xFF) or ((bytes[5].toInt() and 0xFF) shl 8) or
+                        ((bytes[6].toInt() and 0xFF) shl 16) or ((bytes[7].toInt() and 0xFF) shl 24)
+                    if (w > 0 && h > 0 && w <= 8192 && h <= 8192 && bytes.size == 8 + w * h * 4) {
+                        val buffer = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+                        buffer.put(bytes, 8, w * h * 4)
+                        buffer.position(0)
+                        GLES30.glTexImage2D(
+                            GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA, w, h, 0,
+                            GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, buffer
+                        )
+                        uploaded = true
+                    }
+                } else {
+                    val bitmap = try {
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    if (bitmap != null) {
+                        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+                        bitmap.recycle()
+                        uploaded = true
+                    }
+                }
+                if (uploaded) {
+                    GLES30.glGenerateMipmap(GLES30.GL_TEXTURE_2D)
+                    textureIds[index] = ids[0]
+                } else {
+                    GLES30.glDeleteTextures(1, ids, 0)
+                }
             }
-            bitmap.recycle()
         }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
     }
 
@@ -867,10 +1063,7 @@ void main() {
         lineVertexCount = 0
         pointVertexCount = 0
         overlayVertexCount = 0
-        groupOffsets = IntArray(0)
-        groupCounts = IntArray(0)
-        groupImages = IntArray(0)
-        groupObjects = IntArray(0)
+        resetGroups()
 
         val surfaceVerts = packet.surfaceVerts
         val surfaceIndices = packet.surfaceIndices
@@ -885,21 +1078,45 @@ void main() {
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, ib.remaining(), ib, GLES30.GL_DYNAMIC_DRAW)
             surfaceIndexCount = surfaceIndices.remaining() / 4
             val groups = packet.surfaceGroups
-            if (groups.remaining() >= 16) {
+            val stride = 15
+            if (groups.remaining() >= stride * 4) {
                 val gb = groups.duplicate()
                 gb.order(ByteOrder.nativeOrder())
                 gb.position(0)
                 val ints = gb.asIntBuffer()
-                val count = ints.remaining() / 4
+                val count = ints.remaining() / stride
                 groupOffsets = IntArray(count)
                 groupCounts = IntArray(count)
-                groupImages = IntArray(count)
+                groupBaseImages = IntArray(count)
+                groupNormalImages = IntArray(count)
+                groupOccImages = IntArray(count)
+                groupMrImages = IntArray(count)
                 groupObjects = IntArray(count)
+                groupMapModes = IntArray(count)
+                groupScaleU = FloatArray(count)
+                groupScaleV = FloatArray(count)
+                groupOffsetU = FloatArray(count)
+                groupOffsetV = FloatArray(count)
+                groupRotation = FloatArray(count)
+                groupNormalStrength = FloatArray(count)
+                groupOccStrength = FloatArray(count)
                 for (i in 0 until count) {
-                    groupOffsets[i] = ints.get(i * 4)
-                    groupCounts[i] = ints.get(i * 4 + 1)
-                    groupImages[i] = ints.get(i * 4 + 2)
-                    groupObjects[i] = ints.get(i * 4 + 3)
+                    val base = i * stride
+                    groupOffsets[i] = ints.get(base)
+                    groupCounts[i] = ints.get(base + 1)
+                    groupBaseImages[i] = ints.get(base + 2)
+                    groupNormalImages[i] = ints.get(base + 3)
+                    groupOccImages[i] = ints.get(base + 4)
+                    groupMrImages[i] = ints.get(base + 5)
+                    groupObjects[i] = ints.get(base + 6)
+                    groupMapModes[i] = ints.get(base + 7)
+                    groupScaleU[i] = Float.fromBits(ints.get(base + 8))
+                    groupScaleV[i] = Float.fromBits(ints.get(base + 9))
+                    groupOffsetU[i] = Float.fromBits(ints.get(base + 10))
+                    groupOffsetV[i] = Float.fromBits(ints.get(base + 11))
+                    groupRotation[i] = Float.fromBits(ints.get(base + 12))
+                    groupNormalStrength[i] = Float.fromBits(ints.get(base + 13))
+                    groupOccStrength[i] = Float.fromBits(ints.get(base + 14))
                 }
             }
         }

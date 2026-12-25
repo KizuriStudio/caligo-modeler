@@ -340,10 +340,10 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
     ),
     ManualChapter(
         title = "Cores e materiais",
-        summary = "Cor por objeto e por face, vários slots de material, texturas, UV em caixa, rugosidade, metalicidade e sombreamento.",
+        summary = "Cor por objeto e por face, vários slots, mapas de textura, texturas procedurais, mapeamento, grafo de nós e modos de visualização.",
         blocks = listOf(
             paragraph(
-                "Cada objeto tem um ou mais materiais, e cada material tem cor, rugosidade, metalicidade, emissivo, opacidade e textura de cor base. Ajuste tudo na aba Objeto do painel de propriedades."
+                "Cada objeto tem um ou mais materiais, e cada material tem cor, rugosidade, metalicidade, emissivo, opacidade, mapas de textura e mapeamento. Ajuste tudo na aba Objeto do painel de propriedades."
             ),
             bullets(
                 "O seletor de cor tem roda de matiz e saturação, barra de valor, campos hexadecimal e RGB/HSV editáveis e comparação antes e depois.",
@@ -363,8 +363,31 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             paragraph(
                 "GLB e GLTF importados trazem os materiais e as texturas de cor base para os slots do objeto. Use Gerar UV em caixa para criar coordenadas de textura simples quando a malha ainda não tem UV; a textura passa a aparecer no viewport e nas exportações que suportam material."
             ),
+            bullets(
+                "Mapas de textura: além da cor base, o material aceita mapa normal, mapa de rugosidade e metalicidade (MR) e mapa de oclusão, com força de normal e força de oclusão ajustáveis.",
+                "Importar imagem copia uma imagem do aparelho para dentro do projeto, reduzindo o maior lado para até 2048 pixels, e já a atribui à cor base.",
+                "Texturas procedurais: Ruído, Voronoi, Onda, Tabuleiro, Gradiente, Musgrave e Fractal, geradas em 256 x 256 e aplicadas à cor base do slot ativo quando o grafo está desligado.",
+                "Mapeamento: UV, Caixa, Esfera, Cilindro e Objeto, com escala U e V, deslocamento U e V e rotação em graus.",
+                "Modos de visualização no viewport, no canto superior direito: Sólido mostra só cores e iluminação, Material aplica as texturas e Render realça o acabamento."
+            ),
+            titledSteps(
+                "Como criar uma textura procedural e ajustar o mapeamento",
+                "Com um objeto selecionado, abra a aba Objeto e role até Cores e materiais.",
+                "Em Texturas procedurais, toque em um dos sete tipos. A textura é criada na cena e aplicada à cor base do slot ativo.",
+                "Em Mapeamento, escolha UV, Caixa, Esfera, Cilindro ou Objeto e ajuste escala, deslocamento e rotação até o padrão ficar do tamanho certo.",
+                "Use os seletores Base, Normal, MR e Oclusão para trocar a imagem de cada mapa, ou o botão de limpar para deixar o mapa vazio."
+            ),
+            paragraph(
+                "Usar nós do material ativa o editor de grafo. Enquanto o grafo está ligado, ele controla cor, mapas e mapeamento, e os seletores simples de imagem e mapeamento ficam ocultos. O grafo padrão já vem com Saída, Principled BSDF, Imagem, UV Map e Mapeamento conectados. Use Adicionar nó para incluir novos nós, ajuste os parâmetros em cada cartão e use a seção Conexões para ligar uma saída a uma entrada. Conexões inválidas ou que formariam ciclos são recusadas, cada entrada aceita uma única conexão e os nós Saída e Principled não podem ser removidos. Ao desligar os nós, valem os últimos valores compilados."
+            ),
+            bullets(
+                "Nós disponíveis: Saída, Principled BSDF, Imagem, UV Map, Mapeamento, Mistura de cor, Rampa de cor, Matemática, Bump e Normal Map.",
+                "Bump e Normal Map ligados à entrada Normal do Principled geram um mapa normal embutido no material.",
+                "Matemática, Rampa de cor e Mistura de cor ligadas a entradas do Principled geram mapas compilados de cor, rugosidade e metalicidade.",
+                "Grafo padrão restaura os cinco nós iniciais sem apagar as imagens da cena."
+            ),
             note(
-                "Cada slot tem sua própria textura de cor base. Cores por canto de face e camadas de UV ficam guardadas no projeto e sobrevivem a operações que preservam os atributos da malha; para desdobrar, projetar e empacotar use a aba UV."
+                "Cada slot tem seus próprios campos, imagens, mapeamento e grafo. Cores por canto de face, camadas de UV e imagens ficam guardadas no projeto v7 e sobrevivem a operações que preservam os atributos da malha; para desdobrar, projetar e empacotar use a aba UV."
             )
         )
     ),
@@ -415,7 +438,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo. A aba UV traz o editor 2D, camadas, desdobramento e empacotamento."
             ),
             note(
-                "Projetos antigos dos formatos v1 a v5 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos, sem marcas de aresta e uma camada de UV sincronizada com os cantos gravados."
+                "Projetos antigos dos formatos v1 a v6 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos, sem marcas de aresta, uma camada de UV sincronizada com os cantos gravados e material sem imagens nem grafo de nós. O formato v7 guarda emissivo, opacidade, forças, mapeamento, imagens e grafo de todos os slots."
             )
         )
     ),

@@ -1,5 +1,6 @@
 #include <jni.h>
 
+#include <algorithm>
 #include <cstring>
 #include <exception>
 #include <functional>
@@ -7,7 +8,9 @@
 #include <string>
 #include <vector>
 
+#include "caligo/material.hpp"
 #include "caligo/scene.hpp"
+#include "../src/image_io.hpp"
 
 using caligo::Document;
 
@@ -862,6 +865,14 @@ JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImageC
   return static_cast<jint>(Get(handle)->state.images.size());
 }
 
+JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImageMime(JNIEnv* env, jobject,
+                                                                                       jlong handle, jint index) {
+  const Document* doc = Get(handle);
+  if (index < 0 || index >= static_cast<int>(doc->state.images.size())) return nullptr;
+  const std::string& mime = doc->state.images[static_cast<size_t>(index)].mime;
+  return env->NewStringUTF(mime.c_str());
+}
+
 JNIEXPORT jbyteArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImageBytes(JNIEnv* env, jobject,
                                                                                            jlong handle, jint index) {
   const Document* doc = Get(handle);
@@ -1383,6 +1394,135 @@ JNIEXPORT jobject JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getUVE
                                                                                           jlong handle) {
   const std::vector<uint8_t> data = Get(handle)->BuildUVEditorData();
   return MakeDirectBuffer(env, data.empty() ? nullptr : data.data(), data.size());
+}
+
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setMaterialSlotFull(
+    JNIEnv*, jobject, jlong handle, jint slot, jfloat r, jfloat g, jfloat b, jfloat roughness, jfloat metalness,
+    jfloat er, jfloat eg, jfloat eb, jfloat emission, jfloat opacity, jint baseImage, jint normalImage, jint mrImage,
+    jint occlusionImage, jfloat normalStrength, jfloat occlusionStrength, jint mapMode, jfloat scaleU, jfloat scaleV,
+    jfloat offsetU, jfloat offsetV, jfloat rotation) {
+  Document* doc = Get(handle);
+  const caligo::Object* active = doc->ActiveObject();
+  if (!active || slot < 0 || slot >= active->MaterialCount()) return JNI_FALSE;
+  caligo::Material material = active->MaterialSlot(static_cast<int>(slot));
+  material.color = {r, g, b};
+  material.roughness = roughness;
+  material.metalness = metalness;
+  material.emissive = {er, eg, eb};
+  material.emissionStrength = emission;
+  material.opacity = opacity;
+  material.baseColorImage = static_cast<int>(baseImage);
+  material.normalImage = static_cast<int>(normalImage);
+  material.metallicRoughnessImage = static_cast<int>(mrImage);
+  material.occlusionImage = static_cast<int>(occlusionImage);
+  material.normalStrength = normalStrength;
+  material.occlusionStrength = occlusionStrength;
+  material.mapMode = static_cast<int>(mapMode);
+  material.scaleU = scaleU;
+  material.scaleV = scaleV;
+  material.offsetU = offsetU;
+  material.offsetV = offsetV;
+  material.rotation = rotation;
+  return doc->SetMaterialSlot(static_cast<int>(slot), material) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addImageRgba(
+    JNIEnv* env, jobject, jlong handle, jstring name, jint width, jint height, jbyteArray rgba) {
+  if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || !rgba) return -1;
+  const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+  if (static_cast<size_t>(env->GetArrayLength(rgba)) != expected) return -1;
+  std::vector<uint8_t> pixels(expected);
+  env->GetByteArrayRegion(rgba, 0, static_cast<jsize>(expected), reinterpret_cast<jbyte*>(pixels.data()));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return -1;
+  }
+  std::vector<uint8_t> bytes = caligo::EncodeRawImage(static_cast<int>(width), static_cast<int>(height), pixels);
+  if (bytes.empty()) return -1;
+  std::string assetName = ToStd(env, name);
+  if (assetName.empty()) assetName = "Imagem";
+  return static_cast<jint>(Get(handle)->AddImageAssetUndo(assetName, caligo::kRawImageMime, std::move(bytes)));
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addProceduralTexture(
+    JNIEnv*, jobject, jlong handle, jint kind, jint width, jint height, jint seed, jfloat scale, jfloat ar, jfloat ag,
+    jfloat ab, jfloat br, jfloat bg, jfloat bb) {
+  return static_cast<jint>(Get(handle)->AddProceduralTexture(static_cast<int>(kind), static_cast<int>(width),
+                                                             static_cast<int>(height), static_cast<int>(seed),
+                                                             scale, {ar, ag, ab}, {br, bg, bb}));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialSetNodesEnabled(
+    JNIEnv*, jobject, jlong handle, jboolean enabled) {
+  return Get(handle)->SetMaterialNodesEnabled(enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialResetGraph(
+    JNIEnv*, jobject, jlong handle) {
+  return Get(handle)->MaterialResetGraph() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialAddNode(
+    JNIEnv*, jobject, jlong handle, jint type, jfloat x, jfloat y) {
+  if (type < 0 || type > caligo::kMaxMaterialNodeType) return -1;
+  return static_cast<jint>(Get(handle)->MaterialAddNode(static_cast<caligo::MaterialNodeType>(type), x, y));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialRemoveNode(
+    JNIEnv*, jobject, jlong handle, jint nodeId) {
+  return Get(handle)->MaterialRemoveNode(static_cast<int>(nodeId)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialUpdateNode(
+    JNIEnv*, jobject, jlong handle, jint nodeId, jfloatArray params, jfloatArray colorA, jfloatArray colorB) {
+  Document* doc = Get(handle);
+  const caligo::Object* active = doc->ActiveObject();
+  if (!active || !params || !colorA || !colorB) return JNI_FALSE;
+  const caligo::Material& mat = active->MaterialSlot(active->activeMaterialSlot);
+  caligo::MaterialNode node;
+  bool found = false;
+  for (const caligo::MaterialNode& n : mat.nodes) {
+    if (n.id == static_cast<int>(nodeId)) {
+      node = n;
+      found = true;
+      break;
+    }
+  }
+  if (!found) return JNI_FALSE;
+  const jsize paramLen = env->GetArrayLength(params);
+  const jsize colorALen = env->GetArrayLength(colorA);
+  const jsize colorBLen = env->GetArrayLength(colorB);
+  jfloat buffer[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  env->GetFloatArrayRegion(params, 0, std::min<jsize>(paramLen, 8), buffer);
+  for (jsize i = 0; i < 8; ++i) node.params[static_cast<size_t>(i)] = buffer[i];
+  env->GetFloatArrayRegion(colorA, 0, std::min<jsize>(colorALen, 3), buffer);
+  node.colorA = {buffer[0], buffer[1], buffer[2]};
+  env->GetFloatArrayRegion(colorB, 0, std::min<jsize>(colorBLen, 3), buffer);
+  node.colorB = {buffer[0], buffer[1], buffer[2]};
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return JNI_FALSE;
+  }
+  return doc->MaterialUpdateNode(node) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialMoveNode(
+    JNIEnv*, jobject, jlong handle, jint nodeId, jfloat x, jfloat y) {
+  return Get(handle)->MaterialMoveNode(static_cast<int>(nodeId), x, y) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialAddLink(
+    JNIEnv*, jobject, jlong handle, jint fromNode, jint fromSocket, jint toNode, jint toSocket) {
+  return Get(handle)->MaterialAddLink(static_cast<int>(fromNode), static_cast<int>(fromSocket),
+                                      static_cast<int>(toNode), static_cast<int>(toSocket))
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialRemoveLink(
+    JNIEnv*, jobject, jlong handle, jint linkIndex) {
+  return Get(handle)->MaterialRemoveLink(static_cast<int>(linkIndex)) ? JNI_TRUE : JNI_FALSE;
 }
 
 }  // extern "C"

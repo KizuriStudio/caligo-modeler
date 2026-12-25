@@ -12,6 +12,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "caligo/material.hpp"
 #include "caligo/uv.hpp"
 #include "io_internal.hpp"
 
@@ -1861,6 +1862,7 @@ bool Document::SetMaterialSlot(int slot, const Material& value) {
   Object* obj = ActiveObject();
   if (!obj || slot < 0 || slot >= obj->MaterialCount()) return false;
   const DocumentState before = state;
+  const int objIndex = state.active;
   Material next = value;
   next.color = {Clamp(next.color.x, 0.0f, 1.0f), Clamp(next.color.y, 0.0f, 1.0f), Clamp(next.color.z, 0.0f, 1.0f)};
   next.roughness = Clamp(next.roughness, 0.0f, 1.0f);
@@ -1869,6 +1871,19 @@ bool Document::SetMaterialSlot(int slot, const Material& value) {
                    Clamp(next.emissive.z, 0.0f, 1.0f)};
   next.emissionStrength = Clamp(next.emissionStrength, 0.0f, 20.0f);
   next.opacity = Clamp(next.opacity, 0.0f, 1.0f);
+  next.normalStrength = Clamp(next.normalStrength, 0.0f, 4.0f);
+  next.occlusionStrength = Clamp(next.occlusionStrength, 0.0f, 1.0f);
+  next.mapMode = ClampInt(next.mapMode, 0, 4);
+  next.scaleU = Clamp(next.scaleU, -64.0f, 64.0f);
+  next.scaleV = Clamp(next.scaleV, -64.0f, 64.0f);
+  next.offsetU = Clamp(next.offsetU, -64.0f, 64.0f);
+  next.offsetV = Clamp(next.offsetV, -64.0f, 64.0f);
+  next.rotation = Clamp(next.rotation, -64.0f, 64.0f);
+  if (next.useNodes) {
+    CompileMaterialGraph(state, next, "o" + std::to_string(objIndex) + "_s" + std::to_string(slot));
+  }
+  obj = ActiveObject();
+  if (!obj || slot >= obj->MaterialCount()) return false;
   obj->MaterialSlot(slot) = next;
   PushUndo(before, "Material");
   return true;
@@ -1914,6 +1929,211 @@ int Document::AddImageAsset(const std::string& name, const std::string& mime, st
   asset.bytes = std::move(bytes);
   state.images.push_back(std::move(asset));
   return static_cast<int>(state.images.size()) - 1;
+}
+
+int Document::AddImageAssetUndo(const std::string& name, const std::string& mime, std::vector<uint8_t> bytes) {
+  if (bytes.empty()) return -1;
+  const DocumentState before = state;
+  if (state.images.size() >= 4096) return -1;
+  const int index = AddImageAsset(name, mime, std::move(bytes));
+  PushUndo(before, "Adicionar imagem");
+  return index;
+}
+
+int Document::AddProceduralTexture(int kind, int width, int height, int seed, float scale, Vec3 colorA, Vec3 colorB) {
+  kind = ClampInt(kind, 0, kMaxProceduralTexture);
+  width = ClampInt(width, 16, 1024);
+  height = ClampInt(height, 16, 1024);
+  static const char* kNames[] = {"Ruído", "Voronoi", "Onda", "Tabuleiro", "Gradiente", "Musgrave", "Ruído fractal"};
+  int next = 1;
+  for (const ImageAsset& image : state.images) {
+    if (image.name.rfind("Procedural ", 0) == 0) next++;
+  }
+  const std::string name = std::string("Procedural ") + kNames[kind] + " " + std::to_string(next);
+  std::vector<uint8_t> bytes = GenerateProceduralTexture(kind, width, height, seed, scale, colorA, colorB);
+  if (bytes.empty()) return -1;
+  return AddImageAssetUndo(name, "image/x-caligo-rgba", std::move(bytes));
+}
+
+namespace {
+Material* ActiveMaterialSlot(Document& doc) {
+  Object* obj = doc.ActiveObject();
+  if (!obj) return nullptr;
+  const int slot = ClampInt(obj->activeMaterialSlot, 0, obj->MaterialCount() - 1);
+  return &obj->MaterialSlot(slot);
+}
+std::string ActiveMaterialPrefix(const Document& doc) {
+  const Object* obj = doc.ActiveObject();
+  const int slot = obj ? ClampInt(obj->activeMaterialSlot, 0, std::max(0, obj->MaterialCount() - 1)) : 0;
+  return "o" + std::to_string(doc.state.active) + "_s" + std::to_string(slot);
+}
+bool WouldCreateCycle(const Material& mat, int fromNode, int toNode) {
+  if (fromNode == toNode) return true;
+  std::vector<int> stack{toNode};
+  std::vector<int> seen;
+  while (!stack.empty()) {
+    const int current = stack.back();
+    stack.pop_back();
+    if (current == fromNode) return true;
+    if (std::find(seen.begin(), seen.end(), current) != seen.end()) continue;
+    seen.push_back(current);
+    for (const MaterialLink& link : mat.links) {
+      if (link.fromNode == current) stack.push_back(link.toNode);
+    }
+  }
+  return false;
+}
+}  // namespace
+
+bool Document::SetMaterialNodesEnabled(bool enabled) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat) return false;
+  if (mat->useNodes == enabled) return true;
+  const DocumentState before = state;
+  if (enabled) {
+    mat->useNodes = true;
+    if (mat->nodes.empty()) CreateDefaultMaterialGraph(*mat);
+    CompileMaterialGraph(state, *mat, ActiveMaterialPrefix(*this));
+  } else {
+    mat->useNodes = false;
+  }
+  PushUndo(before, enabled ? "Ativar nós do material" : "Desativar nós do material");
+  return true;
+}
+
+bool Document::SetMaterialGraph(std::vector<MaterialNode> nodes, std::vector<MaterialLink> links) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat) return false;
+  Material candidate = *mat;
+  candidate.nodes = std::move(nodes);
+  candidate.links = std::move(links);
+  candidate.useNodes = true;
+  if (!IsMaterialGraphValid(candidate)) return false;
+  const DocumentState before = state;
+  CompileMaterialGraph(state, candidate, ActiveMaterialPrefix(*this));
+  *ActiveMaterialSlot(*this) = candidate;
+  PushUndo(before, "Editar nós do material");
+  return true;
+}
+
+bool Document::MaterialResetGraph() {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat) return false;
+  const DocumentState before = state;
+  Material candidate = *mat;
+  CreateDefaultMaterialGraph(candidate);
+  candidate.useNodes = true;
+  CompileMaterialGraph(state, candidate, ActiveMaterialPrefix(*this));
+  *ActiveMaterialSlot(*this) = candidate;
+  PushUndo(before, "Redefinir nós do material");
+  return true;
+}
+
+int Document::MaterialAddNode(MaterialNodeType type, float x, float y) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat || !mat->useNodes) return -1;
+  if (static_cast<int>(type) < 0 || static_cast<int>(type) > kMaxMaterialNodeType) return -1;
+  int nextId = 1;
+  for (const MaterialNode& n : mat->nodes) nextId = std::max(nextId, n.id + 1);
+  const DocumentState before = state;
+  mat->nodes.push_back(MakeMaterialNode(type, nextId, x, y));
+  CompileMaterialGraph(state, *mat, ActiveMaterialPrefix(*this));
+  PushUndo(before, "Adicionar nó");
+  return nextId;
+}
+
+bool Document::MaterialRemoveNode(int nodeId) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat || !mat->useNodes) return false;
+  bool found = false;
+  for (const MaterialNode& n : mat->nodes) {
+    if (n.id == nodeId) {
+      found = true;
+      if (n.type == MaterialNodeType::Output || n.type == MaterialNodeType::Principled) return false;
+    }
+  }
+  if (!found) return false;
+  const DocumentState before = state;
+  mat->nodes.erase(std::remove_if(mat->nodes.begin(), mat->nodes.end(),
+                                  [&](const MaterialNode& n) { return n.id == nodeId; }),
+                   mat->nodes.end());
+  mat->links.erase(std::remove_if(mat->links.begin(), mat->links.end(),
+                                  [&](const MaterialLink& l) { return l.fromNode == nodeId || l.toNode == nodeId; }),
+                   mat->links.end());
+  CompileMaterialGraph(state, *mat, ActiveMaterialPrefix(*this));
+  PushUndo(before, "Remover nó");
+  return true;
+}
+
+bool Document::MaterialUpdateNode(const MaterialNode& node) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat || !mat->useNodes) return false;
+  int index = -1;
+  for (int i = 0; i < static_cast<int>(mat->nodes.size()); ++i) {
+    if (mat->nodes[static_cast<size_t>(i)].id == node.id) index = i;
+  }
+  if (index < 0) return false;
+  MaterialNode next = node;
+  next.type = mat->nodes[static_cast<size_t>(index)].type;
+  next.params[0] = std::isfinite(next.params[0]) ? next.params[0] : 0.0f;
+  for (float& p : next.params) p = std::isfinite(p) ? p : 0.0f;
+  if (next.type == MaterialNodeType::Image && next.params[0] >= -1.0f) {
+    next.params[0] = static_cast<float>(ClampInt(static_cast<int>(next.params[0] + 0.5f), -1,
+                                                std::max(-1, static_cast<int>(state.images.size()) - 1)));
+  }
+  const DocumentState before = state;
+  mat->nodes[static_cast<size_t>(index)] = next;
+  CompileMaterialGraph(state, *mat, ActiveMaterialPrefix(*this));
+  PushUndo(before, "Editar nó");
+  return true;
+}
+
+bool Document::MaterialMoveNode(int nodeId, float x, float y) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat || !mat->useNodes) return false;
+  for (MaterialNode& n : mat->nodes) {
+    if (n.id == nodeId) {
+      const DocumentState before = state;
+      n.x = Clamp(x, 0.0f, 4000.0f);
+      n.y = Clamp(y, 0.0f, 4000.0f);
+      PushUndo(before, "Mover nó");
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Document::MaterialAddLink(int fromNode, int fromSocket, int toNode, int toSocket) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat || !mat->useNodes) return false;
+  const int fromIndex = FindMaterialNode(*mat, fromNode);
+  const int toIndex = FindMaterialNode(*mat, toNode);
+  if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return false;
+  Material candidate = *mat;
+  // One incoming link per input socket; a new link replaces the old one.
+  candidate.links.erase(std::remove_if(candidate.links.begin(), candidate.links.end(),
+                                       [&](const MaterialLink& l) { return l.toNode == toNode && l.toSocket == toSocket; }),
+                        candidate.links.end());
+  candidate.links.push_back({fromNode, fromSocket, toNode, toSocket});
+  if (!IsMaterialGraphValid(candidate) || WouldCreateCycle(candidate, fromNode, toNode)) return false;
+  if (WouldCreateCycle(*mat, fromNode, toNode)) return false;
+  const DocumentState before = state;
+  CompileMaterialGraph(state, candidate, ActiveMaterialPrefix(*this));
+  *ActiveMaterialSlot(*this) = candidate;
+  PushUndo(before, "Conectar nós");
+  return true;
+}
+
+bool Document::MaterialRemoveLink(int linkIndex) {
+  Material* mat = ActiveMaterialSlot(*this);
+  if (!mat || !mat->useNodes || linkIndex < 0 || linkIndex >= static_cast<int>(mat->links.size())) return false;
+  const DocumentState before = state;
+  mat->links.erase(mat->links.begin() + linkIndex);
+  CompileMaterialGraph(state, *mat, ActiveMaterialPrefix(*this));
+  PushUndo(before, "Desconectar nós");
+  return true;
 }
 
 bool Document::SetSelectedEdgesMark(uint8_t flag, bool enabled) {
@@ -5214,9 +5434,9 @@ void Document::BuildSurface() {
     };
     for (int slot = 0; slot < slots; ++slot) {
       const Material& material = object.MaterialSlot(slot);
-      const int image = (material.baseColorImage >= 0 && material.baseColorImage < static_cast<int>(state.images.size()))
-                            ? material.baseColorImage
-                            : -1;
+      auto validImage = [&](int index) {
+        return (index >= 0 && index < static_cast<int>(state.images.size())) ? index : -1;
+      };
       const Vec3 emissive = material.emissive * material.emissionStrength;
       const size_t groupStart = surfaceIndices.size();
       for (int f = 0; f < faceCount; ++f) {
@@ -5331,11 +5551,24 @@ void Document::BuildSurface() {
         }
       }
       if (surfaceIndices.size() > groupStart) {
+        static_assert(sizeof(SurfaceGroup) == static_cast<size_t>(kSurfaceGroupStrideInts) * sizeof(int),
+                      "SurfaceGroup must stay packed for the JNI buffer");
         SurfaceGroup group;
         group.indexOffset = static_cast<uint32_t>(groupStart);
         group.indexCount = static_cast<uint32_t>(surfaceIndices.size() - groupStart);
-        group.image = image;
+        group.baseImage = validImage(material.baseColorImage);
+        group.normalImage = validImage(material.normalImage);
+        group.occlusionImage = validImage(material.occlusionImage);
+        group.mrImage = validImage(material.metallicRoughnessImage);
         group.object = oi;
+        group.mapMode = ClampInt(material.mapMode, 0, 4);
+        group.scaleU = material.scaleU;
+        group.scaleV = material.scaleV;
+        group.offsetU = material.offsetU;
+        group.offsetV = material.offsetV;
+        group.rotation = material.rotation;
+        group.normalStrength = Clamp(material.normalStrength, 0.0f, 4.0f);
+        group.occlusionStrength = Clamp(material.occlusionStrength, 0.0f, 1.0f);
         surfaceGroups.push_back(group);
       }
     }
@@ -5849,7 +6082,41 @@ std::string Document::SceneJson() const {
           << ",\"emissive\":[" << FormatFloat(mat.emissive.x) << "," << FormatFloat(mat.emissive.y) << ","
           << FormatFloat(mat.emissive.z) << "],\"emission\":" << FormatFloat(mat.emissionStrength)
           << ",\"opacity\":" << FormatFloat(mat.opacity)
-          << ",\"image\":" << mat.baseColorImage << "}";
+          << ",\"image\":" << mat.baseColorImage
+          << ",\"normalImage\":" << mat.normalImage
+          << ",\"mrImage\":" << mat.metallicRoughnessImage
+          << ",\"occlusionImage\":" << mat.occlusionImage
+          << ",\"normalStrength\":" << FormatFloat(mat.normalStrength)
+          << ",\"occlusionStrength\":" << FormatFloat(mat.occlusionStrength)
+          << ",\"mapMode\":" << mat.mapMode
+          << ",\"scaleU\":" << FormatFloat(mat.scaleU)
+          << ",\"scaleV\":" << FormatFloat(mat.scaleV)
+          << ",\"offsetU\":" << FormatFloat(mat.offsetU)
+          << ",\"offsetV\":" << FormatFloat(mat.offsetV)
+          << ",\"rotation\":" << FormatFloat(mat.rotation)
+          << ",\"useNodes\":" << (mat.useNodes ? "true" : "false")
+          << ",\"nodes\":[";
+      for (size_t ni = 0; ni < mat.nodes.size(); ++ni) {
+        const MaterialNode& node = mat.nodes[ni];
+        if (ni > 0) out << ",";
+        out << "{\"id\":" << node.id << ",\"type\":" << static_cast<int>(node.type)
+            << ",\"x\":" << FormatFloat(node.x) << ",\"y\":" << FormatFloat(node.y) << ",\"params\":[";
+        for (size_t pi = 0; pi < node.params.size(); ++pi) {
+          if (pi > 0) out << ",";
+          out << FormatFloat(node.params[pi]);
+        }
+        out << "],\"colorA\":[" << FormatFloat(node.colorA.x) << "," << FormatFloat(node.colorA.y) << ","
+            << FormatFloat(node.colorA.z) << "],\"colorB\":[" << FormatFloat(node.colorB.x) << ","
+            << FormatFloat(node.colorB.y) << "," << FormatFloat(node.colorB.z) << "]}";
+      }
+      out << "],\"links\":[";
+      for (size_t li = 0; li < mat.links.size(); ++li) {
+        const MaterialLink& link = mat.links[li];
+        if (li > 0) out << ",";
+        out << "{\"fromNode\":" << link.fromNode << ",\"fromSocket\":" << link.fromSocket
+            << ",\"toNode\":" << link.toNode << ",\"toSocket\":" << link.toSocket << "}";
+      }
+      out << "]}";
     }
     out << "],";
     out << "\"modifiers\":[";
@@ -5890,6 +6157,20 @@ std::string Document::SceneJson() const {
         << (state.collections[static_cast<size_t>(ci)].visible ? "true" : "false") << "}";
   }
   out << "],\"imageCount\":" << state.images.size() << ",";
+  out << "\"images\":[";
+  for (size_t ii = 0; ii < state.images.size(); ++ii) {
+    const ImageAsset& img = state.images[static_cast<size_t>(ii)];
+    if (ii > 0) out << ",";
+    int iw = 0;
+    int ih = 0;
+    if (img.mime == "image/x-caligo-rgba" && img.bytes.size() >= 8) {
+      iw = static_cast<int>(img.bytes[0] | (img.bytes[1] << 8) | (img.bytes[2] << 16) | (img.bytes[3] << 24));
+      ih = static_cast<int>(img.bytes[4] | (img.bytes[5] << 8) | (img.bytes[6] << 16) | (img.bytes[7] << 24));
+    }
+    out << "{\"name\":\"" << JsonEscape(img.name) << "\",\"mime\":\"" << JsonEscape(img.mime) << "\",\"w\":" << iw
+        << ",\"h\":" << ih << ",\"bytes\":" << img.bytes.size() << "}";
+  }
+  out << "],";
   out << "\"activeLight\":" << state.activeLight << ",";
   out << "\"lights\":[";
   for (int i = 0; i < static_cast<int>(state.lights.size()); ++i) {

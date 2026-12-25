@@ -17,13 +17,13 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.7.0-dev, código 24)
+## Estado atual (base 1.7.0-dev, código 25)
 
 ### O que já existe
 
 - Núcleo C++20 próprio com 1125 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
-- Projetos salvos em arquivo próprio v6 com camadas UV, presets de modificadores e leitura de arquivos v1 a v5, autosave protegido, desfazer e refazer com vários passos.
+- Projetos salvos em arquivo próprio v7 com camadas UV, imagens, materiais completos e grafo de nós, presets de modificadores e leitura de arquivos v1 a v6, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
 - Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar, topologia dinâmica, multirresolução, anel do pincel, desfazer por pincelada guardando só os vértices alterados, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
@@ -35,6 +35,7 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 - Precisão de transformação e seleção: Cursor 3D como pivô e alvo de snap, pivôs alternativos, snap magnético em vértice, aresta, face, ponto médio, incremento e rotação, trava de eixo X, Y e Z no arraste, espelho de transformação, seleção por similaridade, contorno, não manifold, por lados e caminho mais curto, e ajuste dos últimos parâmetros da operação recente.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
 - UV: camadas múltiplas no projeto v6, costuras visíveis em vermelho no viewport, desdobramento por ângulo, conformal e mínimo esticamento, projeções cubo, cilindro, esfera e da vista, empacotamento com margem e rotação, costurar, soldar, densidade de texel, transformar, alinhar, distribuir, espelhar, editor 2D sobre o viewport com seleção sincronizada, sobreposição e esticamento e exportação de layout SVG e PNG.
+- Materiais: mapas de cor base, normal, MR e oclusão por slot com forças ajustáveis, importação de imagens do aparelho, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render e projeto v7 com imagens, campos completos e grafo de todos os slots.
 - Modificadores: Espelho, Array, Subdivisão Catmull-Clark com creases e níveis separados de Viewport e Render, Solidificar, Triangular, Bisel, Booleano (união, diferença, interseção, objeto ou coleção, tolerância, faces coplanares e resolvedor exato por aritmética racional em malhas pequenas com caminho tolerante em malhas densas), Deformar simples (torção, afunilamento, dobrar e esticar), Moldar em forma (esfera, cilindro com eixo e cubo), Deslocar (normais ou eixo, ruído, Voronoi ou cor de vértice, coordenadas de objeto, UV ou globais), Fundir (primeiro ou centro do grupo), Suavizar (todas as direções ou por eixo), Parafuso, Arame, Decimar, Encolher no alvo, Gaiola, Curva, Pele, Multirresolução e Remesh (voxels, blocos e suavização), com aplicação individual, cópia da pilha e presets.
 - Cena com luzes de ponto, sol e spotlight, câmera da cena, até 8 luzes dinâmicas e exportação de PNG limpo em 1x, 2x e 4K.
 - Importação de OBJ, STL, GLB e GLTF e exportação de OBJ, STL e GLB.
@@ -183,6 +184,8 @@ Status: primeira parte implementada na versão 1.7.0-dev (código 24), com camad
 - Visualização no viewport em modo Material e Renderizado.
 
 Critério de aceite: aplicar madeira procedural, pintar detalhes à mão em um casco, usar normal map e exportar o GLB com texturas embutidas.
+
+Status: segunda parte implementada na versão 1.7.0-dev (código 25), com mapas de cor base, normal, MR e oclusão por slot, forças de normal e oclusão, importação de imagens do aparelho com cópia para o projeto em formato RGBA cru, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render, projeto v7 com imagens, campos completos do slot 0, forças, mapeamento, nós e links, leitura retrocompatível de v1 a v6 e testes de regressão no host. Ficam para a terceira parte a pintura de textura e vértice, as camadas de pintura, o bake para luz, normal, oclusão e cor e a exportação GLB com múltiplos materiais e PNG embutido.
 
 ### Fase 7: Viewport, câmera e renderização
 

@@ -167,6 +167,7 @@ object NativeBridge {
     external fun getImageSignature(handle: Long): Long
     external fun getImageCount(handle: Long): Int
     external fun getImageBytes(handle: Long, index: Int): ByteArray?
+    external fun getImageMime(handle: Long, index: Int): String?
     external fun setMemoryBudget(handle: Long, bytes: Long)
     external fun addMaterialSlot(handle: Long): Int
     external fun removeMaterialSlot(handle: Long, slot: Int): Boolean
@@ -179,6 +180,31 @@ object NativeBridge {
         emission: Float, opacity: Float,
         baseImage: Int, normalImage: Int, mrImage: Int
     ): Boolean
+    external fun setMaterialSlotFull(
+        handle: Long,
+        slot: Int,
+        r: Float, g: Float, b: Float,
+        roughness: Float, metalness: Float,
+        er: Float, eg: Float, eb: Float,
+        emission: Float, opacity: Float,
+        baseImage: Int, normalImage: Int, mrImage: Int, occlusionImage: Int,
+        normalStrength: Float, occlusionStrength: Float,
+        mapMode: Int,
+        scaleU: Float, scaleV: Float, offsetU: Float, offsetV: Float, rotation: Float
+    ): Boolean
+    external fun addImageRgba(handle: Long, name: String, width: Int, height: Int, rgba: ByteArray): Int
+    external fun addProceduralTexture(
+        handle: Long, kind: Int, width: Int, height: Int, seed: Int, scale: Float,
+        ar: Float, ag: Float, ab: Float, br: Float, bg: Float, bb: Float
+    ): Int
+    external fun materialSetNodesEnabled(handle: Long, enabled: Boolean): Boolean
+    external fun materialResetGraph(handle: Long): Boolean
+    external fun materialAddNode(handle: Long, type: Int, x: Float, y: Float): Int
+    external fun materialRemoveNode(handle: Long, nodeId: Int): Boolean
+    external fun materialUpdateNode(handle: Long, nodeId: Int, params: FloatArray, colorA: FloatArray, colorB: FloatArray): Boolean
+    external fun materialMoveNode(handle: Long, nodeId: Int, x: Float, y: Float): Boolean
+    external fun materialAddLink(handle: Long, fromNode: Int, fromSocket: Int, toNode: Int, toSocket: Int): Boolean
+    external fun materialRemoveLink(handle: Long, linkIndex: Int): Boolean
     external fun assignMaterialSlot(handle: Long, slot: Int, selectedOnly: Boolean): Boolean
     external fun setActiveMaterialSlot(handle: Long, slot: Int): Boolean
     external fun addCollection(handle: Long, name: String): Int

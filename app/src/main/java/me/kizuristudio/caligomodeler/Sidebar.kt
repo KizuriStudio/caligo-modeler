@@ -1347,6 +1347,8 @@ private fun ObjectProperties(vm: EditorViewModel) {
             onValueChange = { slotMetal = it },
             onCommit = { vm.setMaterialSlotMetalness(active.matSlot, slotMetal) }
         )
+        Spacer(Modifier.height(4.dp))
+        MaterialAdvancedSection(vm = vm, mat = activeMat, slot = active.matSlot)
     }
 
     Spacer(Modifier.height(8.dp))

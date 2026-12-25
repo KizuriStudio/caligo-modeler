@@ -10,6 +10,54 @@
 
 namespace caligo {
 
+// Raw RGBA assets used by procedural textures, imported images, painting and
+// bake. Layout: uint32 width, uint32 height (little endian), then RGBA rows
+// starting at v = 0 (the same orientation OpenGL expects when uploaded raw).
+inline constexpr const char* kRawImageMime = "image/x-caligo-rgba";
+
+inline void RawImageAppendU32(std::vector<uint8_t>& out, uint32_t v) {
+  out.push_back(static_cast<uint8_t>(v & 0xFFu));
+  out.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+  out.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+  out.push_back(static_cast<uint8_t>((v >> 24) & 0xFFu));
+}
+
+inline uint32_t RawImageReadU32(const uint8_t* p) {
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+         (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+}
+
+inline std::vector<uint8_t> EncodeRawImage(int width, int height, const uint8_t* rgba) {
+  std::vector<uint8_t> out;
+  if (!rgba || width <= 0 || height <= 0) return out;
+  const size_t pixelBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * 4;
+  out.reserve(8 + pixelBytes);
+  RawImageAppendU32(out, static_cast<uint32_t>(width));
+  RawImageAppendU32(out, static_cast<uint32_t>(height));
+  out.insert(out.end(), rgba, rgba + pixelBytes);
+  return out;
+}
+
+inline std::vector<uint8_t> EncodeRawImage(int width, int height, const std::vector<uint8_t>& rgba) {
+  if (rgba.size() != static_cast<size_t>(width) * static_cast<size_t>(height) * 4) return {};
+  return EncodeRawImage(width, height, rgba.data());
+}
+
+inline bool DecodeRawImage(const std::string& mime, const std::vector<uint8_t>& bytes, int* width, int* height,
+                           const uint8_t** pixels) {
+  if (mime != kRawImageMime || bytes.size() < 8) return false;
+  const uint32_t w = RawImageReadU32(bytes.data());
+  const uint32_t h = RawImageReadU32(bytes.data() + 4);
+  if (w == 0 || h == 0 || w > 16384 || h > 16384) return false;
+  const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4 + 8;
+  if (bytes.size() != expected) return false;
+  if (width) *width = static_cast<int>(w);
+  if (height) *height = static_cast<int>(h);
+  if (pixels) *pixels = bytes.data() + 8;
+  return true;
+}
+
+
 // Minimal PNG writer using stored deflate blocks. Keeps the core free of external
 // image libraries while producing files every editor and glTF viewer accepts.
 inline uint32_t PngCrc32(const uint8_t* data, size_t size, uint32_t crc = 0xFFFFFFFFu) {
