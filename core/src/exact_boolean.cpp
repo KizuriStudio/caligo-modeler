@@ -173,10 +173,11 @@ class BigInt {
     for (size_t i = 0; i < a.mag_.size(); ++i) {
       uint64_t carry = 0;
       for (size_t j = 0; j < b.mag_.size(); ++j) {
-        __extension__ typedef unsigned __int128 Wide;
-        const Wide product = static_cast<Wide>(a.mag_[i]) * b.mag_[j] + out.mag_[i + j] + carry;
-        out.mag_[i + j] = static_cast<uint32_t>(static_cast<uint64_t>(product) & 0xFFFFFFFFull);
-        carry = static_cast<uint64_t>(product >> 32);
+        // Two 32-bit limbs plus the carried limb always fit in uint64_t, so the
+        // same code works on 32-bit ABIs such as armeabi-v7a without __int128.
+        const uint64_t current = static_cast<uint64_t>(a.mag_[i]) * b.mag_[j] + out.mag_[i + j] + carry;
+        out.mag_[i + j] = static_cast<uint32_t>(current & 0xFFFFFFFFull);
+        carry = current >> 32;
       }
       out.mag_[i + b.mag_.size()] = static_cast<uint32_t>(carry);
     }
