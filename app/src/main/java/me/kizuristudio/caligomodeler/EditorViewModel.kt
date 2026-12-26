@@ -35,8 +35,6 @@ import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -223,7 +221,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingPaintY = 0f
     private var memoryBudget = 0L
     private var savedRevision = 0
-    private var animationFrameInFlight = false
     private val autosaveHandler = Handler(Looper.getMainLooper())
     private val autosaveTask = Runnable { writeAutosave() }
 
@@ -3160,22 +3157,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (NativeBridge.setCurrentFrame(handle, frame)) refresh()
     }
 
-    private suspend fun setAnimationFrame(frame: Int) {
-        if (animationFrameInFlight) return
-        animationFrameInFlight = true
-        try {
-            val updated = withContext(Dispatchers.Default) {
-                NativeBridge.setCurrentFrame(handle, frame)
-            }
-            if (!updated) return
-            // Camera, object transforms and overlays do not change while playing.
-            // Rebuilding those on the main thread made large skinned meshes stall the UI.
-            withContext(Dispatchers.Default) { rebuildGeometry() }
-            refreshSceneOnly()
-            publish()
-        } finally {
-            animationFrameInFlight = false
+    private fun setAnimationFrame(frame: Int) {
+        if (!NativeBridge.setCurrentFrame(handle, frame)) return
+        // Native document access and Compose state stay on the main thread.
+        rebuildGeometry()
+        val nextObjects = scene.objects.map { objectUi ->
+            if (objectUi.isArmature) objectUi.copy(currentFrame = frame) else objectUi
         }
+        scene = scene.copy(objects = nextObjects)
+        publish()
     }
 
     fun toggleAnimationPlayback() {
@@ -3196,7 +3186,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         setCurrentFrame(next)
     }
 
-    suspend fun advanceAnimationFrameAt(frame: Int) {
+    fun advanceAnimationFrameAt(frame: Int) {
         setAnimationFrame(frame)
     }
 
