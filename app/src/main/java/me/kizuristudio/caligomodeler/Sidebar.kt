@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.Slider
-import me.kizuristudio.caligomodeler.formatDecimal
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -3358,7 +3357,7 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "${light.areaSizeX.formatDecimal(1)}",
+                    text = java.lang.String.format(java.util.Locale.US, "%.1f", light.areaSizeX),
                     style = TextStyle(fontFamily = PlexMono, fontSize = 10.sp),
                     color = Kz.PaperDim,
                     modifier = Modifier.width(30.dp)
@@ -3381,7 +3380,7 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = "${light.areaSizeY.formatDecimal(1)}",
+                    text = java.lang.String.format(java.util.Locale.US, "%.1f", light.areaSizeY),
                     style = TextStyle(fontFamily = PlexMono, fontSize = 10.sp),
                     color = Kz.PaperDim,
                     modifier = Modifier.width(30.dp)
