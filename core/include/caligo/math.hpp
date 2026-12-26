@@ -93,6 +93,20 @@ inline Quat QuatNormalize(const Quat& q) {
   return {q.x / len, q.y / len, q.z / len, q.w / len};
 }
 
+inline Quat QuatSlerp(Quat a, Quat b, float t) {
+  a = QuatNormalize(a);
+  b = QuatNormalize(b);
+  float dot = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
+  if (dot < 0.0f) { b = {-b.x, -b.y, -b.z, -b.w}; dot = -dot; }
+  if (dot > 0.9995f) return QuatNormalize({a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t,
+                                            a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t});
+  const float angle = std::acos(Clamp(dot, -1.0f, 1.0f));
+  const float inv = 1.0f / std::sin(angle);
+  const float wa = std::sin((1.0f - t) * angle) * inv;
+  const float wb = std::sin(t * angle) * inv;
+  return {a.x * wa + b.x * wb, a.y * wa + b.y * wb, a.z * wa + b.z * wb, a.w * wa + b.w * wb};
+}
+
 inline Vec3 QuatRotate(const Quat& q, const Vec3& v) {
   const Vec3 u{q.x, q.y, q.z};
   const Vec3 t = Cross(u, v) * 2.0f;
@@ -115,6 +129,22 @@ inline Mat4 Mat4Multiply(const Mat4& a, const Mat4& b) {
       r.m[c * 4 + row] = sum;
     }
   }
+  return r;
+}
+
+inline Mat4 Mat4FromTRS(const Vec3& position, const Quat& rotation, const Vec3& scale) {
+  const Quat q = QuatNormalize(rotation);
+  Mat4 r;
+  r.m[0] = (1.0f - 2.0f * (q.y * q.y + q.z * q.z)) * scale.x;
+  r.m[1] = (2.0f * (q.x * q.y + q.z * q.w)) * scale.x;
+  r.m[2] = (2.0f * (q.x * q.z - q.y * q.w)) * scale.x;
+  r.m[4] = (2.0f * (q.x * q.y - q.z * q.w)) * scale.y;
+  r.m[5] = (1.0f - 2.0f * (q.x * q.x + q.z * q.z)) * scale.y;
+  r.m[6] = (2.0f * (q.y * q.z + q.x * q.w)) * scale.y;
+  r.m[8] = (2.0f * (q.x * q.z + q.y * q.w)) * scale.z;
+  r.m[9] = (2.0f * (q.y * q.z - q.x * q.w)) * scale.z;
+  r.m[10] = (1.0f - 2.0f * (q.x * q.x + q.y * q.y)) * scale.z;
+  r.m[12] = position.x; r.m[13] = position.y; r.m[14] = position.z;
   return r;
 }
 

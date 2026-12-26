@@ -1929,6 +1929,15 @@ bool Document::InsertBoneKeyframe(int armatureIndex, int boneIndex, int frame) {
   auto& keys = armature.armature.animation[static_cast<size_t>(boneIndex)];
   const Bone& bone = armature.armature.bones[static_cast<size_t>(boneIndex)];
   BoneKeyframe key{at, bone.rotation, bone.head, bone.scale};
+  if (bone.hasSkinMatrices) {
+    key.rotationQuat = bone.localRotation;
+  } else {
+    const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, bone.rotation.x * kPi / 180.0f);
+    const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, bone.rotation.y * kPi / 180.0f);
+    const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, bone.rotation.z * kPi / 180.0f);
+    key.rotationQuat = QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, qx)));
+  }
+  key.hasQuaternion = true;
   bool replaced = false;
   for (BoneKeyframe& existing : keys) {
     if (existing.frame == at) { existing = key; replaced = true; break; }
@@ -5955,11 +5964,31 @@ void Document::BuildLines() {
     return;
   }
   if (obj->isArmature) {
-    const float boneColor[4] = {0.25f, 0.75f, 1.0f, 1.0f};
-    for (const Bone& bone : obj->armature.bones) {
-      if (!budgetAllows(14)) return;
-      pushWorld(WorldPoint(*obj, bone.head), boneColor);
-      pushWorld(WorldPoint(*obj, bone.tail), boneColor);
+    const float boneColor[4] = {0.20f, 0.58f, 1.0f, 1.0f};
+    const float selectedColor[4] = {1.0f, 0.45f, 0.12f, 1.0f};
+    for (size_t boneIndex = 0; boneIndex < obj->armature.bones.size(); ++boneIndex) {
+      const Bone& bone = obj->armature.bones[boneIndex];
+      const Vec3 axis = bone.tail - bone.head;
+      const float length = Length(axis);
+      if (length < 1.0e-5f) continue;
+      const Vec3 direction = axis / length;
+      Vec3 side = Cross(direction, {0.0f, 1.0f, 0.0f});
+      if (LengthSq(side) < 1.0e-6f) side = Cross(direction, {1.0f, 0.0f, 0.0f});
+      side = Normalize(side) * (length * 0.09f);
+      const Vec3 front = bone.head + axis * 0.22f;
+      const Vec3 back = bone.tail - axis * 0.18f;
+      const Vec3 a = front + side;
+      const Vec3 b = front - side;
+      const Vec3 c = back + side * 0.65f;
+      const Vec3 d = back - side * 0.65f;
+      const float* color = static_cast<int>(boneIndex) == state.selectedBone ? selectedColor : boneColor;
+      if (!budgetAllows(8 * 14)) return;
+      const auto line = [&](const Vec3& from, const Vec3& to) {
+        pushWorld(WorldPoint(*obj, from), color);
+        pushWorld(WorldPoint(*obj, to), color);
+      };
+      line(bone.head, a); line(bone.head, b); line(a, c); line(b, d);
+      line(c, bone.tail); line(d, bone.tail); line(a, b); line(c, d);
     }
     return;
   }

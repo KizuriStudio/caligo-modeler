@@ -20,7 +20,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 10;
+constexpr uint32_t kProjectVersion = 11;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -502,6 +502,15 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
       WritePod(out, bone.parent);
       const uint8_t connected = bone.connected ? 1 : 0;
       WritePod(out, connected);
+      const uint8_t hasSkinMatrices = bone.hasSkinMatrices ? 1 : 0;
+      WritePod(out, hasSkinMatrices);
+      for (float value : bone.bindMatrix.m) WritePod(out, value);
+      for (float value : bone.localBindMatrix.m) WritePod(out, value);
+      for (float value : bone.inverseBindMatrix.m) WritePod(out, value);
+      WritePod(out, bone.localPosition.x); WritePod(out, bone.localPosition.y); WritePod(out, bone.localPosition.z);
+      WritePod(out, bone.localRotation.x); WritePod(out, bone.localRotation.y);
+      WritePod(out, bone.localRotation.z); WritePod(out, bone.localRotation.w);
+      WritePod(out, bone.localScale.x); WritePod(out, bone.localScale.y); WritePod(out, bone.localScale.z);
     }
     const uint32_t animationCount = static_cast<uint32_t>(object.armature.animation.size());
     WritePod(out, animationCount);
@@ -513,6 +522,10 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
         WritePod(out, key.rotation.x); WritePod(out, key.rotation.y); WritePod(out, key.rotation.z);
         WritePod(out, key.position.x); WritePod(out, key.position.y); WritePod(out, key.position.z);
         WritePod(out, key.scale.x); WritePod(out, key.scale.y); WritePod(out, key.scale.z);
+        const uint8_t hasQuaternion = key.hasQuaternion ? 1 : 0;
+        WritePod(out, hasQuaternion);
+        WritePod(out, key.rotationQuat.x); WritePod(out, key.rotationQuat.y);
+        WritePod(out, key.rotationQuat.z); WritePod(out, key.rotationQuat.w);
       }
     }
     const uint8_t isCurve = object.isCurve ? 1 : 0;
@@ -768,7 +781,19 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
               !ReadPod(in, bone.rotation.x) || !ReadPod(in, bone.rotation.y) || !ReadPod(in, bone.rotation.z) ||
               !ReadPod(in, bone.scale.x) || !ReadPod(in, bone.scale.y) || !ReadPod(in, bone.scale.z) ||
               !ReadPod(in, bone.parent) || !ReadPod(in, connected)) return false;
-          bone.connected = connected != 0;
+           bone.connected = connected != 0;
+           if (version >= 11) {
+             uint8_t hasSkinMatrices = 0;
+             if (!ReadPod(in, hasSkinMatrices)) return false;
+             bone.hasSkinMatrices = hasSkinMatrices != 0;
+             for (float& value : bone.bindMatrix.m) if (!ReadPod(in, value)) return false;
+             for (float& value : bone.localBindMatrix.m) if (!ReadPod(in, value)) return false;
+             for (float& value : bone.inverseBindMatrix.m) if (!ReadPod(in, value)) return false;
+             if (!ReadPod(in, bone.localPosition.x) || !ReadPod(in, bone.localPosition.y) || !ReadPod(in, bone.localPosition.z) ||
+                 !ReadPod(in, bone.localRotation.x) || !ReadPod(in, bone.localRotation.y) ||
+                 !ReadPod(in, bone.localRotation.z) || !ReadPod(in, bone.localRotation.w) ||
+                 !ReadPod(in, bone.localScale.x) || !ReadPod(in, bone.localScale.y) || !ReadPod(in, bone.localScale.z)) return false;
+           }
         }
         uint32_t animationCount = 0;
         if (!ReadPod(in, animationCount) || animationCount > 10000) return false;
@@ -778,10 +803,16 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
           if (!ReadPod(in, keyCount) || keyCount > 100000) return false;
           keys.resize(keyCount);
           for (BoneKeyframe& key : keys) {
-            if (!ReadPod(in, key.frame) || !ReadPod(in, key.rotation.x) || !ReadPod(in, key.rotation.y) ||
-                !ReadPod(in, key.rotation.z) || !ReadPod(in, key.position.x) || !ReadPod(in, key.position.y) ||
-                !ReadPod(in, key.position.z) || !ReadPod(in, key.scale.x) || !ReadPod(in, key.scale.y) ||
-                !ReadPod(in, key.scale.z)) return false;
+             if (!ReadPod(in, key.frame) || !ReadPod(in, key.rotation.x) || !ReadPod(in, key.rotation.y) ||
+                 !ReadPod(in, key.rotation.z) || !ReadPod(in, key.position.x) || !ReadPod(in, key.position.y) ||
+                 !ReadPod(in, key.position.z) || !ReadPod(in, key.scale.x) || !ReadPod(in, key.scale.y) ||
+                 !ReadPod(in, key.scale.z)) return false;
+             if (version >= 11) {
+               uint8_t hasQuaternion = 0;
+               if (!ReadPod(in, hasQuaternion) || !ReadPod(in, key.rotationQuat.x) || !ReadPod(in, key.rotationQuat.y) ||
+                   !ReadPod(in, key.rotationQuat.z) || !ReadPod(in, key.rotationQuat.w)) return false;
+               key.hasQuaternion = hasQuaternion != 0;
+             }
           }
         }
       }
@@ -2688,19 +2719,19 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
                        ResolveAccessor(ctx, weightsNode->Int(-1), 4, &weightsView) &&
                        (jointsView.componentType == 5121 || jointsView.componentType == 5123) &&
                        jointsView.count == posView.count && weightsView.count == posView.count;
-  if (hasSkin) {
-    std::unordered_map<int, size_t> groupByJoint;
-    for (int joint = 0; joint < 4; ++joint) {
-      VertexGroup group;
-      group.weights.assign(out.positions.size(), 0.0f);
-      for (int vertex = 0; vertex < posView.count; ++vertex) {
-        const int jointIndex = static_cast<int>(ReadAccessorFloat(jointsView, vertex, joint));
-        if (jointIndex < 0 || jointIndex >= 4096) continue;
-        auto found = groupByJoint.find(jointIndex);
-        if (found == groupByJoint.end()) {
-          group.name = "__gltf_joint_" + std::to_string(jointIndex);
-          const size_t groupIndex = out.vertexGroups.size();
-          out.vertexGroups.push_back(std::move(group));
+   if (hasSkin) {
+     std::unordered_map<int, size_t> groupByJoint;
+     for (int joint = 0; joint < 4; ++joint) {
+       for (int vertex = 0; vertex < posView.count; ++vertex) {
+         const int jointIndex = static_cast<int>(ReadAccessorFloat(jointsView, vertex, joint));
+         if (jointIndex < 0 || jointIndex >= 4096) continue;
+         auto found = groupByJoint.find(jointIndex);
+         if (found == groupByJoint.end()) {
+           VertexGroup group;
+           group.name = "__gltf_joint_" + std::to_string(jointIndex);
+           group.weights.assign(out.positions.size(), 0.0f);
+           const size_t groupIndex = out.vertexGroups.size();
+           out.vertexGroups.push_back(std::move(group));
           groupByJoint.emplace(jointIndex, groupIndex);
           found = groupByJoint.find(jointIndex);
         }
@@ -2817,6 +2848,10 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
   for (size_t pi = 0; pi < prims->array.size() && !*tooHeavy; ++pi) {
     const JValue& prim = prims->array[static_cast<size_t>(pi)];
     Mesh part;
+    // Keep skinned vertex positions in mesh-local coordinates. The skin matrix
+    // already contains the joint world pose and inverse bind transform; baking
+    // the node transform here would apply that transform twice for some Blender
+    // exports (notably Needles).
     if (!BuildMeshFromPrimitive(ctx, prim, Mat4Identity(), part, budget, tooHeavy)) continue;
     const int matIndex = prim.Get("material") ? prim.Get("material")->Int(-1) : -1;
     const int materialKey = (matIndex >= 0 && matIndex < static_cast<int>(materials.size())) ? matIndex : -1;
@@ -3142,17 +3177,6 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       return result;
     };
     auto matrixPosition = [](const Mat4& m) { return Vec3{m.m[12], m.m[13], m.m[14]}; };
-    auto quatToEuler = [](const Quat& q) {
-      const Quat n = QuatNormalize(q);
-      const float sinr = 2.0f * (n.w * n.x + n.y * n.z);
-      const float cosr = 1.0f - 2.0f * (n.x * n.x + n.y * n.y);
-      const float sinp = 2.0f * (n.w * n.y - n.z * n.x);
-      const float siny = 2.0f * (n.w * n.z + n.x * n.y);
-      const float cosy = 1.0f - 2.0f * (n.y * n.y + n.z * n.z);
-      return Vec3{std::atan2(sinr, cosr) * 180.0f / kPi,
-                  std::asin(Clamp(sinp, -1.0f, 1.0f)) * 180.0f / kPi,
-                  std::atan2(siny, cosy) * 180.0f / kPi};
-    };
     for (size_t si = 0; si < skins->array.size(); ++si) {
       const JValue& skin = skins->array[si];
       const JValue* joints = skin.Get("joints");
@@ -3190,6 +3214,18 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         bone.head = head;
         bone.tail = head + Vec3{0.0f, 0.1f, 0.0f};
         bone.bindMatrix = nodeWorld(nodeIndex);
+        bone.localBindMatrix = NodeLocalMatrix(node);
+        bone.localPosition = {bone.localBindMatrix.m[12], bone.localBindMatrix.m[13], bone.localBindMatrix.m[14]};
+        bone.localRotation = QuatIdentity();
+        if (const JValue* rotation = node.Get("rotation"); rotation && rotation->kind == JValue::Kind::Array && rotation->array.size() >= 4) {
+          bone.localRotation = QuatNormalize({static_cast<float>(rotation->array[0].Num()), static_cast<float>(rotation->array[1].Num()),
+                                              static_cast<float>(rotation->array[2].Num()), static_cast<float>(rotation->array[3].Num(1.0))});
+        }
+        bone.localScale = {1.0f, 1.0f, 1.0f};
+        if (const JValue* scale = node.Get("scale"); scale && scale->kind == JValue::Kind::Array && scale->array.size() >= 3) {
+          bone.localScale = {static_cast<float>(scale->array[0].Num(1.0)), static_cast<float>(scale->array[1].Num(1.0)),
+                             static_cast<float>(scale->array[2].Num(1.0))};
+        }
         if (hasInverseBinds) {
           for (int c = 0; c < 4; ++c) {
             for (int r = 0; r < 4; ++r) {
@@ -3273,15 +3309,21 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
               key.frame = std::max(1, static_cast<int>(std::lround(time * 24.0f)) + 1);
               const Bone& bone = armatureData.bones[static_cast<size_t>(boneIt->second)];
               key.rotation = bone.rotation;
-              key.position = bone.head;
-              key.scale = bone.scale;
+               key.position = bone.localPosition;
+               key.scale = bone.localScale;
+               key.rotationQuat = bone.localRotation;
+               key.hasQuaternion = true;
               auto existing = std::find_if(keys.begin(), keys.end(), [&](const BoneKeyframe& candidate) {
                 return candidate.frame == key.frame;
               });
               if (existing != keys.end()) key = *existing;
-              if (pathName == "translation" && output.components >= 3) key.position = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
-              else if (pathName == "scale" && output.components >= 3) key.scale = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
-              else if (pathName == "rotation" && output.components >= 4) key.rotation = quatToEuler({ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2), ReadAccessorFloat(output, keyIndex, 3)});
+               if (pathName == "translation" && output.components >= 3) key.position = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
+               else if (pathName == "scale" && output.components >= 3) key.scale = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
+               else if (pathName == "rotation" && output.components >= 4) {
+                 key.rotationQuat = QuatNormalize({ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1),
+                                                   ReadAccessorFloat(output, keyIndex, 2), ReadAccessorFloat(output, keyIndex, 3)});
+                 key.hasQuaternion = true;
+               }
               else continue;
               if (existing != keys.end()) *existing = key;
               else keys.push_back(key);

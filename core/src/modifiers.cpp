@@ -11,11 +11,20 @@
 namespace caligo {
 
 namespace {
+Quat EulerQuaternion(const Vec3& euler) {
+  const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x * kPi / 180.0f);
+  const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y * kPi / 180.0f);
+  const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, euler.z * kPi / 180.0f);
+  return QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, qx)));
+}
+
 BoneKeyframe BonePoseAt(const Bone& bone, const Armature& armature, size_t boneIndex, int frame) {
   BoneKeyframe base;
   base.rotation = bone.rotation;
-  base.position = bone.head;
-  base.scale = bone.scale;
+  base.position = bone.hasSkinMatrices ? bone.localPosition : bone.head;
+  base.scale = bone.hasSkinMatrices ? bone.localScale : bone.scale;
+  base.rotationQuat = bone.hasSkinMatrices ? bone.localRotation : EulerQuaternion(bone.rotation);
+  base.hasQuaternion = true;
   if (boneIndex >= armature.animation.size() || armature.animation[boneIndex].empty()) return base;
   const auto& keys = armature.animation[boneIndex];
   if (frame <= keys.front().frame) return keys.front();
@@ -30,10 +39,28 @@ BoneKeyframe BonePoseAt(const Bone& bone, const Armature& armature, size_t boneI
       result.rotation = Lerp(a.rotation, b.rotation, t);
       result.position = Lerp(a.position, b.position, t);
       result.scale = Lerp(a.scale, b.scale, t);
+      const Quat fallback = bone.hasSkinMatrices ? bone.localRotation : EulerQuaternion(bone.rotation);
+      result.rotationQuat = QuatSlerp(a.hasQuaternion ? a.rotationQuat : fallback,
+                                      b.hasQuaternion ? b.rotationQuat : fallback, t);
+      result.hasQuaternion = true;
       return result;
     }
   }
   return base;
+}
+
+Mat4 PoseMatrix(const Armature& armature, size_t index, int frame, std::vector<Mat4>& cache,
+                std::vector<bool>& ready) {
+  if (index >= armature.bones.size()) return Mat4Identity();
+  if (ready[index]) return cache[index];
+  const Bone& bone = armature.bones[index];
+  const BoneKeyframe pose = BonePoseAt(bone, armature, index, frame);
+  const Mat4 local = Mat4FromTRS(pose.position, pose.rotationQuat, pose.scale);
+  cache[index] = bone.parent >= 0
+      ? Mat4Multiply(PoseMatrix(armature, static_cast<size_t>(bone.parent), frame, cache, ready), local)
+      : local;
+  ready[index] = true;
+  return cache[index];
 }
 }
 
@@ -42,12 +69,13 @@ Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame)
   if (!armature.isArmature || armature.armature.bones.empty() || mesh.vertexGroups.empty()) return out;
   std::vector<Vec3> result(mesh.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
   std::vector<float> totals(mesh.positions.size(), 0.0f);
+  std::vector<Mat4> poseMatrices(armature.armature.bones.size());
+  std::vector<bool> poseReady(armature.armature.bones.size(), false);
   for (size_t bi = 0; bi < armature.armature.bones.size() && bi < mesh.vertexGroups.size(); ++bi) {
     const Bone& bone = armature.armature.bones[bi];
-    const BoneKeyframe pose = BonePoseAt(bone, armature.armature, bi, frame);
-    if (bone.hasSkinMatrices && frame == armature.armature.frameStart &&
-        bi < armature.armature.animation.size() && armature.armature.animation[bi].empty()) {
-      const Mat4 skin = Mat4Multiply(bone.bindMatrix, bone.inverseBindMatrix);
+    const Mat4 poseMatrix = PoseMatrix(armature.armature, bi, frame, poseMatrices, poseReady);
+    if (bone.hasSkinMatrices) {
+      const Mat4 skin = Mat4Multiply(poseMatrix, bone.inverseBindMatrix);
       const auto& weights = mesh.vertexGroups[bi].weights;
       for (size_t vi = 0; vi < mesh.positions.size() && vi < weights.size(); ++vi) {
         const float w = Clamp(weights[vi], 0.0f, 1.0f);
@@ -58,17 +86,12 @@ Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame)
       }
       continue;
     }
-    const Vec3 euler = pose.rotation;
-    const Quat q = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x * kPi / 180.0f);
-    const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y * kPi / 180.0f);
-    const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, euler.z * kPi / 180.0f);
-    const Quat rotation = QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, q)));
     const auto& weights = mesh.vertexGroups[bi].weights;
     for (size_t vi = 0; vi < mesh.positions.size() && vi < weights.size(); ++vi) {
       const float w = Clamp(weights[vi], 0.0f, 1.0f);
       if (w <= 0.0f) continue;
-      const Vec3 local = (mesh.positions[vi] - bone.head) * pose.scale;
-      const Vec3 transformed = pose.position + QuatRotate(rotation, local);
+      const Vec4 transformed4 = Mat4MulVec4(poseMatrix, {mesh.positions[vi].x, mesh.positions[vi].y, mesh.positions[vi].z, 1.0f});
+      const Vec3 transformed{transformed4.x, transformed4.y, transformed4.z};
       result[vi] += transformed * w;
       totals[vi] += w;
     }

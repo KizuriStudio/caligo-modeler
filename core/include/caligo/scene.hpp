@@ -176,8 +176,12 @@ struct Bone {
   // Runtime skinning data for glTF/Blender-compatible imports. These fields
   // are intentionally not part of the old project-file format yet.
   Mat4 bindMatrix = Mat4Identity();
+  Mat4 localBindMatrix = Mat4Identity();
   Mat4 inverseBindMatrix = Mat4Identity();
   bool hasSkinMatrices = false;
+  Vec3 localPosition{0.0f, 0.0f, 0.0f};
+  Quat localRotation{0.0f, 0.0f, 0.0f, 1.0f};
+  Vec3 localScale{1.0f, 1.0f, 1.0f};
 };
 
 struct BoneKeyframe {
@@ -185,6 +189,8 @@ struct BoneKeyframe {
   Vec3 rotation{0.0f, 0.0f, 0.0f};
   Vec3 position{0.0f, 0.0f, 0.0f};
   Vec3 scale{1.0f, 1.0f, 1.0f};
+  Quat rotationQuat{0.0f, 0.0f, 0.0f, 1.0f};
+  bool hasQuaternion = false;
 };
 
 struct Armature {

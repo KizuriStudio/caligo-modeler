@@ -501,7 +501,7 @@ void TestArmaturePhase9Foundation() {
   Check(doc.SetArmaturePoseMode(armatureIndex, true), "enter pose mode");
   Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.poseMode, "pose mode stored");
   doc.BuildLines();
-  Check(doc.lineVertices.size() == 4 * 7, "armature bones are visible as lines");
+  Check(doc.lineVertices.size() >= 4 * 7, "armature bones are visible as shaped lines");
   doc.FrameSelection();
   Check(doc.camera.distance > 0.0f, "armature can be framed");
   const std::string path = "/tmp/caligo_modeler_armature_roundtrip.caligo";
@@ -559,6 +559,8 @@ void TestArmatureWeightsAndAnimation() {
         "mesh binding and weights roundtrip");
   Check(loadedRig.armature.animation.size() == 1 && loadedRig.armature.animation[0].size() == 2,
         "animation keyframes roundtrip");
+  Check(loadedRig.armature.animation[0][0].hasQuaternion && loadedRig.armature.animation[0][1].hasQuaternion,
+        "animation quaternion roundtrip");
   std::remove(path.c_str());
 }
 
