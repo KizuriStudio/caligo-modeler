@@ -126,6 +126,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var proportionalRadius by mutableFloatStateOf(1.0f)
         private set
+    var showGrid by mutableStateOf(true)
+        private set
+    var showAxes by mutableStateOf(true)
+        private set
+    var showGizmo by mutableStateOf(true)
+        private set
+    var showStats by mutableStateOf(true)
+        private set
+    var showLightMarkers by mutableStateOf(true)
+        private set
+    var showCameraMarker by mutableStateOf(true)
+        private set
     var revision by mutableIntStateOf(0)
         private set
     var importState by mutableStateOf<String?>(null)
@@ -386,6 +398,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             proj = projM,
             pivot = pivotA,
             cameraDistance = cameraDistance,
+            showGrid = showGrid,
+            showAxes = showAxes,
+            showGizmo = showGizmo,
+            showStats = showStats,
+            showLightMarkers = showLightMarkers,
+            showCameraMarker = showCameraMarker,
             tool = tool,
             axis = axis,
             selectionMode = scene.mode,
@@ -1803,6 +1821,40 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun uvEditorPickVertex(u: Float, v: Float, op: Int, tolerance: Float) {
+        if (NativeBridge.uvEditorPickVertex(handle, u, v, op, tolerance)) {
+            refresh()
+        }
+    }
+
+    fun uvEditorBoxSelectVertex(u0: Float, v0: Float, u1: Float, v1: Float, op: Int) {
+        if (NativeBridge.uvEditorBoxSelectVertex(handle, u0, v0, u1, v1, op)) {
+            refresh()
+        }
+    }
+
+    fun uvEditorPickEdge(u: Float, v: Float, op: Int, tolerance: Float) {
+        if (NativeBridge.uvEditorPickEdge(handle, u, v, op, tolerance)) {
+            refresh()
+        }
+    }
+
+    fun uvEditorBoxSelectEdge(u0: Float, v0: Float, u1: Float, v1: Float, op: Int) {
+        if (NativeBridge.uvEditorBoxSelectEdge(handle, u0, v0, u1, v1, op)) {
+            refresh()
+        }
+    }
+
+    fun uvEditorPickIsland(u: Float, v: Float, op: Int) {
+        if (NativeBridge.uvEditorPickIsland(handle, u, v, op)) {
+            refresh()
+        }
+    }
+
+    fun uvIslandStats(): String? {
+        return NativeBridge.uvIslandStats(handle)
+    }
+
     fun exportUVLayout(png: Boolean, size: Int, transparent: Boolean) {
         if (importRunning || exportRunning) {
             showMessage("Aguarde a operação atual terminar")
@@ -2542,6 +2594,36 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (snapEnabled) "Snap ativo: grade 0,25 · giro 15° · escala 0,1"
             else "Snap desativado"
         )
+    }
+
+    fun toggleOverlayGrid() {
+        showGrid = !showGrid
+        showMessage(if (showGrid) "Grade: ligada" else "Grade: desligada")
+    }
+
+    fun toggleOverlayAxes() {
+        showAxes = !showAxes
+        showMessage(if (showAxes) "Eixos: ligados" else "Eixos: desligados")
+    }
+
+    fun toggleOverlayGizmo() {
+        showGizmo = !showGizmo
+        showMessage(if (showGizmo) "Gizmo: ligado" else "Gizmo: desligado")
+    }
+
+    fun toggleOverlayStats() {
+        showStats = !showStats
+        showMessage(if (showStats) "Estatísticas: ligadas" else "Estatísticas: desligadas")
+    }
+
+    fun toggleOverlayLightMarkers() {
+        showLightMarkers = !showLightMarkers
+        showMessage(if (showLightMarkers) "Marcadores de luz: ligados" else "Marcadores de luz: desligados")
+    }
+
+    fun toggleOverlayCameraMarker() {
+        showCameraMarker = !showCameraMarker
+        showMessage(if (showCameraMarker) "Marcador de câmera: ligado" else "Marcador de câmera: desligado")
     }
 
     fun flipNormals() {

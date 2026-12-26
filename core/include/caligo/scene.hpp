@@ -475,6 +475,21 @@ class Document {
   bool UVMirror(int axis);
   bool UVEditorPick(float u, float v, int mode, int op, float tolerance);
   bool UVEditorBoxSelect(float u0, float v0, float u1, float v1, int mode, int op);
+  // Seleção de vértice UV por ponto ou retângulo no espaço UV.
+  bool UVEditorPickVertex(float u, float v, int op, float tolerance);
+  bool UVEditorBoxSelectVertex(float u0, float v0, float u1, float v1, int op);
+  bool UVEditorPickEdge(float u, float v, int op, float tolerance);
+  bool UVEditorBoxSelectEdge(float u0, float v0, float u1, float v1, int op);
+  bool UVEditorPickIsland(float u, float v, int op);
+  // Estatísticas detalhadas de cada ilha UV para "averiguar ilhas".
+  struct UvIslandInfo {
+    int faceCount = 0;
+    float uvArea = 0.0f;
+    float area3D = 0.0f;
+    float stretch = 0.0f;
+    bool overlap = false;
+  };
+  std::vector<UvIslandInfo> UvIslandStats() const;
   bool ExportUVLayoutToFile(const std::string& path, bool png, int size, float lineWidth, bool transparent);
   // Packed UV editor buffer: header, face tables, UV corners, stretch and
   // selection used by the 2D UV canvas.

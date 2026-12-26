@@ -314,6 +314,12 @@ data class RenderPacket(
     val proj: FloatArray = identityMatrix(),
     val pivot: FloatArray = floatArrayOf(0f, 0f, 0f, 0f),
     val cameraDistance: Float = 4f,
+    val showGrid: Boolean = true,
+    val showAxes: Boolean = true,
+    val showGizmo: Boolean = true,
+    val showStats: Boolean = true,
+    val showLightMarkers: Boolean = true,
+    val showCameraMarker: Boolean = true,
     val tool: Int = TOOL_SELECT,
     val axis: Int = 0,
     val selectionMode: Int = MODE_OBJECT,
@@ -797,11 +803,18 @@ data class UvEditorData(
     val uvs: FloatArray,
     val stretch: FloatArray,
     val overlap: BooleanArray,
-    val selected: BooleanArray
+    val selected: BooleanArray,
+    val uvVerts: FloatArray = FloatArray(0),
+    val uvVertSelected: BooleanArray = BooleanArray(0),
+    val uvEdgeCount: Int = 0,
+    val uvEdges: IntArray = IntArray(0),
+    val uvEdgeSelected: BooleanArray = BooleanArray(0)
 ) {
     val selectedFaces: Int get() = selected.count { it }
     val overlapFaces: Int get() = overlap.count { it }
     val maxStretch: Float get() = stretch.maxOrNull() ?: 0f
+    val selectedVerts: Int get() = uvVertSelected.count { it }
+    val selectedEdges: Int get() = uvEdgeSelected.count { it }
 }
 
 fun parseUvEditorData(buffer: ByteBuffer?): UvEditorData? {
@@ -834,6 +847,20 @@ fun parseUvEditorData(buffer: ByteBuffer?): UvEditorData? {
         val stretch = FloatArray(faceCount) { data.float }
         val overlap = BooleanArray(faceCount) { data.get() != 0.toByte() }
         val selected = BooleanArray(faceCount) { data.get() != 0.toByte() }
+        val uvVertCount = if (data.remaining() >= 4) data.int else 0
+        val uvVerts = if (uvVertCount > 0 && data.remaining() >= uvVertCount * 8) {
+            FloatArray(uvVertCount * 2) { data.float }
+        } else FloatArray(0)
+        val uvVertSelected = if (uvVertCount > 0 && data.remaining() >= uvVertCount) {
+            BooleanArray(uvVertCount) { data.get() != 0.toByte() }
+        } else BooleanArray(0)
+        val uvEdgeCount = if (data.remaining() >= 4) data.int else 0
+        val uvEdges = if (uvEdgeCount > 0 && data.remaining() >= uvEdgeCount * 8) {
+            IntArray(uvEdgeCount * 2) { data.int }
+        } else IntArray(0)
+        val uvEdgeSelected = if (uvEdgeCount > 0 && data.remaining() >= uvEdgeCount) {
+            BooleanArray(uvEdgeCount) { data.get() != 0.toByte() }
+        } else BooleanArray(0)
         UvEditorData(
             faceCount = faceCount,
             cornerCount = cornerCount,
@@ -849,7 +876,12 @@ fun parseUvEditorData(buffer: ByteBuffer?): UvEditorData? {
             uvs = uvs,
             stretch = stretch,
             overlap = overlap,
-            selected = selected
+            selected = selected,
+            uvVerts = uvVerts,
+            uvVertSelected = uvVertSelected,
+            uvEdgeCount = uvEdgeCount,
+            uvEdges = uvEdges,
+            uvEdgeSelected = uvEdgeSelected
         )
     } catch (e: Exception) {
         null

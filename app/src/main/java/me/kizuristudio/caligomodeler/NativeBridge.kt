@@ -297,6 +297,16 @@ object NativeBridge {
     external fun uvEditorBoxSelect(
         handle: Long, u0: Float, v0: Float, u1: Float, v1: Float, mode: Int, op: Int
     ): Boolean
+    external fun uvEditorPickVertex(handle: Long, u: Float, v: Float, op: Int, tolerance: Float): Boolean
+    external fun uvEditorBoxSelectVertex(
+        handle: Long, u0: Float, v0: Float, u1: Float, v1: Float, op: Int
+    ): Boolean
+    external fun uvEditorPickEdge(handle: Long, u: Float, v: Float, op: Int, tolerance: Float): Boolean
+    external fun uvEditorBoxSelectEdge(
+        handle: Long, u0: Float, v0: Float, u1: Float, v1: Float, op: Int
+    ): Boolean
+    external fun uvEditorPickIsland(handle: Long, u: Float, v: Float, op: Int): Boolean
+    external fun uvIslandStats(handle: Long): String?
     external fun exportUVLayout(
         handle: Long, path: String, png: Boolean, size: Int, lineWidth: Float, transparent: Boolean
     ): Boolean

@@ -1380,6 +1380,31 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEdi
                                                                                                       : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorPickVertex(
+    JNIEnv*, jobject, jlong handle, jfloat u, jfloat v, jint op, jfloat tolerance) {
+  return Get(handle)->UVEditorPickVertex(u, v, static_cast<int>(op), tolerance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorBoxSelectVertex(
+    JNIEnv*, jobject, jlong handle, jfloat u0, jfloat v0, jfloat u1, jfloat v1, jint op) {
+  return Get(handle)->UVEditorBoxSelectVertex(u0, v0, u1, v1, static_cast<int>(op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorPickEdge(
+    JNIEnv*, jobject, jlong handle, jfloat u, jfloat v, jint op, jfloat tolerance) {
+  return Get(handle)->UVEditorPickEdge(u, v, static_cast<int>(op), tolerance) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorBoxSelectEdge(
+    JNIEnv*, jobject, jlong handle, jfloat u0, jfloat v0, jfloat u1, jfloat v1, jint op) {
+  return Get(handle)->UVEditorBoxSelectEdge(u0, v0, u1, v1, static_cast<int>(op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorPickIsland(
+    JNIEnv*, jobject, jlong handle, jfloat u, jfloat v, jint op) {
+  return Get(handle)->UVEditorPickIsland(u, v, static_cast<int>(op)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_exportUVLayout(
     JNIEnv* env, jobject, jlong handle, jstring path, jboolean png, jint size, jfloat lineWidth,
     jboolean transparent) {
@@ -1393,6 +1418,23 @@ JNIEXPORT jobject JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getUVE
                                                                                           jlong handle) {
   const std::vector<uint8_t> data = Get(handle)->BuildUVEditorData();
   return MakeDirectBuffer(env, data.empty() ? nullptr : data.data(), data.size());
+}
+
+JNIEXPORT jstring JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvIslandStats(JNIEnv* env, jobject,
+                                                                                         jlong handle) {
+  Document* doc = Get(handle);
+  auto stats = doc->UvIslandStats();
+  std::string json = "[";
+  for (size_t i = 0; i < stats.size(); ++i) {
+    if (i > 0) json += ",";
+    json += "{\"faceCount\":" + std::to_string(stats[i].faceCount) +
+            ",\"uvArea\":" + std::to_string(stats[i].uvArea) +
+            ",\"area3D\":" + std::to_string(stats[i].area3D) +
+            ",\"stretch\":" + std::to_string(stats[i].stretch) +
+            ",\"overlap\":" + (stats[i].overlap ? "true" : "false") + "}";
+  }
+  json += "]";
+  return env->NewStringUTF(json.c_str());
 }
 
 

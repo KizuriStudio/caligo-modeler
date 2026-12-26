@@ -339,6 +339,16 @@ void main() {
     color += ambient;
   }
   color += vEmissive;
+  // Modo wireframe: desenha apenas as arestas com a cor do material, sem
+  // iluminacao. Usa a coordenada UV para detectar proximidade a bordas do
+  // triângulo e simular linhas de aresta.
+  if (mode > 2.5) {
+    vec2 uvf = fract(vUv);
+    vec2 edge = min(uvf, vec2(1.0) - uvf);
+    float edgeDist = min(edge.x, edge.y);
+    float line = smoothstep(0.01, 0.03, edgeDist);
+    color = mix(vec3(0.35), base, 1.0 - line);
+  }
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
   fragColor = vec4(color, clamp(vColor.a * texAlpha, 0.0, 1.0));
 }
@@ -530,7 +540,7 @@ void main() {
         GLES30.glDepthMask(true)
 
         // Floor grid.
-        if (gridVertexCount > 0) {
+        if (packet.showGrid && gridVertexCount > 0) {
             GLES30.glUseProgram(lineProgram)
             GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, gridVbo)
@@ -578,21 +588,23 @@ void main() {
         }
 
         // Gizmo on top of everything.
-        buildGizmo(packet)
-        if (gizmoCount > 0) {
-            GLES30.glDisable(GLES30.GL_DEPTH_TEST)
-            GLES30.glUseProgram(lineProgram)
-            GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
-            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, gizmoVbo)
-            GLES30.glBufferData(
-                GLES30.GL_ARRAY_BUFFER,
-                gizmoCount * 4,
-                floatBuffer(gizmoScratch, gizmoCount),
-                GLES30.GL_DYNAMIC_DRAW
-            )
-            enableLineAttribs()
-            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, gizmoCount / 7)
-            GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+        if (packet.showGizmo) {
+            buildGizmo(packet)
+            if (gizmoCount > 0) {
+                GLES30.glDisable(GLES30.GL_DEPTH_TEST)
+                GLES30.glUseProgram(lineProgram)
+                GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
+                GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, gizmoVbo)
+                GLES30.glBufferData(
+                    GLES30.GL_ARRAY_BUFFER,
+                    gizmoCount * 4,
+                    floatBuffer(gizmoScratch, gizmoCount),
+                    GLES30.GL_DYNAMIC_DRAW
+                )
+                enableLineAttribs()
+                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, gizmoCount / 7)
+                GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+            }
         }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
         if (pendingExport != null) renderExport(packet, pendingExport)
@@ -658,7 +670,7 @@ void main() {
         GLES30.glUniform1i(uSurfaceNormalTex, 1)
         GLES30.glUniform1i(uSurfaceOccTex, 2)
         GLES30.glUniform1i(uSurfaceMrTex, 3)
-        GLES30.glUniform1i(uSurfaceViewMode, packet.viewMode.coerceIn(0, 2))
+        GLES30.glUniform1i(uSurfaceViewMode, packet.viewMode.coerceIn(0, 3))
         applyLights(packet)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, surfaceVbo)
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, surfaceIbo)

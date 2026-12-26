@@ -11,6 +11,16 @@ namespace caligo {
 
 namespace {
 
+float SignedArea2DLocal(const std::vector<Vec2>& pts) {
+  double sum = 0.0;
+  for (size_t i = 0; i < pts.size(); ++i) {
+    const Vec2& a = pts[i];
+    const Vec2& b = pts[(i + 1) % pts.size()];
+    sum += static_cast<double>(a.x) * b.y - static_cast<double>(b.x) * a.y;
+  }
+  return static_cast<float>(sum * 0.5);
+}
+
 void EnsureLayerSync(Mesh& mesh) { SyncUVLayers(mesh); }
 
 void SelectFaces(Document& doc, const Mesh& mesh, const std::vector<int>& faces, int op) {
@@ -308,6 +318,250 @@ bool Document::UVEditorBoxSelect(float u0, float v0, float u1, float v1, int mod
   return true;
 }
 
+bool Document::UVEditorPickVertex(float u, float v, int op, float tolerance) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  EnsureLayerSync(obj->mesh);
+  const Mesh& mesh = obj->mesh;
+  if (mesh.cornerUV.size() != mesh.CornerCount() || mesh.faces.empty()) return false;
+  const Vec2 point{u, v};
+  const float tol2 = tolerance * tolerance;
+  int bestCorner = -1;
+  float bestDist2 = tol2;
+  size_t cornerIdx = 0;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Face& face = mesh.faces[static_cast<size_t>(f)];
+    const size_t base = CornerOffset(mesh, f);
+    for (size_t k = 0; k < face.v.size(); ++k, ++cornerIdx) {
+      const Vec2& p = mesh.cornerUV[base + k];
+      const float dx = p.x - point.x;
+      const float dy = p.y - point.y;
+      const float d2 = dx * dx + dy * dy;
+      if (d2 < bestDist2) {
+        bestDist2 = d2;
+        bestCorner = static_cast<int>(cornerIdx);
+      }
+    }
+  }
+  if (bestCorner < 0) return false;
+  const int vtx = mesh.faces[static_cast<size_t>(bestCorner / 1)].v[static_cast<size_t>(bestCorner % 1)];
+  // Encontra o índice do vértice da malha para este canto UV.
+  size_t faceIdx = 0;
+  size_t cornerInFace = 0;
+  size_t acc = 0;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const size_t n = mesh.faces[static_cast<size_t>(f)].v.size();
+    if (acc + n > static_cast<size_t>(bestCorner)) {
+      faceIdx = static_cast<size_t>(f);
+      cornerInFace = static_cast<size_t>(bestCorner - acc);
+      break;
+    }
+    acc += n;
+  }
+  const int vert = mesh.faces[faceIdx].v[cornerInFace];
+  // Seleciona todos os cantos UV que compartilham este vértice (mesmo vértice, múltiplos cantos).
+  std::vector<uint8_t> vertSel(static_cast<size_t>(mesh.VertexCount()), 0);
+  vertSel[static_cast<size_t>(vert)] = 1;
+  for (size_t i = 0; i < mesh.CornerCount(); ++i) {
+    size_t ci = 0;
+    acc = 0;
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const size_t n = mesh.faces[static_cast<size_t>(f)].v.size();
+      if (acc + n > i) {
+        const int v2 = mesh.faces[static_cast<size_t>(f)].v[static_cast<size_t>(i - acc)];
+        if (vertSel[static_cast<size_t>(v2)]) state.sel.verts[static_cast<size_t>(i)] = 1;
+        break;
+      }
+      acc += n;
+    }
+  }
+  PushUndo(state, "Selecionar vértice UV");
+  return true;
+}
+
+bool Document::UVEditorBoxSelectVertex(float u0, float v0, float u1, float v1, int op) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  EnsureLayerSync(obj->mesh);
+  const Mesh& mesh = obj->mesh;
+  if (mesh.cornerUV.size() != mesh.CornerCount() || mesh.faces.empty()) return false;
+  const float minU = std::min(u0, u1);
+  const float maxU = std::max(u0, u1);
+  const float minV = std::min(v0, v1);
+  const float maxV = std::max(v0, v1);
+  if (op == 0) state.sel.verts.assign(static_cast<size_t>(mesh.VertexCount()), 0);
+  size_t cornerIdx = 0;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Face& face = mesh.faces[static_cast<size_t>(f)];
+    const size_t base = CornerOffset(mesh, f);
+    for (size_t k = 0; k < face.v.size(); ++k, ++cornerIdx) {
+      const Vec2& p = mesh.cornerUV[base + k];
+      if (p.x >= minU && p.x <= maxU && p.y >= minV && p.y <= maxV) {
+        state.sel.verts[static_cast<size_t>(face.v[static_cast<size_t>(k)])] = 1;
+      }
+    }
+  }
+  PushUndo(state, "Selecionar vértices UV");
+  return true;
+}
+
+bool Document::UVEditorPickEdge(float u, float v, int /*op*/, float tolerance) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  EnsureLayerSync(obj->mesh);
+  const Mesh& mesh = obj->mesh;
+  if (mesh.cornerUV.size() != mesh.CornerCount() || mesh.faces.empty()) return false;
+  const Vec2 point{u, v};
+  const float tol2 = tolerance * tolerance;
+  // Constrói arestas únicas da malha.
+  struct EdgeKey { int a, b; };
+  std::vector<EdgeKey> edges;
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Face& face = mesh.faces[static_cast<size_t>(f)];
+    const size_t n = face.v.size();
+    for (size_t i = 0; i < n; ++i) {
+      int a = face.v[static_cast<size_t>(i)];
+      int b = face.v[static_cast<size_t>((i + 1) % n)];
+      if (a > b) std::swap(a, b);
+      edges.push_back({a, b});
+    }
+  }
+  std::sort(edges.begin(), edges.end(), [](const EdgeKey& x, const EdgeKey& y) {
+    return x.a < y.a || (x.a == y.a && x.b < y.b);
+  });
+  edges.erase(std::unique(edges.begin(), edges.end(), [](const EdgeKey& x, const EdgeKey& y) {
+    return x.a == y.a && x.b == y.b;
+  }), edges.end());
+  int bestEdge = -1;
+  float bestDist2 = tol2;
+  // Para cada aresta única, encontra o ponto mais próximo no espaço UV.
+  for (const EdgeKey& ek : edges) {
+    // Encontra cantos UV desta aresta (mesma face, vértices adjacentes).
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const Face& face = mesh.faces[static_cast<size_t>(f)];
+      const size_t n = face.v.size();
+      for (size_t i = 0; i < n; ++i) {
+        if (face.v[static_cast<size_t>(i)] == ek.a && face.v[static_cast<size_t>((i + 1) % n)] == ek.b) {
+          const Vec2& p0 = mesh.cornerUV[CornerOffset(mesh, f) + i];
+          const Vec2& p1 = mesh.cornerUV[CornerOffset(mesh, f) + (i + 1) % n];
+          // Distância do ponto ao segmento UV.
+          const Vec2 d = p1 - p0;
+          const float dd = d.x * d.x + d.y * d.y;
+          const float t = dd > 1.0e-10f ? std::max(0.0f, std::min(1.0f, ((point.x - p0.x) * d.x + (point.y - p0.y) * d.y) / dd)) : 0.0f;
+          const Vec2 closest = p0 + d * t;
+          const float dx = closest.x - point.x;
+          const float dy = closest.y - point.y;
+          const float dist2 = dx * dx + dy * dy;
+          if (dist2 < bestDist2) {
+            bestDist2 = dist2;
+            bestEdge = static_cast<int>(edges.size()) - 1;
+          }
+          break;
+        }
+      }
+    }
+  }
+  if (bestEdge < 0) return false;
+  state.sel.edges.insert(EdgeKey(edges[bestEdge].a, edges[bestEdge].b).a < 0 ? 0 : static_cast<uint64_t>(edges[bestEdge].a) << 32 | static_cast<uint64_t>(edges[bestEdge].b));
+  PushUndo(state, "Selecionar aresta UV");
+  return true;
+}
+
+bool Document::UVEditorBoxSelectEdge(float u0, float v0, float u1, float v1, int op) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  EnsureLayerSync(obj->mesh);
+  const Mesh& mesh = obj->mesh;
+  if (mesh.cornerUV.size() != mesh.CornerCount() || mesh.faces.empty()) return false;
+  const float minU = std::min(u0, u1);
+  const float maxU = std::max(u0, u1);
+  const float minV = std::min(v0, v1);
+  const float maxV = std::max(v0, v1);
+  if (op == 0) state.sel.edges.clear();
+  struct EdgeKey { int a, b; };
+  for (int f = 0; f < mesh.FaceCount(); ++f) {
+    const Face& face = mesh.faces[static_cast<size_t>(f)];
+    const size_t n = face.v.size();
+    const size_t base = CornerOffset(mesh, f);
+    for (size_t i = 0; i < n; ++i) {
+      const Vec2& p0 = mesh.cornerUV[base + i];
+      const Vec2& p1 = mesh.cornerUV[base + (i + 1) % n];
+      const bool p0In = p0.x >= minU && p0.x <= maxU && p0.y >= minV && p0.y <= maxV;
+      const bool p1In = p1.x >= minU && p1.x <= maxU && p1.y >= minV && p1.y <= maxV;
+      if (p0In || p1In) {
+        int a = face.v[static_cast<size_t>(i)];
+        int b = face.v[static_cast<size_t>((i + 1) % n)];
+        if (a > b) std::swap(a, b);
+        state.sel.edges.insert(static_cast<uint64_t>(a) << 32 | static_cast<uint64_t>(b));
+      }
+    }
+  }
+  PushUndo(state, "Selecionar arestas UV");
+  return true;
+}
+
+bool Document::UVEditorPickIsland(float u, float v, int op) {
+  Object* obj = ActiveObject();
+  if (!obj) return false;
+  EnsureLayerSync(obj->mesh);
+  const Mesh& mesh = obj->mesh;
+  if (mesh.cornerUV.size() != mesh.CornerCount() || mesh.faces.empty()) return false;
+  const Vec2 point{u, v};
+  const int face = UVPickFace(mesh, point, 0.02f);
+  if (face < 0) {
+    if (op == 0) {
+      state.sel.faces.assign(static_cast<size_t>(mesh.FaceCount()), 0);
+      PushUndo(state, "Selecionar ilha UV");
+      return true;
+    }
+    return false;
+  }
+  const UVIslandSet islands = ComputeUVIslands(mesh);
+  const int island = islands.faceIsland[static_cast<size_t>(face)];
+  if (island < 0 || island >= islands.count) return false;
+  if (op == 0) state.sel.faces.assign(static_cast<size_t>(mesh.FaceCount()), 0);
+  for (int f : islands.islands[static_cast<size_t>(island)]) {
+    state.sel.faces[static_cast<size_t>(f)] = 1;
+  }
+  PushUndo(state, "Selecionar ilha UV");
+  return true;
+}
+
+std::vector<Document::UvIslandInfo> Document::UvIslandStats() const {
+  std::vector<UvIslandInfo> result;
+  const Object* obj = ActiveObject();
+  if (!obj) return result;
+  const Mesh& mesh = obj->mesh;
+  if (mesh.cornerUV.size() != mesh.CornerCount() || mesh.faces.empty()) return result;
+  const UVIslandSet islands = ComputeUVIslands(mesh);
+  const UVFaceMetrics metrics = MeasureUV(mesh, true);
+  result.reserve(islands.count);
+  for (int i = 0; i < islands.count; ++i) {
+    UvIslandInfo info;
+    info.faceCount = static_cast<int>(islands.islands[static_cast<size_t>(i)].size());
+    float uvArea = 0.0f;
+    float area3D = 0.0f;
+    float maxStretch = 0.0f;
+    bool anyOverlap = false;
+    for (int f : islands.islands[static_cast<size_t>(i)]) {
+      const Face& face = mesh.faces[static_cast<size_t>(f)];
+      const size_t base = CornerOffset(mesh, f);
+      std::vector<Vec2> pts;
+      for (size_t k = 0; k < face.v.size(); ++k) pts.push_back(mesh.cornerUV[base + k]);
+      uvArea += std::fabs(SignedArea2DLocal(pts));
+      area3D += FaceArea(mesh, f);
+      maxStretch = std::max(maxStretch, metrics.stretch[static_cast<size_t>(f)]);
+      if (metrics.overlap[static_cast<size_t>(f)]) anyOverlap = true;
+    }
+    info.uvArea = uvArea;
+    info.area3D = area3D;
+    info.stretch = maxStretch;
+    info.overlap = anyOverlap;
+    result.push_back(info);
+  }
+  return result;
+}
+
 bool Document::ExportUVLayoutToFile(const std::string& path, bool png, int size, float lineWidth,
                                     bool transparent) {
   const Object* obj = ActiveObject();
@@ -327,6 +581,11 @@ std::vector<uint8_t> Document::BuildUVEditorData() const {
   std::vector<float> stretch;
   std::vector<uint8_t> overlap;
   std::vector<uint8_t> selected;
+  // Novos dados para seleção de vértices e arestas UV no editor 2D.
+  std::vector<float> uvVerts;
+  std::vector<uint8_t> uvVertSelected;
+  std::vector<int32_t> uvEdges;
+  std::vector<uint8_t> uvEdgeSelected;
   if (obj) {
     const Mesh& mesh = obj->mesh;
     const int faceCount = mesh.FaceCount();
@@ -338,9 +597,24 @@ std::vector<uint8_t> Document::BuildUVEditorData() const {
       islands = ComputeUVIslands(mesh);
       metrics = MeasureUV(mesh, true);
       uvs.resize(corners * 2);
+      uvVerts.resize(corners * 2);
+      uvVertSelected.assign(static_cast<size_t>(corners), 0);
       for (size_t i = 0; i < corners; ++i) {
         uvs[i * 2] = mesh.cornerUV[i].x;
         uvs[i * 2 + 1] = mesh.cornerUV[i].y;
+        uvVerts[i * 2] = mesh.cornerUV[i].x;
+        uvVerts[i * 2 + 1] = mesh.cornerUV[i].y;
+      }
+      // Marca cantos UV selecionados com base na seleção de vértices da malha.
+      size_t cornerIdx = 0;
+      for (int f = 0; f < faceCount; ++f) {
+        const Face& face = mesh.faces[static_cast<size_t>(f)];
+        for (size_t i = 0; i < face.v.size(); ++i, ++cornerIdx) {
+          const int v = face.v[static_cast<size_t>(i)];
+          if (v >= 0 && v < static_cast<int>(state.sel.verts.size()) && state.sel.verts[static_cast<size_t>(v)]) {
+            uvVertSelected[static_cast<size_t>(cornerIdx)] = 1;
+          }
+        }
       }
     }
     faceStart.resize(static_cast<size_t>(faceCount));
@@ -362,6 +636,51 @@ std::vector<uint8_t> Document::BuildUVEditorData() const {
       }
       if (f < static_cast<int>(state.sel.faces.size()) && state.sel.faces[static_cast<size_t>(f)]) {
         selected[static_cast<size_t>(f)] = 1;
+      }
+    }
+    // Constrói arestas UV a partir das arestas da malha.
+    if (hasUV) {
+      // Coleta arestas únicas da malha (pares de vértices ordenados).
+      std::vector<std::pair<int,int>> rawEdges;
+      for (int f = 0; f < faceCount; ++f) {
+        const Face& face = mesh.faces[static_cast<size_t>(f)];
+        const size_t n = face.v.size();
+        for (size_t i = 0; i < n; ++i) {
+          int a = face.v[static_cast<size_t>(i)];
+          int b = face.v[static_cast<size_t>((i + 1) % n)];
+          if (a > b) std::swap(a, b);
+          rawEdges.push_back({a, b});
+        }
+      }
+      std::sort(rawEdges.begin(), rawEdges.end());
+      rawEdges.erase(std::unique(rawEdges.begin(), rawEdges.end()), rawEdges.end());
+      for (int f = 0; f < faceCount; ++f) {
+        const Face& face = mesh.faces[static_cast<size_t>(f)];
+        const size_t n = face.v.size();
+        for (size_t i = 0; i < n; ++i) {
+          int a = face.v[static_cast<size_t>(i)];
+          int b = face.v[static_cast<size_t>((i + 1) % n)];
+          if (a > b) std::swap(a, b);
+          rawEdges.push_back({a, b});
+        }
+      }
+      // Mapeia cada aresta para um par de índices de canto UV (índice global).
+      for (const auto& ek : rawEdges) {
+        for (int f = 0; f < faceCount; ++f) {
+          const Face& face = mesh.faces[static_cast<size_t>(f)];
+          const size_t n = face.v.size();
+          int ca = -1, cb = -1;
+          for (size_t i = 0; i < n; ++i) {
+            if (face.v[static_cast<size_t>(i)] == ek.first) ca = static_cast<int>(faceStart[static_cast<size_t>(f)] + i);
+            if (face.v[static_cast<size_t>(i)] == ek.second) cb = static_cast<int>(faceStart[static_cast<size_t>(f)] + i);
+          }
+          if (ca >= 0 && cb >= 0) {
+            uvEdges.push_back(static_cast<int32_t>(ca));
+            uvEdges.push_back(static_cast<int32_t>(cb));
+            uvEdgeSelected.push_back((uvVertSelected[static_cast<size_t>(ca)] && uvVertSelected[static_cast<size_t>(cb)]) ? 1 : 0);
+            break;
+          }
+        }
       }
     }
     header[0] = faceCount;
@@ -389,6 +708,15 @@ std::vector<uint8_t> Document::BuildUVEditorData() const {
   if (!overlap.empty()) {
     out.insert(out.end(), overlap.begin(), overlap.end());
     out.insert(out.end(), selected.begin(), selected.end());
+  }
+  // Novos dados: vértices e arestas UV.
+  appendPod(uvVerts);
+  if (!uvVertSelected.empty()) {
+    out.insert(out.end(), uvVertSelected.begin(), uvVertSelected.end());
+  }
+  appendPod(uvEdges);
+  if (!uvEdgeSelected.empty()) {
+    out.insert(out.end(), uvEdgeSelected.begin(), uvEdgeSelected.end());
   }
   while (out.size() % 4 != 0) out.push_back(0);
   return out;
