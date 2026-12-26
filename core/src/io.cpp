@@ -2677,6 +2677,7 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
   const bool hasSkin = jointsNode && weightsNode &&
                        ResolveAccessor(ctx, jointsNode->Int(-1), 4, &jointsView) &&
                        ResolveAccessor(ctx, weightsNode->Int(-1), 4, &weightsView) &&
+                       (jointsView.componentType == 5121 || jointsView.componentType == 5123) &&
                        jointsView.count == posView.count && weightsView.count == posView.count;
   if (hasSkin) {
     std::unordered_map<int, size_t> groupByJoint;
@@ -2685,6 +2686,7 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
       group.weights.assign(out.positions.size(), 0.0f);
       for (int vertex = 0; vertex < posView.count; ++vertex) {
         const int jointIndex = static_cast<int>(ReadAccessorFloat(jointsView, vertex, joint));
+        if (jointIndex < 0 || jointIndex >= 4096) continue;
         auto found = groupByJoint.find(jointIndex);
         if (found == groupByJoint.end()) {
           group.name = "__gltf_joint_" + std::to_string(jointIndex);
@@ -3217,13 +3219,14 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
           const JValue* samplers = animation.Get("samplers");
           const JValue* channels = animation.Get("channels");
           if (!samplers || !channels || samplers->kind != JValue::Kind::Array || channels->kind != JValue::Kind::Array) continue;
-          for (const JValue& channel : channels->array) {
+      for (const JValue& channel : channels->array) {
             const JValue* target = channel.Get("target");
             const JValue* samplerNode = channel.Get("sampler");
             if (!target || !samplerNode) continue;
             const int targetNode = target->Get("node") ? target->Get("node")->Int(-1) : -1;
             auto boneIt = boneByNode.find(targetNode);
             if (boneIt == boneByNode.end()) continue;
+            if (boneIt->second < 0 || boneIt->second >= static_cast<int>(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size())) continue;
             const int samplerIndex = samplerNode->Int(-1);
             if (samplerIndex < 0 || samplerIndex >= static_cast<int>(samplers->array.size())) continue;
             const JValue& sampler = samplers->array[static_cast<size_t>(samplerIndex)];
