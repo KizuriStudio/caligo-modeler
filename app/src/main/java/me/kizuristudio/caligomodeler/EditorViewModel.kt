@@ -3122,6 +3122,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         animationPlaying = false
     }
 
+    fun advanceAnimationFrame() {
+        val armature = scene.objects.firstOrNull { it.isArmature } ?: return
+        val next = if (armature.currentFrame >= armature.frameEnd) {
+            armature.frameStart
+        } else {
+            armature.currentFrame + 1
+        }
+        setCurrentFrame(next)
+    }
+
     fun setActiveText(text: String, size: Float = scene.objects.getOrNull(scene.active)?.textSize ?: 1f) {
         if (NativeBridge.setObjectText(handle, scene.active, text, size)) refresh()
     }

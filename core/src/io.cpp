@@ -413,8 +413,17 @@ void NormalizeImportedObjects(const std::vector<Object*>& objects, const std::ve
   for (const Object* o : objects) {
     if (!o) continue;
     const Mat4 world = ObjectWorldMatrix(*o, allObjects);
-    if (o->mesh.positions.empty()) continue;
-    for (const Vec3& p : o->mesh.positions) {
+    std::vector<Vec3> points;
+    points.reserve(o->mesh.positions.size() + (o->isArmature ? o->armature.bones.size() * 2 : 0));
+    points.insert(points.end(), o->mesh.positions.begin(), o->mesh.positions.end());
+    if (o->isArmature) {
+      for (const Bone& bone : o->armature.bones) {
+        points.push_back(bone.head);
+        points.push_back(bone.tail);
+      }
+    }
+    if (points.empty()) continue;
+    for (const Vec3& p : points) {
       const Vec4 wp = Mat4MulVec4(world, {p.x, p.y, p.z, 1.0f});
       const Vec3 v{wp.x, wp.y, wp.z};
       if (!any) {
@@ -3151,6 +3160,10 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       Object armature;
       armature.name = UniqueObjectName(doc.state.objects, skin.Get("name") ? skin.Get("name")->Str() : "Armature");
       armature.isArmature = true;
+      // Imported skins are immediately evaluated so changing the timeline
+      // visibly updates the bound mesh without requiring a separate pose-mode
+      // toggle first.
+      armature.armature.poseMode = true;
       armature.armature.frameEnd = 1;
       std::unordered_map<int, int> boneByNode;
       std::vector<int> boneForJointSlot(joints->array.size(), -1);
@@ -3268,9 +3281,7 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   // Armature insertion can reallocate the scene vector, so rebuild pointers
   // before normalization instead of retaining invalid addresses.
   added.clear();
-  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) {
-    if (!doc.state.objects[i].isArmature) added.push_back(&doc.state.objects[i]);
-  }
+  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
   NormalizeImportedObjects(added, doc.state.objects);
 
   // KHR_lights_punctual: importar luzes definidas na extensão.

@@ -155,17 +155,15 @@ fun EditorScreen(vm: EditorViewModel) {
         }
     }
 
-    LaunchedEffect(vm.animationPlaying, vm.scene.active, vm.scene.objects) {
+    LaunchedEffect(vm.animationPlaying) {
         while (vm.animationPlaying) {
-            val active = vm.scene.objects.getOrNull(vm.scene.active)
-            val armature = if (active?.isArmature == true) active else vm.scene.objects.firstOrNull { it.isArmature }
+            val armature = vm.scene.objects.firstOrNull { it.isArmature }
             if (armature == null || armature.frameEnd <= armature.frameStart) {
                 vm.stopAnimationPlayback()
                 break
             }
             delay((1000f / armature.fps.coerceIn(1f, 120f)).toLong().coerceAtLeast(8L))
-            val next = if (armature.currentFrame >= armature.frameEnd) armature.frameStart else armature.currentFrame + 1
-            vm.setCurrentFrame(next)
+            vm.advanceAnimationFrame()
         }
     }
 
@@ -2918,6 +2916,7 @@ private fun KnifeOverlay(points: FloatArray, modifier: Modifier = Modifier) {
 
 @Composable
 private fun AnimationTimeline(vm: EditorViewModel) {
+    var expanded by remember { mutableStateOf(true) }
     val armature = vm.scene.objects.getOrNull(vm.scene.active)?.takeIf { it.isArmature }
         ?: vm.scene.objects.firstOrNull { it.isArmature }
     if (armature == null) return
@@ -2931,8 +2930,15 @@ private fun AnimationTimeline(vm: EditorViewModel) {
             .background(Kz.Panel)
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text("ANIMAÇÃO", color = Kz.Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.weight(1f))
+            FlatButton(text = if (expanded) "Ocultar" else "Mostrar", onClick = { expanded = !expanded }, height = 25)
+        }
+        if (expanded) Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.width(10.dp))
             FlatButton(
                 text = if (vm.animationPlaying) "Pausar" else "Play",
@@ -2948,15 +2954,17 @@ private fun AnimationTimeline(vm: EditorViewModel) {
             Spacer(Modifier.width(12.dp))
             Text("Quadro $frame / $end", color = Kz.PaperDim, fontSize = 11.sp)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(start.toString(), color = Kz.Muted, fontSize = 10.sp)
-            Slider(
-                value = frame.toFloat(),
-                onValueChange = { vm.stopAnimationPlayback(); vm.setCurrentFrame(it.roundToInt()) },
-                valueRange = start.toFloat()..end.toFloat(),
-                modifier = Modifier.weight(1f)
-            )
-            Text(end.toString(), color = Kz.Muted, fontSize = 10.sp)
+        if (expanded) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(start.toString(), color = Kz.Muted, fontSize = 10.sp)
+                Slider(
+                    value = frame.toFloat(),
+                    onValueChange = { vm.stopAnimationPlayback(); vm.setCurrentFrame(it.roundToInt()) },
+                    valueRange = start.toFloat()..end.toFloat(),
+                    modifier = Modifier.weight(1f)
+                )
+                Text(end.toString(), color = Kz.Muted, fontSize = 10.sp)
+            }
         }
     }
 }
