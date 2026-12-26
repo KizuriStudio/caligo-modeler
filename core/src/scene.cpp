@@ -6228,6 +6228,8 @@ std::string Document::SceneJson() const {
     out << "\"intensity\":" << FormatFloat(l.intensity) << ",";
     out << "\"range\":" << FormatFloat(l.range) << ",";
     out << "\"spot\":" << FormatFloat(l.spotAngle) << ",";
+    out << "\"areaSizeX\":" << FormatFloat(l.areaSizeX) << ",";
+    out << "\"areaSizeY\":" << FormatFloat(l.areaSizeY) << ",";
     out << "\"visible\":" << (l.visible ? "true" : "false") << "}";
   }
   out << "],";

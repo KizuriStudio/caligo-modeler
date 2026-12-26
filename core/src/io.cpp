@@ -624,6 +624,8 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     WritePod(out, light.intensity);
     WritePod(out, light.range);
     WritePod(out, light.spotAngle);
+    WritePod(out, light.areaSizeX);
+    WritePod(out, light.areaSizeY);
     const uint8_t visible = light.visible ? 1 : 0;
     WritePod(out, visible);
   }
@@ -879,7 +881,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       uint32_t type = 0;
       uint8_t lightVisible = 1;
       if (!ReadString(in, light.name)) return false;
-      if (!ReadPod(in, type) || type > 2) return false;
+      if (!ReadPod(in, type) || type > 3) return false;
       light.type = static_cast<LightType>(type);
       if (!ReadPod(in, light.position.x) || !ReadPod(in, light.position.y) || !ReadPod(in, light.position.z))
         return false;
@@ -887,6 +889,7 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
         return false;
       if (!ReadPod(in, light.color.x) || !ReadPod(in, light.color.y) || !ReadPod(in, light.color.z)) return false;
       if (!ReadPod(in, light.intensity) || !ReadPod(in, light.range) || !ReadPod(in, light.spotAngle)) return false;
+      if (!ReadPod(in, light.areaSizeX) || !ReadPod(in, light.areaSizeY)) return false;
       if (!ReadPod(in, lightVisible)) return false;
       light.visible = lightVisible != 0;
       lights.push_back(std::move(light));

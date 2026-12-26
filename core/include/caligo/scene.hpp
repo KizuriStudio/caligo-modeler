@@ -205,7 +205,7 @@ struct Camera {
   Mat4 Proj(float aspect) const;
 };
 
-enum class LightType : int { Point = 0, Sun = 1, Spot = 2 };
+enum class LightType : int { Point = 0, Sun = 1, Spot = 2, Area = 3 };
 
 struct Light {
   std::string name;
@@ -216,6 +216,8 @@ struct Light {
   float intensity = 1.0f;
   float range = 8.0f;
   float spotAngle = 35.0f;  // Half angle in degrees for spot lights.
+  float areaSizeX = 1.0f;   // Largura da luz de área (retângulo).
+  float areaSizeY = 1.0f;   // Altura da luz de área.
   bool visible = true;
 };
 

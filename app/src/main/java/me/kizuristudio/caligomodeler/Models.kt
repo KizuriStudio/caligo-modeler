@@ -232,6 +232,8 @@ data class LightUi(
     val intensity: Float = 1f,
     val range: Float = 6f,
     val spot: Float = 30f,
+    val areaSizeX: Float = 1f,
+    val areaSizeY: Float = 1f,
     val visible: Boolean = true
 )
 
@@ -609,6 +611,8 @@ fun parseSceneJson(json: String): SceneUi {
                         intensity = l.optDouble("intensity", 1.0).toFloat(),
                         range = l.optDouble("range", 6.0).toFloat(),
                         spot = l.optDouble("spot", 30.0).toFloat(),
+                        areaSizeX = l.optDouble("areaSizeX", 1.0).toFloat(),
+                        areaSizeY = l.optDouble("areaSizeY", 1.0).toFloat(),
                         visible = l.optBoolean("visible", true)
                     )
                 )

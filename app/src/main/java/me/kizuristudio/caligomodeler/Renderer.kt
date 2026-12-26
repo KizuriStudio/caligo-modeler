@@ -315,6 +315,25 @@ void main() {
         }
       }
       color += shade(n, v, l, uLightColor[i], rough, metal, base) * att;
+      if (uLightType[i] == 3) {
+        // Luz de area: aproxima a iluminacao usando o ponto mais proximo do
+        // retangulo de area, suavizando a transicao nas bordas.
+        vec3 areaRight = normalize(cross(uLightDir[i], vec3(0.0, 1.0, 0.0)));
+        if (length(areaRight) < 0.0001) areaRight = vec3(1.0, 0.0, 0.0);
+        vec3 areaUp = normalize(cross(areaRight, uLightDir[i]));
+        float halfX = uLightParams[i].y * 0.5;
+        float halfY = uLightParams[i].z * 0.5;
+        vec3 toLightCenter = uLightPos[i] - vPos;
+        float centerDist = dot(toLightCenter, -uLightDir[i]);
+        vec3 centerPoint = uLightPos[i] + uLightDir[i] * centerDist;
+        vec3 offset = centerPoint - vPos;
+        float localX = clamp(dot(offset, areaRight), -halfX, halfX);
+        float localY = clamp(dot(offset, areaUp), -halfY, halfY);
+        vec3 nearestPoint = centerPoint + areaRight * localX + areaUp * localY;
+        vec3 areaL = normalize(nearestPoint - vPos);
+        float areaAtt = pow(clamp(1.0 - length(nearestPoint - centerPoint) / max(length(uLightPos[i] - vPos), 0.001), 0.0, 1.0), 2.0);
+        color += shade(n, v, areaL, uLightColor[i], rough, metal, base) * att * areaAtt * 0.5;
+      }
     }
     vec3 ambient = vec3(0.08) * base * ao;
     color += ambient;
@@ -825,7 +844,11 @@ void main() {
             GLES30.glUniform3f(uLightPos[count], light.pos[0], light.pos[1], light.pos[2])
             GLES30.glUniform3f(uLightDir[count], nx, ny, nz)
             GLES30.glUniform3f(uLightColor[count], rgb[0] * light.intensity, rgb[1] * light.intensity, rgb[2] * light.intensity)
-            GLES30.glUniform3f(uLightParams[count], light.range.coerceAtLeast(0.05f), cosOuter, cosInner)
+            if (light.type == 3) {
+                GLES30.glUniform3f(uLightParams[count], light.range.coerceAtLeast(0.05f), light.areaSizeX, light.areaSizeY)
+            } else {
+                GLES30.glUniform3f(uLightParams[count], light.range.coerceAtLeast(0.05f), cosOuter, cosInner)
+            }
             count++
         }
         GLES30.glUniform1i(uLightCount, count)
