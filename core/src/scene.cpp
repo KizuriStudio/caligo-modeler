@@ -1266,6 +1266,22 @@ int Document::AddPrimitive(int type) {
       mesh = MakeIcosphere(0.5f, 1);
       baseName = "Icossfera";
       break;
+    case PrimitiveType::BezierCurve: {
+      baseName = "Curva B\u00e9zier";
+      Object object;
+      object.name = UniqueName(state.objects, baseName);
+      object.isCurve = true;
+      object.curve.points.push_back(CurvePoint{{-1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, true});
+      object.curve.points.push_back(CurvePoint{{0.0f, 0.0f, 0.0f}, {-0.5f, 0.0f, 0.0f}, {0.5f, 0.0f, 0.0f}, true});
+      object.curve.points.push_back(CurvePoint{{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {2.0f, 0.0f, 0.0f}, true});
+      object.position = {0.0f, 0.0f, 0.0f};
+      const DocumentState before = state;
+      state.objects.push_back(std::move(object));
+      state.active = static_cast<int>(state.objects.size()) - 1;
+      state.sel.Resize(state.objects.back().mesh);
+      PushUndo(before, "Adicionar " + state.objects.back().name);
+      return state.active;
+    }
   }
   const DocumentState before = state;
   Object object;

@@ -1594,6 +1594,10 @@ Mesh CatmullClarkCreased(const Mesh& mesh, int levels, bool keepCorners) {
 }
 
 Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int depth, bool render) {
+  if (object.isCurve) {
+    const int resolution = render ? object.curve.renderResolution : object.curve.viewportResolution;
+    return EvaluateCurve(object.curve, resolution);
+  }
   Mesh mesh = object.mesh;
   auto toSelfLocal = [&](const Object& other, Mesh operand) {
     const auto safeScale = [](const Vec3& sc) {

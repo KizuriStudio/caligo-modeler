@@ -18,6 +18,7 @@ add_library(caligo_core STATIC
   src/material.cpp
   src/paint.cpp
   src/io.cpp
+  src/curve.cpp
 )
 target_include_directories(caligo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(caligo_core PRIVATE -Wall -Wextra -Wpedantic)

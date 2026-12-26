@@ -149,6 +149,22 @@ struct Collection {
   bool visible = true;
 };
 
+// Um ponto de controle de curva B�zier com al�as (handles) para interpola��o.
+struct CurvePoint {
+  Vec3 position{0.0f, 0.0f, 0.0f};
+  Vec3 handleLeft{0.0f, 0.0f, 0.0f};
+  Vec3 handleRight{0.0f, 0.0f, 0.0f};
+  bool handleFree = false;  // true permite al�as independentes, false mant�m simetria.
+};
+
+// Uma curva B�zier composta por segmentos c�bicos entre pontos de controle.
+struct Curve {
+  std::vector<CurvePoint> points;
+  bool closed = false;
+  int renderResolution = 12;  // v�rtices por segmento para renderiza��o.
+  int viewportResolution = 6;  // v�rtices por segmento no viewport.
+};
+
 struct Object {
   std::string name;
   Mesh mesh;
@@ -165,6 +181,10 @@ struct Object {
   int shading = 1;
   int parent = -1;
   int collection = 0;
+  // Se verdadeiro, este objeto � uma curva B�zier e curve cont�m os dados.
+  // Quando false, mesh cont�m a malha poligonal.
+  bool isCurve = false;
+  Curve curve;
   std::vector<Modifier> modifiers;
 
   bool HasEnabledModifiers() const {
@@ -257,8 +277,9 @@ struct TransformSession {
   DocumentState base;
 };
 
-enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8 };
+enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8, BezierCurve = 9 };
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
+
 std::vector<Light> DefaultLights();
 
 // Evaluates the modifier stack. render selects Subdivision render levels for
@@ -272,6 +293,10 @@ Mesh BooleanMesh(const Mesh& a, const Mesh& b, int operation);
 Mesh BooleanMeshTol(const Mesh& a, const Mesh& b, int operation, float tolerance);
 // Exact boolean solver using rational arithmetic on homogeneous coordinates.
 Mesh BooleanMeshExact(const Mesh& a, const Mesh& b, int operation, float tolerance);
+
+// Avalia uma curva B�zier e gera uma malha de linhas (linhas de aresta)
+// para renderiza��o no viewport. resolution � v�rtices por segmento.
+Mesh EvaluateCurve(const Curve& curve, int resolution);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
 // Same as CatmullClark, but edge crease attributes sharpen the surface and
