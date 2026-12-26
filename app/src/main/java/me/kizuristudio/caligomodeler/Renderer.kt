@@ -316,11 +316,8 @@ void main() {
       }
       color += shade(n, v, l, uLightColor[i], rough, metal, base) * att;
     }
-    float hemi = n.y * 0.5 + 0.5;
-    vec3 ambient = mix(vec3(0.07), vec3(0.12), hemi) * base * ao;
-    color += ambient * mix(1.0, 0.62, metal);
-    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-    color += rim * vec3(0.07) * (uViewMode == 2 ? 1.35 : 1.0);
+    vec3 ambient = vec3(0.08) * base * ao;
+    color += ambient;
   }
   color += vEmissive;
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
