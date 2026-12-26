@@ -20,7 +20,7 @@ import kotlin.math.sin
 enum class KIconKind {
     Undo, Redo, Frame, Target, Layers, Sliders, Folder, Close, Check, Plus, Minus,
     Trash, Copy, Eye, EyeOff, Chevron, Select, Move, Rotate, Scale, Marquee, Loop,
-    Cube, Sphere, Cylinder, Cone, Torus, Plane, Pencil, Info, File,
+    Cube, Sphere, Cylinder, Cone, Torus, Plane, Pencil, Brush, Info, File,
     ZoomIn, ZoomOut, Perspective, Ortho, ArrowUp, ArrowDown
 }
 
@@ -282,6 +282,11 @@ private fun DrawScope.drawKIcon(kind: KIconKind, tint: Color, stroke: Float) {
         KIconKind.Pencil -> {
             poly(4f, 20f, 5.5f, 15f, 16f, 4.5f, 19.5f, 8f, 9f, 18.5f, close = true)
             line(13.5f, 7f, 17f, 10.5f)
+        }
+        KIconKind.Brush -> {
+            line(20.5f, 4f, 11.5f, 13f)
+            line(18.5f, 3.5f, 21f, 6f)
+            poly(11.5f, 13f, 8f, 15f, 8.5f, 18f, 5.5f, 20.5f, 3.5f, 20.5f, 4f, 17.5f, 6.5f, 14.5f, 8.5f, 15.5f, close = true)
         }
         KIconKind.Info -> {
             circle(12f, 12f, 8.5f)

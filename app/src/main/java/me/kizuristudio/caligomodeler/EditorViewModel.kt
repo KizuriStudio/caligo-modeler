@@ -145,6 +145,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         private set
     var uvSelectMode by mutableIntStateOf(0)
         private set
+    var paintMode by mutableStateOf(false)
+        private set
+    var paintDomain by mutableIntStateOf(0)
+        private set
+    var paintTool by mutableIntStateOf(PAINT_BRUSH)
+        private set
+    var paintRadiusDp by mutableFloatStateOf(28f)
+        private set
+    var paintStrength by mutableFloatStateOf(0.8f)
+        private set
+    var paintHardness by mutableFloatStateOf(0.5f)
+        private set
+    var paintMask by mutableStateOf(false)
+        private set
+    var paintColorHex by mutableStateOf("#FF8C1A")
+        private set
+    var paintSourceImage by mutableIntStateOf(-1)
+        private set
+    var paintProjectScale by mutableFloatStateOf(1f)
+        private set
 
     private var geometryVersion = 0
     private var overlayVersion = 0
@@ -180,6 +200,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingSculptDirty = false
     private var pendingSculptX = 0f
     private var pendingSculptY = 0f
+    private var paintStroke = false
+    private var paintFrameScheduled = false
+    private var pendingPaintDirty = false
+    private var pendingPaintX = 0f
+    private var pendingPaintY = 0f
     private var memoryBudget = 0L
     private var savedRevision = 0
     private val autosaveHandler = Handler(Looper.getMainLooper())
@@ -378,6 +403,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             sculptMode = parsed.sculpt
             if (!parsed.sculpt) sculptStroke = false
         }
+        if (parsed.paintMode != paintMode) {
+            paintMode = parsed.paintMode
+            if (!parsed.paintMode) paintStroke = false
+        }
+        paintDomain = parsed.paintDomain
         multiresLevel = parsed.multiresLevel
         multiresLevels = parsed.multiresLevels
         revision = scene.revision
@@ -721,7 +751,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setMode(mode: Int) {
-        if (scene.mode == mode && !sculptMode) return
+        if (scene.mode == mode && !sculptMode && !paintMode) return
+        if (paintMode) {
+            endPaint(true)
+            NativeBridge.setPaintMode(handle, false)
+            paintMode = false
+        }
         if (sculptMode) {
             endSculpt(true)
             NativeBridge.setSculptMode(handle, false)
@@ -742,6 +777,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun changeSculptMode(on: Boolean) {
         if (sculptMode == on) return
         if (!on) endSculpt(true)
+        if (on && paintMode) {
+            endPaint(true)
+            NativeBridge.setPaintMode(handle, false)
+            paintMode = false
+        }
         NativeBridge.setSculptMode(handle, on)
         sculptMode = on
         sculptStroke = false
@@ -993,6 +1033,266 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun dismissSculptConfirm() {
         pendingSculptConfirm = 0
+    }
+
+    // ---- Painting ----------------------------------------------------------
+
+    fun changePaintMode(on: Boolean) {
+        if (paintMode == on) return
+        if (!on) endPaint(true)
+        if (on && sculptMode) {
+            if (sculptStroke) endSculpt(true)
+            NativeBridge.setSculptMode(handle, false)
+            sculptMode = false
+        }
+        NativeBridge.setPaintMode(handle, on)
+        paintMode = on
+        paintStroke = false
+        if (on) {
+            tool = TOOL_SELECT
+            marqueeArmed = false
+            loopArmed = false
+            bisectArmed = false
+            cursorPickArmed = false
+            if (knifeArmed) NativeBridge.knifeCancel(handle)
+            knifeArmed = false
+        }
+        refresh()
+        publish()
+        showMessage(if (on) "Pintura: arraste na malha e use o painel Pintura" else "Modo Pintura desligado")
+    }
+
+    fun togglePaintMode() {
+        changePaintMode(!paintMode)
+    }
+
+    fun choosePaintTool(value: Int) {
+        paintTool = value.coerceIn(0, PAINT_TOOL_NAMES.size - 1)
+        if (paintTool == PAINT_FILTER || paintTool == PAINT_EYEDROPPER) {
+            paintMask = false
+        }
+    }
+
+    fun choosePaintDomain(domain: Int) {
+        paintDomain = domain.coerceIn(0, 2)
+        if (paintMode) NativeBridge.setPaintDomain(handle, paintDomain)
+        refresh()
+    }
+
+    fun changePaintRadiusDp(value: Float) {
+        paintRadiusDp = value.coerceIn(4f, 180f)
+    }
+
+    fun changePaintStrength(value: Float) {
+        paintStrength = value.coerceIn(0.02f, 1f)
+    }
+
+    fun changePaintHardness(value: Float) {
+        paintHardness = value.coerceIn(0f, 0.98f)
+    }
+
+    fun changePaintMask(value: Boolean) {
+        paintMask = value && paintTool != PAINT_EYEDROPPER && paintTool != PAINT_FILTER
+    }
+
+    fun setPaintColor(colorHex: String) {
+        paintColorHex = colorHex
+    }
+
+    fun choosePaintSourceImage(index: Int) {
+        paintSourceImage = index
+    }
+
+    fun changePaintProjectScale(value: Float) {
+        paintProjectScale = value.coerceIn(0.1f, 16f)
+    }
+
+    fun paintAddLayer() {
+        val index = NativeBridge.paintAddLayer(handle, "", 512)
+        if (index >= 0) {
+            refresh()
+            showMessage("Camada de pintura adicionada")
+        } else {
+            showMessage("Selecione um objeto com material para pintar")
+        }
+    }
+
+    fun paintRemoveLayer(index: Int) {
+        if (NativeBridge.paintRemoveLayer(handle, index)) refresh()
+    }
+
+    fun paintSelectLayer(index: Int) {
+        if (NativeBridge.paintSelectLayer(handle, index)) {
+            refreshSceneOnly()
+        }
+    }
+
+    fun paintUpdateLayer(
+        index: Int, opacity: Float, blend: Int, visible: Boolean, maskInvert: Boolean, maskStrength: Float
+    ) {
+        if (NativeBridge.paintUpdateLayer(
+                handle, index, opacity.coerceIn(0f, 1f), blend.coerceIn(0, 7),
+                visible, maskInvert, maskStrength.coerceIn(0f, 1f)
+            )
+        ) {
+            refresh()
+        }
+    }
+
+    fun paintRenameLayer(index: Int, name: String) {
+        if (NativeBridge.paintRenameLayer(handle, index, name.trim())) {
+            refresh()
+            showMessage("Camada renomeada")
+        } else {
+            showMessage("Nome inválido")
+        }
+    }
+
+    fun paintMoveLayer(index: Int, delta: Int) {
+        if (NativeBridge.paintMoveLayer(handle, index, delta)) refresh()
+    }
+
+    fun paintToggleLayerMask(index: Int, enabled: Boolean) {
+        if (NativeBridge.paintSetLayerMask(handle, index, enabled)) refresh()
+    }
+
+    fun paintFillVertex(selectedOnly: Boolean) {
+        val rgb = hexToRgb(paintColorHex)
+        if (NativeBridge.paintVertexFill(handle, rgb[0], rgb[1], rgb[2], 1f, selectedOnly)) {
+            refresh()
+            showMessage(if (selectedOnly) "Faces selecionadas preenchidas" else "Vértices preenchidos")
+        } else {
+            showMessage(if (selectedOnly) "Selecione faces ou vértices" else "Nada para preencher")
+        }
+    }
+
+    fun paintFilterLayer() {
+        val rgb = hexToRgb(paintColorHex)
+        if (NativeBridge.paintFilter(handle, rgb[0], rgb[1], rgb[2], 1f, paintStrength, paintMask)) {
+            refresh()
+            showMessage(if (paintMask) "Máscara filtrada" else "Filtro aplicado à camada ativa")
+        } else {
+            showMessage("Crie uma camada de pintura antes de filtrar")
+        }
+    }
+
+    fun bakePaintTexture(kind: Int, size: Int) {
+        val index = NativeBridge.bakeTexture(handle, kind, size.coerceIn(64, 2048), "", 24)
+        if (index >= 0) {
+            refresh()
+            val name = scene.images.getOrNull(index)?.name ?: "Textura"
+            showMessage("Textura assada: $name")
+        } else {
+            val error = try { NativeBridge.getLastError(handle) } catch (e: Throwable) { "" }
+            showMessage(error.ifEmpty { "Não foi possível assar a textura" })
+        }
+    }
+
+    private fun rawSourceImage(): Int {
+        val preferred = scene.images.getOrNull(paintSourceImage)
+        if (preferred != null && preferred.mime == "image/x-caligo-rgba") return paintSourceImage
+        return scene.images.firstOrNull { it.mime == "image/x-caligo-rgba" }?.index ?: -1
+    }
+
+    private fun refreshImageState() {
+        imageVersion = try {
+            NativeBridge.getImageSignature(handle)
+        } catch (e: Throwable) {
+            0L
+        }
+        imageCount = try {
+            NativeBridge.getImageCount(handle)
+        } catch (e: Throwable) {
+            0
+        }
+    }
+
+    private fun previewPaintFrame() {
+        if (!paintMode || !paintStroke) return
+        if (paintDomain == 0) {
+            NativeBridge.paintPreview(handle)
+            refreshImageState()
+            publish()
+        } else {
+            rebuildGeometry()
+            publish()
+        }
+    }
+
+    fun beginPaint(x: Float, y: Float): Boolean {
+        if (!paintMode || scene.active < 0) return false
+        val rgb = hexToRgb(paintColorHex)
+        val radiusPx = paintRadiusDp * density
+        if (paintTool == PAINT_EYEDROPPER) {
+            val out = FloatArray(4)
+            if (NativeBridge.paintPickColor(handle, x, y, out)) {
+                paintColorHex = rgbToHex(out[0], out[1], out[2])
+                addRecentColor(paintColorHex)
+                showMessage("Cor capturada")
+            }
+            return false
+        }
+        if (paintTool == PAINT_FILTER) {
+            paintFilterLayer()
+            return false
+        }
+        val ok = if (paintTool == PAINT_PROJECT) {
+            val source = rawSourceImage()
+            if (source < 0) {
+                showMessage("Adicione uma textura procedural ou camada para projetar")
+                return false
+            }
+            NativeBridge.paintBeginProject(
+                handle, x, y, source, radiusPx, paintStrength, paintProjectScale, 0f, 0f, 0f, paintMask
+            )
+        } else {
+            NativeBridge.paintBegin(
+                handle, x, y, rgb[0], rgb[1], rgb[2], 1f, radiusPx, paintStrength, paintHardness, paintTool, paintMask
+            )
+        }
+        paintStroke = ok
+        pendingPaintDirty = false
+        if (ok) {
+            previewPaintFrame()
+        } else {
+            val error = try { NativeBridge.getLastError(handle) } catch (e: Throwable) { "" }
+            if (error.isNotEmpty()) showMessage(error)
+        }
+        return ok
+    }
+
+    fun paintDrag(x: Float, y: Float): Boolean {
+        if (!paintMode || !paintStroke) return false
+        pendingPaintX = x
+        pendingPaintY = y
+        pendingPaintDirty = true
+        if (!paintFrameScheduled) {
+            paintFrameScheduled = true
+            Choreographer.getInstance().postFrameCallback {
+                paintFrameScheduled = false
+                if (pendingPaintDirty && paintStroke) processPaintDrag()
+            }
+        }
+        return true
+    }
+
+    private fun processPaintDrag() {
+        if (!paintMode || !paintStroke) return
+        pendingPaintDirty = false
+        if (!NativeBridge.paintStroke(handle, pendingPaintX, pendingPaintY)) return
+        previewPaintFrame()
+    }
+
+    fun endPaint(commit: Boolean) {
+        if (!paintStroke) {
+            if (paintMode) publish()
+            return
+        }
+        if (pendingPaintDirty) processPaintDrag()
+        paintStroke = false
+        pendingPaintDirty = false
+        NativeBridge.paintEnd(handle, commit)
+        refresh()
     }
 
     // ---- Phase 1: materials, collections, attributes -----------------------
@@ -1835,7 +2135,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleKnife() {
-        if (sculptMode) return
+        if (sculptMode || paintMode) return
         if (!knifeArmed) {
             tool = TOOL_SELECT
             disarmPrecisionModes(5)
@@ -1850,7 +2150,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun knifeTap(x: Float, y: Float) {
-        if (!knifeArmed || sculptMode) return
+        if (!knifeArmed || sculptMode || paintMode) return
         if (scene.knifeActive) NativeBridge.knifeAddPoint(handle, x, y)
         else NativeBridge.knifeBegin(handle, x, y)
         refreshSceneOnly()
@@ -1885,7 +2185,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleCursorPick() {
-        if (sculptMode) return
+        if (sculptMode || paintMode) return
         if (!cursorPickArmed) {
             tool = TOOL_SELECT
             disarmPrecisionModes(4)
@@ -2175,7 +2475,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (!isTransforming) return
         NativeBridge.dragTransform(handle, dx, dy)
         liveTransform = formatLiveTransform(dragKind, dragAxis, NativeBridge.getTransformValue(handle))
-        if (scene.mode == MODE_OBJECT && !sculptMode) {
+        if (scene.mode == MODE_OBJECT && !sculptMode && !paintMode) {
             // Object transforms live in the per-object model matrix, so the surface
             // buffer stays untouched while dragging. Rebuild only the cheap overlays.
             val activeFaces = scene.objects.getOrNull(scene.active)?.faces ?: 0
@@ -2202,7 +2502,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         isTransforming = false
         activeDragAxis = -1
         liveTransform = null
-        if (scene.mode == MODE_OBJECT && !sculptMode) {
+        if (scene.mode == MODE_OBJECT && !sculptMode && !paintMode) {
             refreshSceneOnly()
             rebuildOverlays()
             rebuildView()
@@ -2672,7 +2972,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectObject(index: Int) {
         NativeBridge.selectObject(handle, index)
-        if (scene.mode == MODE_OBJECT && !sculptMode) {
+        if (scene.mode == MODE_OBJECT && !sculptMode && !paintMode) {
             refreshSceneOnly()
             rebuildOverlays()
             rebuildView()

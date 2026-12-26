@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "caligo/material.hpp"
+#include "caligo/paint.hpp"
 #include "caligo/scene.hpp"
 #include "caligo/uv.hpp"
 
@@ -1921,6 +1922,28 @@ void WriteLegacyProject(const std::string& path, uint32_t version) {
     TestWritePod(out, static_cast<uint32_t>(0));  // edge attributes
     TestWritePod(out, static_cast<uint32_t>(0));  // vertex groups
   }
+  if (version >= 7) {
+    for (int i = 0; i < 3; ++i) TestWritePod(out, f);  // emissive
+    TestWritePod(out, 0.0f);                            // emission strength
+    TestWritePod(out, 1.0f);                            // opacity
+    for (int i = 0; i < 4; ++i) TestWritePod(out, static_cast<int32_t>(-1));  // images
+    TestWritePod(out, 1.0f);                            // normal strength
+    TestWritePod(out, 1.0f);                            // occlusion strength
+    TestWritePod(out, static_cast<int32_t>(0));         // map mode
+    TestWritePod(out, 1.0f); TestWritePod(out, 1.0f);   // scale
+    TestWritePod(out, 0.0f); TestWritePod(out, 0.0f);   // offset
+    TestWritePod(out, 0.0f);                            // rotation
+    const uint8_t useNodes = 0;
+    TestWritePod(out, useNodes);
+    TestWritePod(out, static_cast<uint32_t>(0));  // nodes
+    TestWritePod(out, static_cast<uint32_t>(0));  // links
+  }
+  if (version >= 8) {
+    TestWritePod(out, static_cast<int32_t>(-1));  // active paint layer
+    TestWritePod(out, 0.8f); TestWritePod(out, 0.7f); TestWritePod(out, 0.6f);  // base color
+    TestWritePod(out, static_cast<int32_t>(-1));  // base image
+    TestWritePod(out, static_cast<uint32_t>(0));  // paint layers
+  }
   const uint32_t active = 0;
   const uint32_t mode = 0;
   TestWritePod(out, active);
@@ -2541,7 +2564,7 @@ void TestPhase1Foundation() {
   }
 
   // Legacy v1, v2 and v3 files still load with safe defaults.
-  for (uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u}) {
+  for (uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
     const std::string path = "/tmp/caligo_modeler_legacy_v" + std::to_string(version) + ".caligo";
     WriteLegacyProject(path, version);
     Document legacy;
@@ -4401,6 +4424,464 @@ void TestPhase6Materials() {
   }
 }
 
+void TestPhase6PaintAndBake() {
+  auto rawHeader = [](const ImageAsset& img, int* w, int* h, const uint8_t** px) -> bool {
+    if (img.mime != "image/x-caligo-rgba" || img.bytes.size() < 8) return false;
+    const uint8_t* b = img.bytes.data();
+    *w = static_cast<int>(b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24));
+    *h = static_cast<int>(b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24));
+    if (*w <= 0 || *h <= 0) return false;
+    if (img.bytes.size() != 8u + static_cast<size_t>(*w) * static_cast<size_t>(*h) * 4u) return false;
+    *px = b + 8;
+    return true;
+  };
+  auto findVisibleFace = [](Document& doc, float* sx, float* sy) -> bool {
+    if (doc.state.objects.empty()) return false;
+    const Object& obj = doc.state.objects[0];
+    const Mesh& mesh = obj.mesh;
+    const Mat4 world = ObjectWorldMatrix(obj, doc.state.objects);
+    for (int f = 0; f < mesh.FaceCount(); ++f) {
+      const Vec3 c = FaceCentroid(mesh, f);
+      const Vec4 wp = Mat4MulVec4(world, {c.x, c.y, c.z, 1.0f});
+      const Vec3 n = Normalize(QuatRotate(obj.rotation, FaceNormal(mesh, f)));
+      const Vec3 toEye = Normalize(doc.camera.Eye() - Vec3{wp.x, wp.y, wp.z});
+      if (Dot(n, toEye) > 0.25f) {
+        Project(doc, {wp.x, wp.y, wp.z}, sx, sy);
+        return true;
+      }
+    }
+    return false;
+  };
+  auto setupBox = [](Document& doc, bool withUV) {
+    doc.state.objects.clear();
+    doc.state.active = -1;
+    doc.AddPrimitive(0);
+    doc.state.objects[0].material.color = {0.8f, 0.2f, 0.1f};
+    doc.viewportWidth = 800.0f;
+    doc.viewportHeight = 600.0f;
+    doc.FrameAll();
+    if (withUV) doc.UVProject(0, 1.0f, 1);
+  };
+  // Texture layers: add, paint, eraser, fill, filter, mask, projection, pick, update, move, remove.
+  {
+    Document doc;
+    setupBox(doc, true);
+    doc.SetPaintMode(true);
+    Check(doc.paintMode, "paint: mode enabled");
+    const int layer = doc.PaintAddLayer("Base", 64);
+    Check(layer == 0, "paint: first layer added");
+    Object* obj = doc.ActiveObject();
+    Check(obj != nullptr && obj->material.paintLayers.size() == 1, "paint: layer stored on material");
+    Check(Near(obj->material.paintBaseColor.x, 0.8f) && Near(obj->material.paintBaseColor.y, 0.2f),
+          "paint: base color captured");
+    Check(obj->material.baseColorImage >= 0 && obj->material.baseColorImage < static_cast<int>(doc.state.images.size()),
+          "paint: simple material gets composed base image");
+    Check(doc.state.images[static_cast<size_t>(obj->material.baseColorImage)].name.find("_paint") != std::string::npos,
+          "paint: composed image uses paint suffix");
+    const int layerImage = obj->material.paintLayers[0].image;
+    int lw = 0, lh = 0;
+    const uint8_t* lpx = nullptr;
+    Check(rawHeader(doc.state.images[static_cast<size_t>(layerImage)], &lw, &lh, &lpx) && lw == 64 && lh == 64,
+          "paint: layer image is raw RGBA");
+
+    float sx = 0.0f, sy = 0.0f;
+    Check(findVisibleFace(doc, &sx, &sy), "paint: visible face found");
+    Check(doc.PaintBeginStroke(sx, sy, {1.0f, 0.0f, 0.0f, 1.0f}, 18.0f, 1.0f, 0.9f, 0, false),
+          "paint: brush stroke starts");
+    Check(doc.PaintEndStroke(true), "paint: brush stroke commits");
+    obj = doc.ActiveObject();
+    int alphaMax = 0;
+    int redCount = 0;
+    for (int i = 0; i < lw * lh; ++i) {
+      const uint8_t* p = lpx + i * 4;
+      alphaMax = std::max(alphaMax, static_cast<int>(p[3]));
+      if (p[3] > 200 && p[0] > 200 && p[1] < 40 && p[2] < 40) redCount++;
+    }
+    Check(alphaMax > 200 && redCount > 0, "paint: brush writes red pixels to layer");
+    Check(doc.PaintPickColor(sx, sy, nullptr), "paint: color pick hits surface");
+    Vec4 picked{0, 0, 0, 0};
+    Check(doc.PaintPickColor(sx, sy, &picked) && picked.x > 0.85f && picked.y < 0.2f, "paint: picked painted red");
+
+    // Eraser reduces alpha at the painted spot.
+    Check(doc.PaintBeginStroke(sx, sy, {1.0f, 1.0f, 1.0f, 1.0f}, 26.0f, 1.0f, 0.95f, 1, false),
+          "paint: eraser stroke starts");
+    Check(doc.PaintEndStroke(true), "paint: eraser commits");
+    obj = doc.ActiveObject();
+    lpx = doc.state.images[static_cast<size_t>(layerImage)].bytes.data() + 8;
+    int alphaAfterErase = 0;
+    for (int i = 0; i < lw * lh; ++i) alphaAfterErase = std::max(alphaAfterErase, static_cast<int>(lpx[i * 4 + 3]));
+    Check(alphaAfterErase < alphaMax, "paint: eraser lowers layer alpha");
+    Check(doc.Undo(), "paint: undo eraser");
+    obj = doc.ActiveObject();
+    lpx = doc.state.images[static_cast<size_t>(layerImage)].bytes.data() + 8;
+    int alphaRestored = 0;
+    for (int i = 0; i < lw * lh; ++i) alphaRestored = std::max(alphaRestored, static_cast<int>(lpx[i * 4 + 3]));
+    Check(alphaRestored == alphaMax, "paint: undo restores erased pixels");
+
+    // Flood fill layer.
+    const int fillLayer = doc.PaintAddLayer("Preenchimento", 64);
+    Check(fillLayer == 1, "paint: second layer added");
+    obj = doc.ActiveObject();
+    const int fillImage = obj->material.paintLayers[1].image;
+    Check(doc.PaintBeginStroke(sx, sy, {1.0f, 1.0f, 0.0f, 1.0f}, 10.0f, 1.0f, 0.5f, 3, false),
+          "paint: fill tool starts");
+    Check(doc.PaintEndStroke(true), "paint: fill tool commits");
+    obj = doc.ActiveObject();
+    const uint8_t* fpx = nullptr;
+    Check(rawHeader(doc.state.images[static_cast<size_t>(fillImage)], &lw, &lh, &fpx), "paint: fill image raw");
+    bool allYellow = true;
+    for (int i = 0; i < lw * lh; ++i) {
+      const uint8_t* p = fpx + i * 4;
+      if (p[0] < 250 || p[1] < 250 || p[2] > 5 || p[3] != 255) allYellow = false;
+    }
+    Check(allYellow, "paint: flood fill covers the layer");
+    Vec4 pickedYellow{0, 0, 0, 0};
+    Check(doc.PaintPickColor(sx, sy, &pickedYellow) && pickedYellow.x > 0.9f && pickedYellow.y > 0.9f &&
+              pickedYellow.z < 0.1f,
+          "paint: pick sees filled yellow layer");
+
+    // Color filter changes painted pixels.
+    Check(doc.PaintFilter({0.0f, 0.0f, 1.0f, 1.0f}, 1.0f, false), "paint: color filter applies");
+    obj = doc.ActiveObject();
+    fpx = doc.state.images[static_cast<size_t>(fillImage)].bytes.data() + 8;
+    bool allBlue = true;
+    for (int i = 0; i < lw * lh; ++i) {
+      const uint8_t* p = fpx + i * 4;
+      if (p[0] > 5 || p[1] > 5 || p[2] < 250 || p[3] != 255) allBlue = false;
+    }
+    Check(allBlue, "paint: filter recolors layer");
+
+    // Layer mask hides and inverted mask reveals.
+    Check(doc.PaintSetLayerMask(1, true), "paint: layer mask enabled");
+    obj = doc.ActiveObject();
+    Check(obj->material.paintLayers[1].maskImage >= 0, "paint: mask image created");
+    Check(doc.PaintFilter({0.0f, 0.0f, 0.0f, 1.0f}, 1.0f, true), "paint: mask filter paints black");
+    obj = doc.ActiveObject();
+    const int composed = obj->material.baseColorImage;
+    const int cw = 64;
+    const int ch = 64;
+    int compW = 0, compH = 0;
+    const uint8_t* compPx = nullptr;
+    Check(composed >= 0 && rawHeader(doc.state.images[static_cast<size_t>(composed)], &compW, &compH, &compPx) &&
+              compW == cw && compH == ch,
+          "paint: composed image readable");
+    bool baseVisible = false;
+    for (int i = 0; i < cw * ch; ++i) {
+      const uint8_t* p = compPx + i * 4;
+      if (p[0] > 190 && p[0] < 220 && p[1] > 35 && p[1] < 70 && p[2] < 50) baseVisible = true;
+    }
+    Check(baseVisible, "paint: black mask hides layer and reveals base color");
+    Check(doc.PaintUpdateLayer(1, 1.0f, 0, true, true, 1.0f), "paint: invert mask");
+    obj = doc.ActiveObject();
+    compPx = doc.state.images[static_cast<size_t>(obj->material.baseColorImage)].bytes.data() + 8;
+    bool blueVisible = false;
+    for (int i = 0; i < cw * ch; ++i) {
+      const uint8_t* p = compPx + i * 4;
+      if (p[2] > 240 && p[0] < 20) blueVisible = true;
+    }
+    Check(blueVisible, "paint: inverted mask reveals layer again");
+    Check(doc.PaintUpdateLayer(1, 0.5f, 1, true, false, 0.5f), "paint: layer opacity blend mask props update");
+    obj = doc.ActiveObject();
+    Check(Near(obj->material.paintLayers[1].opacity, 0.5f) && obj->material.paintLayers[1].blend == 1 &&
+              !obj->material.paintLayers[1].maskInvert && Near(obj->material.paintLayers[1].maskStrength, 0.5f),
+          "paint: layer properties stored");
+    Check(doc.PaintRenameLayer(1, "Azul"), "paint: rename layer");
+    Check(doc.PaintMoveLayer(1, -1), "paint: move layer down");
+    obj = doc.ActiveObject();
+    Check(obj->material.paintLayers[0].name == "Azul" && obj->material.activePaintLayer == 0,
+          "paint: move reorders layers");
+    Check(doc.PaintRemoveLayer(0), "paint: remove layer");
+    obj = doc.ActiveObject();
+    Check(obj->material.paintLayers.size() == 1, "paint: layer removed");
+    Check(doc.PaintRemoveLayer(0), "paint: remove last layer");
+    obj = doc.ActiveObject();
+    Check(obj->material.paintLayers.empty() && Near(obj->material.color.x, 0.8f) && Near(obj->material.color.y, 0.2f) &&
+              obj->material.baseColorImage == -1,
+          "paint: removing all layers restores base material");
+    Check(doc.Undo(), "paint: undo remove last layer");
+    obj = doc.ActiveObject();
+    Check(obj->material.paintLayers.size() == 1, "paint: undo restores layer");
+
+    // Projection paint samples a source image.
+    const int source = doc.AddProceduralTexture(0, 32, 32, 5, 4.0f, {1.0f, 0.5f, 0.2f}, {0.1f, 0.2f, 0.8f});
+    const int projLayer = doc.PaintAddLayer("Projecao", 64);
+    obj = doc.ActiveObject();
+    const int projImage = obj->material.paintLayers[static_cast<size_t>(projLayer)].image;
+    Check(source >= 0 && doc.PaintBeginProjectStroke(sx, sy, source, 20.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, false),
+          "paint: projection stroke starts");
+    Check(doc.PaintEndStroke(true), "paint: projection stroke commits");
+    obj = doc.ActiveObject();
+    const uint8_t* ppx = nullptr;
+    Check(rawHeader(doc.state.images[static_cast<size_t>(projImage)], &lw, &lh, &ppx), "paint: projection layer raw");
+    bool projected = false;
+    for (int i = 0; i < lw * lh; ++i) {
+      if (ppx[i * 4 + 3] > 100) projected = true;
+    }
+    Check(projected, "paint: projection writes sampled pixels");
+  }
+  // Vertex paint domains, fill and selection.
+  {
+    Document doc;
+    setupBox(doc, false);
+doc.SetPaintMode(true);
+    doc.SetPaintDomain(1);
+    float sx = 0.0f, sy = 0.0f;
+Check(findVisibleFace(doc, &sx, &sy), "paint: vertex paint visible face");
+Check(doc.PaintBeginStroke(sx, sy, {0.0f, 1.0f, 0.0f, 1.0f}, 320.0f, 1.0f, 0.5f, 0, false),
+          "paint: corner vertex stroke starts");
+Check(doc.PaintEndStroke(true), "paint: corner vertex stroke commits");
+    Object* obj = doc.ActiveObject();
+    Check(obj->mesh.cornerColor.size() == obj->mesh.CornerCount(), "paint: corner colors allocated");
+    bool hasGreen = false;
+    for (const Vec4& c : obj->mesh.cornerColor) {
+      if (c.y > c.x + 0.1f) hasGreen = true;
+    }
+    Check(hasGreen, "paint: vertex stroke writes green corners");
+Check(doc.PaintVertexFill({0.0f, 0.0f, 1.0f, 1.0f}, false), "paint: vertex fill all");
+    obj = doc.ActiveObject();
+    bool allBlue = true;
+    for (const Vec4& c : obj->mesh.cornerColor) {
+      if (!Near(c.x, 0.0f) || !Near(c.y, 0.0f) || !Near(c.z, 1.0f)) allBlue = false;
+    }
+    Check(allBlue, "paint: vertex fill colors all corners");
+    doc.state.mode = SelectionMode::Face;
+    doc.state.sel.Resize(obj->mesh);
+    doc.state.sel.faces[0] = 1;
+Check(doc.PaintVertexFill({1.0f, 0.0f, 0.0f, 1.0f}, true), "paint: vertex fill selected faces");
+    obj = doc.ActiveObject();
+    const size_t base0 = CornerOffset(obj->mesh, 0);
+    bool selectedRed = true;
+    for (size_t i = 0; i < obj->mesh.faces[0].v.size(); ++i) {
+      const Vec4& c = obj->mesh.cornerColor[base0 + i];
+      if (!Near(c.x, 1.0f) || !Near(c.z, 0.0f)) selectedRed = false;
+    }
+    bool othersBlue = true;
+    for (int f = 1; f < obj->mesh.FaceCount(); ++f) {
+      const size_t base = CornerOffset(obj->mesh, f);
+      for (size_t i = 0; i < obj->mesh.faces[static_cast<size_t>(f)].v.size(); ++i) {
+        const Vec4& c = obj->mesh.cornerColor[base + i];
+        if (!Near(c.z, 1.0f)) othersBlue = false;
+      }
+    }
+    Check(selectedRed && othersBlue, "paint: selected fill keeps other faces");
+
+    // Shared vertex domain keeps all corners of a vertex equal.
+Document shared;
+    setupBox(shared, false);
+    shared.SetPaintMode(true);
+    shared.SetPaintDomain(2);
+    float sx2 = 0.0f, sy2 = 0.0f;
+    Check(findVisibleFace(shared, &sx2, &sy2), "paint: shared domain visible face");
+Check(shared.PaintBeginStroke(sx2, sy2, {1.0f, 0.0f, 0.0f, 1.0f}, 320.0f, 1.0f, 0.5f, 0, false),
+          "paint: shared vertex stroke starts");
+Check(shared.PaintEndStroke(true), "paint: shared vertex stroke commits");
+    Object* sobj = shared.ActiveObject();
+    std::vector<std::vector<Vec4>> byVertex(sobj->mesh.positions.size());
+    for (int f = 0; f < sobj->mesh.FaceCount(); ++f) {
+      const size_t base = CornerOffset(sobj->mesh, f);
+      const Face& face = sobj->mesh.faces[static_cast<size_t>(f)];
+      for (size_t i = 0; i < face.v.size(); ++i) {
+        byVertex[static_cast<size_t>(face.v[i])].push_back(sobj->mesh.cornerColor[base + i]);
+      }
+    }
+    bool synced = true;
+    bool anyRed = false;
+    for (const auto& list : byVertex) {
+      if (list.size() < 2) continue;
+      for (size_t i = 1; i < list.size(); ++i) {
+        if (!Near(list[0].x, list[i].x) || !Near(list[0].y, list[i].y) || !Near(list[0].z, list[i].z)) {
+          synced = false;
+        }
+      }
+      if (list[0].x > 0.5f) anyRed = true;
+    }
+    Check(synced && anyRed, "paint: shared vertex domain syncs corners");
+  }
+  // Mode exclusivity and scene JSON.
+  {
+    Document doc;
+    setupBox(doc, true);
+    doc.SetPaintMode(true);
+    Check(doc.SceneJson().find("\"paintMode\":true") != std::string::npos, "paint: scene json paint mode");
+    doc.SetSculptMode(true);
+    Check(!doc.paintMode && doc.sculptMode, "paint: sculpt mode turns paint off");
+    doc.SetPaintMode(true);
+    Check(doc.paintMode && !doc.sculptMode, "paint: paint mode turns sculpt off");
+    doc.PaintAddLayer("Camada", 32);
+    const std::string json = doc.SceneJson();
+    Check(json.find("\"activePaintLayer\":0") != std::string::npos && json.find("\"paintLayers\":[") != std::string::npos,
+          "paint: scene json exposes layers");
+  }
+  // Bake color, normal, occlusion and light; requires UVs.
+  {
+    Document doc;
+    setupBox(doc, true);
+    Check(doc.ActiveObject() != nullptr, "bake: object exists");
+    for (int kind = 0; kind <= 3; ++kind) {
+      const size_t before = doc.state.images.size();
+      const int image = doc.BakeTexture(kind, 32, std::string(), 8);
+      Check(image >= 0 && image == static_cast<int>(before), kind == 0 ? "bake: color image created" :
+                                                                          "bake: map image created");
+      if (image >= 0) {
+        int w = 0, h = 0;
+        const uint8_t* px = nullptr;
+        Check(rawHeader(doc.state.images[static_cast<size_t>(image)], &w, &h, &px) && w == 32 && h == 32,
+              "bake: raw image dimensions");
+        bool alphaOk = true;
+        int minV = 255, maxV = 0, colored = 0;
+        for (int i = 0; i < 32 * 32; ++i) {
+          const uint8_t* p = px + i * 4;
+          if (p[3] != 255) alphaOk = false;
+          const int v = (p[0] + p[1] + p[2]) / 3;
+          minV = std::min(minV, v);
+          maxV = std::max(maxV, v);
+          if (kind == 0 && p[0] > 180 && p[1] < 100) colored++;
+          if (kind == 1 && p[2] > p[0] && p[2] > p[1]) colored++;
+          if (kind == 2 && v >= 200) colored++;
+          if (kind == 3 && v > 15) colored++;
+        }
+        Check(alphaOk, "bake: opaque alpha");
+        if (kind == 0) Check(colored > 0, "bake: color matches base albedo");
+        if (kind == 1) Check(colored > 0, "bake: normal map is tangent space blue");
+        if (kind == 2) Check(colored > 0 && minV >= 0 && maxV <= 255, "bake: occlusion within range");
+        if (kind == 3) Check(colored > 0, "bake: light bake receives scene lights");
+      }
+      Check(doc.Undo(), "bake: undo baked image");
+      Check(doc.state.images.size() == before, "bake: undo removes baked image");
+    }
+    Object* obj = doc.ActiveObject();
+    obj->mesh.cornerUV.clear();
+    obj->mesh.uvLayers.clear();
+    const int failed = doc.BakeTexture(0, 32, "SemUV", 8);
+    Check(failed < 0 && doc.LastError().find("UV") != std::string::npos, "bake: requires UV coordinates");
+  }
+  // GLB export with UVs, vertex colors, multiple materials and embedded PNG textures.
+  {
+    Document doc;
+    setupBox(doc, true);
+    Object& obj = doc.state.objects[0];
+    const int imgBase = doc.AddProceduralTexture(0, 16, 16, 9, 3.0f, {0.9f, 0.8f, 0.7f}, {0.2f, 0.1f, 0.4f});
+    const int imgNormal = doc.AddProceduralTexture(1, 16, 16, 4, 2.0f, {0.5f, 0.5f, 1.0f}, {0.1f, 0.1f, 0.1f});
+    const int imgMr = doc.AddProceduralTexture(2, 16, 16, 2, 1.0f, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f});
+    const int imgOcc = doc.AddProceduralTexture(3, 16, 16, 6, 2.0f, {1.0f, 1.0f, 1.0f}, {0.0f, 0.0f, 0.0f});
+    obj.material.color = {0.2f, 0.4f, 0.6f};
+    obj.material.baseColorImage = imgBase;
+    obj.material.normalImage = imgNormal;
+    obj.material.metallicRoughnessImage = imgMr;
+    obj.material.occlusionImage = imgOcc;
+    obj.material.normalStrength = 0.8f;
+    obj.material.occlusionStrength = 0.6f;
+    obj.material.emissive = {1.0f, 0.5f, 0.0f};
+    obj.material.emissionStrength = 2.0f;
+    obj.material.opacity = 0.5f;
+    Material second;
+    second.color = {0.9f, 0.1f, 0.1f};
+    second.roughness = 0.2f;
+    second.metalness = 0.7f;
+    obj.extraMaterials.push_back(second);
+    obj.mesh.faceMaterial.assign(static_cast<size_t>(obj.mesh.FaceCount()), 0);
+    for (int f = 0; f < 3 && f < obj.mesh.FaceCount(); ++f) obj.mesh.faceMaterial[static_cast<size_t>(f)] = 1;
+    obj.mesh.cornerColor.assign(static_cast<size_t>(obj.mesh.CornerCount()), Vec4{1.0f, 0.5f, 0.25f, 1.0f});
+    SyncMeshAttributes(obj.mesh);
+    const std::string path = "/tmp/caligo_modeler_phase6_paint.glb";
+    Check(doc.ExportModel(path, 2), "glb: export painted multi material");
+    std::ifstream in(path, std::ios::binary);
+    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    Check(bytes.rfind("glTF", 0) == 0, "glb: header magic");
+    Check(bytes.find("TEXCOORD_0") != std::string::npos, "glb: exports UV attribute");
+    Check(bytes.find("COLOR_0") != std::string::npos, "glb: exports vertex color attribute");
+    Check(bytes.find("\"images\":[") != std::string::npos && bytes.find("\"mimeType\":\"image/png\"") != std::string::npos,
+          "glb: embeds PNG textures");
+    Check(bytes.find("\"baseColorTexture\"") != std::string::npos && bytes.find("\"metallicRoughnessTexture\"") != std::string::npos &&
+              bytes.find("\"normalTexture\"") != std::string::npos && bytes.find("\"occlusionTexture\"") != std::string::npos,
+          "glb: exports material texture slots");
+    Check(bytes.find("\"emissiveFactor\"") != std::string::npos &&
+              bytes.find("KHR_materials_emissive_strength") != std::string::npos &&
+              bytes.find("\"alphaMode\":\"BLEND\"") != std::string::npos,
+          "glb: exports emission extension and alpha blend");
+    Check(bytes.find("\"material\":0") != std::string::npos && bytes.find("\"material\":1") != std::string::npos,
+          "glb: exports primitives for both material slots");
+    bool pngMagic = false;
+    for (size_t i = 0; i + 8 <= bytes.size(); ++i) {
+      const unsigned char* p = reinterpret_cast<const unsigned char*>(bytes.data() + i);
+      if (p[0] == 0x89 && p[1] == 'P' && p[2] == 'N' && p[3] == 'G') {
+        pngMagic = true;
+        break;
+      }
+    }
+    Check(pngMagic, "glb: buffer contains PNG image bytes");
+    Document imported;
+    imported.viewportWidth = 800.0f;
+    imported.viewportHeight = 600.0f;
+    const size_t importedBase = imported.state.objects.size();
+    Check(imported.ImportModel(path, 2), "glb: import painted multi material");
+    const Object* found = nullptr;
+    for (size_t i = importedBase; i < imported.state.objects.size(); ++i) {
+      if (!imported.state.objects[i].mesh.faces.empty()) {
+        found = &imported.state.objects[i];
+        break;
+      }
+    }
+    Check(found != nullptr, "glb: imported mesh exists");
+    if (found) {
+      Check(found->MaterialCount() == 2, "glb: import keeps two material slots");
+      Check(found->mesh.cornerUV.size() == found->mesh.CornerCount(), "glb: import keeps UVs");
+      Check(found->mesh.cornerColor.size() == found->mesh.CornerCount(), "glb: import keeps vertex colors");
+      bool texOk = false;
+      bool emissiveOk = false;
+      bool blendOk = false;
+      for (int slot = 0; slot < found->MaterialCount(); ++slot) {
+        const Material& m = found->MaterialSlot(slot);
+        if (m.baseColorImage >= 0 && m.baseColorImage < static_cast<int>(imported.state.images.size())) {
+          const ImageAsset& img = imported.state.images[static_cast<size_t>(m.baseColorImage)];
+          if (img.mime == "image/png" && img.bytes.size() > 8 && img.bytes[0] == 0x89 && img.bytes[1] == 'P') texOk = true;
+        }
+        if (m.emissionStrength > 1.9f && m.emissive.x > 0.9f) emissiveOk = true;
+        if (Near(m.opacity, 0.5f)) blendOk = true;
+      }
+      Check(texOk, "glb: import reads embedded PNG base color");
+      Check(emissiveOk, "glb: import reads emission strength extension");
+      Check(blendOk, "glb: import reads alpha blend opacity");
+    }
+    std::remove(path.c_str());
+  }
+  // Project version 8 roundtrip keeps paint layers, masks and base capture.
+  {
+    Document doc;
+    setupBox(doc, true);
+    doc.name = "Pintura";
+    doc.SetPaintMode(true);
+    doc.PaintAddLayer("Camada A", 32);
+    float sx = 0.0f, sy = 0.0f;
+    Check(findVisibleFace(doc, &sx, &sy), "paint: roundtrip visible face");
+    Check(doc.PaintBeginStroke(sx, sy, {0.3f, 0.6f, 0.9f, 1.0f}, 18.0f, 1.0f, 0.8f, 0, false),
+          "paint: roundtrip stroke starts");
+    Check(doc.PaintEndStroke(true), "paint: roundtrip stroke commits");
+    Check(doc.PaintSetLayerMask(0, true), "paint: roundtrip mask enabled");
+    Check(doc.PaintUpdateLayer(0, 0.75f, 3, true, true, 0.4f), "paint: roundtrip layer update");
+    Check(doc.PaintRenameLayer(0, "Tinta"), "paint: roundtrip rename");
+    const std::string path = "/tmp/caligo_modeler_phase6_paint_v8.caligo";
+    Check(doc.SaveProject(path), "paint: save project v8");
+    Document loaded;
+    Check(loaded.LoadProject(path), "paint: load project v8");
+    const Object* obj = loaded.ActiveObject();
+    Check(obj != nullptr, "paint: loaded active object");
+    if (obj) {
+      const Material& m = obj->material;
+      Check(m.paintLayers.size() == 1 && m.paintLayers[0].name == "Tinta", "paint: v8 layer name roundtrip");
+      Check(m.paintLayers[0].maskImage >= 0 && m.activePaintLayer == 0, "paint: v8 mask and active layer roundtrip");
+      Check(Near(m.paintLayers[0].opacity, 0.75f) && m.paintLayers[0].blend == 3 && m.paintLayers[0].maskInvert &&
+                Near(m.paintLayers[0].maskStrength, 0.4f),
+            "paint: v8 layer properties roundtrip");
+      Check(Near(m.paintBaseColor.x, 0.8f) && Near(m.paintBaseColor.y, 0.2f) && m.paintBaseImage == -1,
+            "paint: v8 base capture roundtrip");
+      Check(m.baseColorImage >= 0 && m.baseColorImage < static_cast<int>(loaded.state.images.size()),
+            "paint: v8 recomposes base image on load");
+    }
+    std::remove(path.c_str());
+  }
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -4431,6 +4912,7 @@ int main() {
   TestObjectPivotRemeshSubdivisionExact();
   TestUVPhase5();
   TestPhase6Materials();
+  TestPhase6PaintAndBake();
   std::printf("%d checks, %d failures\n", gChecks, gFailures);
   return gFailures == 0 ? 0 : 1;
 }

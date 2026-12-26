@@ -28,6 +28,13 @@ const val SCULPT_STRETCH = 10
 const val SCULPT_PATTERN = 11
 const val SCULPT_MASK = 12
 
+const val PAINT_BRUSH = 0
+const val PAINT_ERASER = 1
+const val PAINT_EYEDROPPER = 2
+const val PAINT_FILL = 3
+const val PAINT_FILTER = 4
+const val PAINT_PROJECT = 5
+
 const val MODIFIER_MIRROR = 0
 const val MODIFIER_ARRAY = 1
 const val MODIFIER_SUBDIVISION = 2
@@ -75,6 +82,12 @@ val SCULPT_BRUSH_NAMES = listOf(
     "Desenhar", "Inflar", "Suavizar", "Puxar", "Achatar", "Pinçar", "Torcer", "Camada",
     "Vinco", "Dobrar", "Esticar", "Padrão", "Máscara"
 )
+val PAINT_TOOL_NAMES = listOf("Pincel", "Borracha", "Conta-gotas", "Preenchimento", "Filtro", "Projeção")
+val PAINT_DOMAIN_NAMES = listOf("Textura", "Vértice (canto)", "Vértice")
+val PAINT_BLEND_NAMES = listOf(
+    "Misturar", "Multiplicar", "Somar", "Tela", "Sobrepor", "Subtrair", "Escurecer", "Clarear"
+)
+val BAKE_KIND_NAMES = listOf("Cor", "Normal", "Oclusão", "Luz")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
 val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar", "Parafuso", "Arame", "Decimar", "Encolher no alvo", "Gaiola", "Curva", "Pele", "Multirresolução", "Remesh")
@@ -127,6 +140,17 @@ data class ImageUi(
     val bytes: Int
 )
 
+data class PaintLayerUi(
+    val name: String,
+    val image: Int = -1,
+    val mask: Int = -1,
+    val opacity: Float = 1f,
+    val blend: Int = 0,
+    val visible: Boolean = true,
+    val maskInvert: Boolean = false,
+    val maskStrength: Float = 1f
+)
+
 data class MaterialUi(
     val colorHex: String = "#C7C7C7",
     val roughness: Float = 0.55f,
@@ -148,7 +172,10 @@ data class MaterialUi(
     val rotation: Float = 0f,
     val useNodes: Boolean = false,
     val nodes: List<MaterialNodeUi> = emptyList(),
-    val links: List<MaterialLinkUi> = emptyList()
+    val links: List<MaterialLinkUi> = emptyList(),
+    val activePaintLayer: Int = -1,
+    val paintBaseImage: Int = -1,
+    val paintLayers: List<PaintLayerUi> = emptyList()
 )
 
 data class CollectionUi(
@@ -219,6 +246,8 @@ data class SceneUi(
     val active: Int = -1,
     val mode: Int = MODE_OBJECT,
     val sculpt: Boolean = false,
+    val paintMode: Boolean = false,
+    val paintDomain: Int = 0,
     val sculptFast: Boolean = false,
     val sculptSymmetry: Int = 1,
     val sculptDyntopo: Boolean = false,
@@ -448,6 +477,24 @@ fun parseSceneJson(json: String): SceneUi {
                                 )
                             }
                         }
+                        val paintLayers = ArrayList<PaintLayerUi>()
+                        m.optJSONArray("paintLayers")?.let { arr ->
+                            for (pi in 0 until arr.length()) {
+                                val layer = arr.optJSONObject(pi) ?: continue
+                                paintLayers.add(
+                                    PaintLayerUi(
+                                        name = layer.optString("name", "Camada"),
+                                        image = layer.optInt("image", -1),
+                                        mask = layer.optInt("mask", -1),
+                                        opacity = layer.optDouble("opacity", 1.0).toFloat(),
+                                        blend = layer.optInt("blend", 0),
+                                        visible = layer.optBoolean("visible", true),
+                                        maskInvert = layer.optBoolean("maskInvert", false),
+                                        maskStrength = layer.optDouble("maskStrength", 1.0).toFloat()
+                                    )
+                                )
+                            }
+                        }
                         materials.add(
                             MaterialUi(
                                 colorHex = m.optString("color", "#C7C7C7"),
@@ -470,7 +517,10 @@ fun parseSceneJson(json: String): SceneUi {
                                 rotation = m.optDouble("rotation", 0.0).toFloat(),
                                 useNodes = m.optBoolean("useNodes", false),
                                 nodes = nodes,
-                                links = links
+                                links = links,
+                                activePaintLayer = m.optInt("activePaintLayer", -1),
+                                paintBaseImage = m.optInt("paintBaseImage", -1),
+                                paintLayers = paintLayers
                             )
                         )
                     }
@@ -624,6 +674,8 @@ fun parseSceneJson(json: String): SceneUi {
             active = root.optInt("active", -1),
             mode = root.optInt("mode", MODE_OBJECT),
             sculpt = root.optBoolean("sculpt", false),
+            paintMode = root.optBoolean("paintMode", false),
+            paintDomain = root.optInt("paintDomain", 0),
             sculptFast = root.optBoolean("sculptFast", false),
             sculptSymmetry = root.optInt("sculptSymmetry", 1),
             sculptDyntopo = root.optBoolean("sculptDyntopo", false),

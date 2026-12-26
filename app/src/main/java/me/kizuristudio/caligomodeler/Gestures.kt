@@ -66,15 +66,15 @@ suspend fun PointerInputScope.editorGestures(
         var panning = false
         var marquee = false
         var cutting = false
-        val bisectDrag = !vm.sculptMode && vm.bisectArmed && !rightDrag && !middleDrag
-        val knifeMode = !vm.sculptMode && vm.knifeArmed && !rightDrag && !middleDrag
-        val cursorMode = !vm.sculptMode && vm.cursorPickArmed && !rightDrag && !middleDrag
+        val bisectDrag = !vm.sculptMode && !vm.paintMode && vm.bisectArmed && !rightDrag && !middleDrag
+        val knifeMode = !vm.sculptMode && !vm.paintMode && vm.knifeArmed && !rightDrag && !middleDrag
+        val cursorMode = !vm.sculptMode && !vm.paintMode && vm.cursorPickArmed && !rightDrag && !middleDrag
         var lastCentroid: Offset? = null
         var lastSpan = 0f
 
         var pendingKind = -1
         var pendingAxis = 0
-        if (!vm.sculptMode && vm.tool != TOOL_SELECT && !rightDrag && !middleDrag && !bisectDrag &&
+        if (!vm.sculptMode && !vm.paintMode && vm.tool != TOOL_SELECT && !rightDrag && !middleDrag && !bisectDrag &&
             !knifeMode && !cursorMode) {
             val hit = vm.hitGizmo(downX, downY)
             if (hit >= 0) {
@@ -84,6 +84,9 @@ suspend fun PointerInputScope.editorGestures(
         }
         var sculptPending = vm.sculptMode && !rightDrag && !middleDrag
         var sculpting = false
+        var paintPending = vm.paintMode && !rightDrag && !middleDrag
+        var paintTouching = false
+        var painting = false
 
         while (true) {
             val event = awaitPointerEvent()
@@ -96,6 +99,12 @@ suspend fun PointerInputScope.editorGestures(
                     vm.endSculpt(true)
                     sculpting = false
                 }
+                paintPending = false
+                if (painting) {
+                    vm.endPaint(true)
+                    painting = false
+                }
+                paintTouching = false
                 if (transforming) {
                     vm.endTransform(true)
                     transforming = false
@@ -156,7 +165,12 @@ suspend fun PointerInputScope.editorGestures(
                             sculptPending = false
                             sculpting = vm.beginSculpt(downX, downY)
                         }
-                        if (!transforming && !sculpting) {
+                        if (paintPending) {
+                            paintPending = false
+                            paintTouching = true
+                            painting = vm.beginPaint(downX, downY)
+                        }
+                        if (!transforming && !sculpting && !paintTouching) {
                             if (bisectDrag) {
                                 cutting = true
                                 onMarquee(MarqueeRect(downX, downY, x, y))
@@ -172,7 +186,9 @@ suspend fun PointerInputScope.editorGestures(
                             }
                         }
                     }
-                    if (sculpting) {
+                    if (painting) {
+                        vm.paintDrag(x, y)
+                    } else if (sculpting) {
                         vm.sculptDrag(x, y)
                     } else if (transforming) {
                         vm.dragTransform(dx, dy)
@@ -198,6 +214,15 @@ suspend fun PointerInputScope.editorGestures(
                 vm.endSculpt(true)
             }
         }
+        if (paintPending && !moved && !twoFinger) {
+            paintPending = false
+            if (vm.beginPaint(downX, downY)) {
+                vm.endPaint(true)
+            }
+        }
+        if (painting) {
+            vm.endPaint(true)
+        }
         if (sculpting) {
             vm.endSculpt(true)
         }
@@ -210,7 +235,7 @@ suspend fun PointerInputScope.editorGestures(
         } else if (marquee) {
             onMarquee(null)
             vm.boxSelect(downX, downY, lastX, lastY)
-        } else if (!moved && !twoFinger && !vm.sculptMode && !rightDrag && !middleDrag) {
+        } else if (!moved && !twoFinger && !vm.sculptMode && !vm.paintMode && !rightDrag && !middleDrag) {
             if (vm.knifeArmed) {
                 vm.knifeTap(downX, downY)
             } else if (vm.cursorPickArmed) {

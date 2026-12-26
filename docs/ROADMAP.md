@@ -17,13 +17,13 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.7.0-dev, código 25)
+## Estado atual (base 1.7.0-dev, código 26)
 
 ### O que já existe
 
-- Núcleo C++20 próprio com 1125 testes no host e ponte JNI para Kotlin.
+- Núcleo C++20 próprio com 1342 testes no host e ponte JNI para Kotlin.
 - Renderização OpenGL ES 3.2 com câmera orbital, vistas prontas, grade, gizmo 3D próprio e seleção por toque ou caixa.
-- Projetos salvos em arquivo próprio v7 com camadas UV, imagens, materiais completos e grafo de nós, presets de modificadores e leitura de arquivos v1 a v6, autosave protegido, desfazer e refazer com vários passos.
+- Projetos salvos em arquivo próprio v8 com camadas UV, imagens, materiais completos, grafo de nós e camadas de pintura, presets de modificadores e leitura de arquivos v1 a v7, autosave protegido, desfazer e refazer com vários passos.
 - Primitivas: cubo, esfera, cilindro, cone, toro, plano, círculo, grade e icossfera.
 - Modos Objeto, Vértice, Aresta e Face.
 - Modo Esculpir com pincéis Desenhar, Inflar, Suavizar, Puxar, Achatar, Pinçar, Torcer, Camada, Vinco, Dobrar, Esticar, Padrão e Máscara, simetria em X, Y e Z, pressão e inclinação de caneta, máscara com inverter e limpar, topologia dinâmica, multirresolução, anel do pincel, desfazer por pincelada guardando só os vértices alterados, remalhagem por voxels e subdivisão Catmull-Clark para escultura, com seleção por BVH, pincel localizado, atualização esparsa dos vértices e confirmação antes de operações pesadas.
@@ -35,7 +35,7 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 - Precisão de transformação e seleção: Cursor 3D como pivô e alvo de snap, pivôs alternativos, snap magnético em vértice, aresta, face, ponto médio, incremento e rotação, trava de eixo X, Y e Z no arraste, espelho de transformação, seleção por similaridade, contorno, não manifold, por lados e caminho mais curto, e ajuste dos últimos parâmetros da operação recente.
 - Operações de objeto: aplicar transformação, redimensionar por dimensões, origem no centro da geometria, apoiar na grade, juntar objetos visíveis, separar partes soltas.
 - UV: camadas múltiplas no projeto v6, costuras visíveis em vermelho no viewport, desdobramento por ângulo, conformal e mínimo esticamento, projeções cubo, cilindro, esfera e da vista, empacotamento com margem e rotação, costurar, soldar, densidade de texel, transformar, alinhar, distribuir, espelhar, editor 2D sobre o viewport com seleção sincronizada, sobreposição e esticamento e exportação de layout SVG e PNG.
-- Materiais: mapas de cor base, normal, MR e oclusão por slot com forças ajustáveis, importação de imagens do aparelho, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render e projeto v7 com imagens, campos completos e grafo de todos os slots.
+- Materiais e pintura: mapas de cor base, normal, MR e oclusão por slot com forças ajustáveis, importação de imagens do aparelho, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render, modo Pintura com Pincel, Borracha, Conta-gotas, Preenchimento, Filtro e Projeção, pintura de textura e de vértice por canto ou compartilhada, camadas de pintura com opacidade, oito modos de mistura, visibilidade e máscara com inversão e força, bake de cor, normal tangente, oclusão e luz, projeto v8 com imagens, campos completos, grafo e camadas de pintura e exportação GLB com múltiplos materiais, UVs, PNG embutido, emissivo, opacidade, oclusão, normal e MR.
 - Modificadores: Espelho, Array, Subdivisão Catmull-Clark com creases e níveis separados de Viewport e Render, Solidificar, Triangular, Bisel, Booleano (união, diferença, interseção, objeto ou coleção, tolerância, faces coplanares e resolvedor exato por aritmética racional em malhas pequenas com caminho tolerante em malhas densas), Deformar simples (torção, afunilamento, dobrar e esticar), Moldar em forma (esfera, cilindro com eixo e cubo), Deslocar (normais ou eixo, ruído, Voronoi ou cor de vértice, coordenadas de objeto, UV ou globais), Fundir (primeiro ou centro do grupo), Suavizar (todas as direções ou por eixo), Parafuso, Arame, Decimar, Encolher no alvo, Gaiola, Curva, Pele, Multirresolução e Remesh (voxels, blocos e suavização), com aplicação individual, cópia da pilha e presets.
 - Cena com luzes de ponto, sol e spotlight, câmera da cena, até 8 luzes dinâmicas e exportação de PNG limpo em 1x, 2x e 4K.
 - Importação de OBJ, STL, GLB e GLTF e exportação de OBJ, STL e GLB.
@@ -47,7 +47,6 @@ O aplicativo não vai copiar interface nem código do Blender. As ferramentas te
 - Divisão explícita de trabalho em threads no núcleo durante escultura e remoção de detalhe na topologia dinâmica.
 - Modificadores mais usados em produção: Screw, Wireframe, Decimate, Remesh, Shrinkwrap, Lattice, Curve, Bend, Skin e Geometry Nodes.
 - UV: seleção de vértices e arestas dentro do editor 2D, averiguar ilhas detalhado e UV de texto (não há primitiva de texto no app; curvas usam o modificador Curva preservando as UVs da malha).
-- Materiais por face, múltiplos slots, texturas de imagem e procedurais, grafo de shaders, pintura de textura e de vértice.
 - Viewport com modos de sombreamento, transparência, texturas, luz de estúdio e sobreposições configuráveis.
 - Renderização PBR com ambiente, sombras, luz de área, profundidade de campo e controle de amostras.
 - Armadura, pesos, pose, animação por quadros, linha do tempo, curvas de interpolação e exportação de animação.
@@ -166,7 +165,7 @@ Critério de aceite: montar um objeto complexo só com modificadores não destru
 
 Critério de aceite: desdobrar um modelo orgânico e uma peça mecânica, empacotar as ilhas e exportar o layout prontos para pintura.
 
-Status: primeira parte implementada na versão 1.7.0-dev (código 24), com camadas UV no projeto v6, costuras marcadas por seleção e por ângulo com visualização vermelha no viewport, desdobramento por ângulo, conformal e mínimo esticamento, projeções cubo, cilindro, esfera e da vista, empacotamento com margem e rotação, costurar e soldar, densidade de texel e cópia entre ilhas, transformar, alinhar, distribuir e espelhar, editor 2D sobre o viewport com seleção sincronizada, visualização de esticamento e sobreposição, exportação de layout em SVG e PNG e testes de regressão no host. A seleção de vértices e arestas no editor 2D, o averiguar ilhas detalhado e o UV de texto ficam anotados como pendências; não existe primitiva de texto no aplicativo e o modificador Curva preserva as UVs da malha de entrada.
+Status: concluída na versão 1.7.0-dev (código 26), sobre a primeira parte da 1.7.0-dev (código 24), com camadas UV no projeto v6, costuras marcadas por seleção e por ângulo com visualização vermelha no viewport, desdobramento por ângulo, conformal e mínimo esticamento, projeções cubo, cilindro, esfera e da vista, empacotamento com margem e rotação, costurar e soldar, densidade de texel e cópia entre ilhas, transformar, alinhar, distribuir e espelhar, editor 2D sobre o viewport com seleção sincronizada, visualização de esticamento e sobreposição, exportação de layout em SVG e PNG e testes de regressão no host. A seleção de vértices e arestas no editor 2D e o averiguar ilhas detalhado ficam anotados como pendências conhecidas; não existe primitiva de texto no aplicativo e o modificador Curva preserva as UVs da malha de entrada.
 
 ### Fase 6: Materiais, texturas e pintura
 
@@ -185,7 +184,7 @@ Status: primeira parte implementada na versão 1.7.0-dev (código 24), com camad
 
 Critério de aceite: aplicar madeira procedural, pintar detalhes à mão em um casco, usar normal map e exportar o GLB com texturas embutidas.
 
-Status: segunda parte implementada na versão 1.7.0-dev (código 25), com mapas de cor base, normal, MR e oclusão por slot, forças de normal e oclusão, importação de imagens do aparelho com cópia para o projeto em formato RGBA cru, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render, projeto v7 com imagens, campos completos do slot 0, forças, mapeamento, nós e links, leitura retrocompatível de v1 a v6 e testes de regressão no host. Ficam para a terceira parte a pintura de textura e vértice, as camadas de pintura, o bake para luz, normal, oclusão e cor e a exportação GLB com múltiplos materiais e PNG embutido.
+Status: concluída na versão 1.7.0-dev (código 26), em três partes: mapas de cor base, normal, MR e oclusão por slot com forças de normal e oclusão, importação de imagens do aparelho com cópia para o projeto em formato RGBA cru, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render, modo Pintura com ferramentas Pincel, Borracha, Conta-gotas, Preenchimento, Filtro e Projeção, pintura em textura e em cor de vértice por canto ou compartilhada, camadas de pintura com opacidade, oito modos de mistura, visibilidade, reordenação, renomeação e máscara com inversão e força, prévia ao vivo, bake de cor, normal tangente, oclusão por raios e luz das luzes da cena em 256, 512, 1024 ou 2048 pixels, projeto v8 com imagens, campos completos dos slots, forças, mapeamento, nós, links e camadas de pintura, leitura retrocompatível de v1 a v7, exportação GLB com múltiplos materiais, UVs, cores por canto, PNG embutido, emissivo, opacidade, oclusão, normal e MR, e testes de regressão no host.
 
 ### Fase 7: Viewport, câmera e renderização
 

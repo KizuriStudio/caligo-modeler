@@ -226,7 +226,14 @@ fun EditorScreen(vm: EditorViewModel) {
                             )
                         }
 
-                        if (vm.sculptMode) {
+                        if (vm.paintMode) {
+                            ViewHint(
+                                text = "Pintura: arraste na malha · dois dedos giram, movem e aproximam",
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 62.dp)
+                            )
+                        } else if (vm.sculptMode) {
                             ViewHint(
                                 text = "Esculpir: arraste na malha · dois dedos giram, movem e aproximam",
                                 modifier = Modifier
@@ -319,8 +326,21 @@ fun EditorScreen(vm: EditorViewModel) {
                             )
                         }
 
-                        val modeText = if (vm.sculptMode) "Esculpir" else MODE_NAMES.getOrElse(vm.scene.mode) { "" }
-                        val selectionText = if (vm.sculptMode) {
+                        val modeText = if (vm.paintMode) {
+                            "Pintura"
+                        } else if (vm.sculptMode) {
+                            "Esculpir"
+                        } else {
+                            MODE_NAMES.getOrElse(vm.scene.mode) { "" }
+                        }
+                        val selectionText = if (vm.paintMode) {
+                            val domain = PAINT_DOMAIN_NAMES.getOrElse(vm.paintDomain) { "Textura" }
+                            if (vm.paintDomain == 0) {
+                                "${PAINT_TOOL_NAMES.getOrElse(vm.paintTool) { "" }} · $domain"
+                            } else {
+                                domain
+                            }
+                        } else if (vm.sculptMode) {
                             "Pincel ${SCULPT_BRUSH_NAMES.getOrElse(vm.sculptBrush) { "" }}"
                         } else if (vm.scene.mode == MODE_OBJECT) {
                             if (vm.scene.active >= 0) "1 objeto ativo" else "Nenhum objeto"
@@ -1757,6 +1777,13 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         ToolButton(
+            kind = KIconKind.Brush,
+            label = "Pintura",
+            active = vm.paintMode,
+            onClick = { vm.togglePaintMode() },
+            size = 30
+        )
+        ToolButton(
             kind = KIconKind.Pencil,
             label = "Esculpir",
             active = vm.sculptMode,
@@ -1775,9 +1802,9 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
             ToolButton(
                 kind = icons[index],
                 label = TOOL_NAMES[index],
-                active = !vm.sculptMode && vm.tool == index,
-                enabled = !vm.sculptMode,
-                onClick = { if (!vm.sculptMode) vm.chooseTool(index) },
+                active = !vm.sculptMode && !vm.paintMode && vm.tool == index,
+                enabled = !vm.sculptMode && !vm.paintMode,
+                onClick = { if (!vm.sculptMode && !vm.paintMode) vm.chooseTool(index) },
                 size = 30
             )
         }
@@ -1792,17 +1819,17 @@ private fun ToolRail(vm: EditorViewModel, onOpenOp: (ValueOp) -> Unit) {
         ToolButton(
             kind = KIconKind.Marquee,
             label = "Seleção em caixa",
-            active = !vm.sculptMode && vm.marqueeArmed,
-            enabled = !vm.sculptMode,
-            onClick = { if (!vm.sculptMode) vm.toggleMarquee() },
+            active = !vm.sculptMode && !vm.paintMode && vm.marqueeArmed,
+            enabled = !vm.sculptMode && !vm.paintMode,
+            onClick = { if (!vm.sculptMode && !vm.paintMode) vm.toggleMarquee() },
             size = 30
         )
         ToolButton(
             kind = KIconKind.Loop,
             label = "Loop cut",
-            active = !vm.sculptMode && vm.loopArmed,
-            enabled = !vm.sculptMode && vm.scene.mode != MODE_OBJECT,
-            onClick = { if (!vm.sculptMode) vm.toggleLoop() },
+            active = !vm.sculptMode && !vm.paintMode && vm.loopArmed,
+            enabled = !vm.sculptMode && !vm.paintMode && vm.scene.mode != MODE_OBJECT,
+            onClick = { if (!vm.sculptMode && !vm.paintMode) vm.toggleLoop() },
             size = 30
         )
     }
@@ -2223,7 +2250,13 @@ private fun ModeDropdown(vm: EditorViewModel) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = if (vm.sculptMode) "Esculpir" else MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" },
+                text = if (vm.paintMode) {
+                    "Pintura"
+                } else if (vm.sculptMode) {
+                    "Esculpir"
+                } else {
+                    MODE_NAMES.getOrElse(vm.scene.mode) { "Objeto" }
+                },
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = Kz.Paper
             )
@@ -2238,7 +2271,7 @@ private fun ModeDropdown(vm: EditorViewModel) {
             for (mode in 0..3) {
                 MenuAction(
                     text = MODE_NAMES[mode],
-                    hint = if (!vm.sculptMode && mode == vm.scene.mode) "ativo" else null,
+                    hint = if (!vm.sculptMode && !vm.paintMode && mode == vm.scene.mode) "ativo" else null,
                     onClick = {
                         modeMenu = false
                         vm.setMode(mode)
@@ -2251,6 +2284,14 @@ private fun ModeDropdown(vm: EditorViewModel) {
                 onClick = {
                     modeMenu = false
                     vm.changeSculptMode(true)
+                }
+            )
+            MenuAction(
+                text = "Pintura",
+                hint = if (vm.paintMode) "ativo" else null,
+                onClick = {
+                    modeMenu = false
+                    vm.changePaintMode(true)
                 }
             )
         }
@@ -2273,7 +2314,23 @@ private fun ToolOptions(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        if (vm.sculptMode) {
+        if (vm.paintMode) {
+            HeaderToggle(
+                text = if (vm.paintDomain == 0) {
+                    PAINT_TOOL_NAMES.getOrElse(vm.paintTool) { "Pincel" }
+                } else {
+                    "Pincel"
+                },
+                active = true,
+                onClick = {}
+            )
+            HeaderToggle("Textura", vm.paintDomain == 0, onClick = { vm.choosePaintDomain(0) })
+            HeaderToggle("Cantos", vm.paintDomain == 1, onClick = { vm.choosePaintDomain(1) })
+            HeaderToggle("Vértices", vm.paintDomain == 2, onClick = { vm.choosePaintDomain(2) })
+            if (vm.paintDomain == 0) {
+                HeaderToggle("Máscara", vm.paintMask, onClick = { vm.changePaintMask(!vm.paintMask) })
+            }
+        } else if (vm.sculptMode) {
             HeaderToggle(
                 text = SCULPT_BRUSH_NAMES.getOrElse(vm.sculptBrush) { "Pincel" },
                 active = true,

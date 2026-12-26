@@ -334,9 +334,24 @@ fun PropertiesPanel(
 ) {
     var tab by remember { mutableStateOf(PropTab.OBJECT) }
     Column(modifier = modifier.background(Kz.Panel)) {
-        PanelHeader(title = if (vm.sculptMode) "Escultura" else "Propriedades")
+        PanelHeader(
+            title = when {
+                vm.sculptMode -> "Escultura"
+                vm.paintMode -> "Pintura"
+                else -> "Propriedades"
+            }
+        )
         HDivider(color = Kz.Border)
-        if (vm.sculptMode) {
+        if (vm.paintMode) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(8.dp)
+            ) {
+                PaintProperties(vm)
+            }
+        } else if (vm.sculptMode) {
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -607,6 +622,589 @@ private fun SculptProperties(vm: EditorViewModel) {
         style = MaterialTheme.typography.labelSmall,
         color = Kz.PaperDim
     )
+}
+
+@Composable
+private fun PaintProperties(vm: EditorViewModel) {
+    val active = vm.scene.objects.getOrNull(vm.scene.active)
+    if (active == null) {
+        Text(
+            text = "Nenhum objeto com material para pintar. Selecione uma malha na cena ou adicione uma primitiva.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        return
+    }
+    val mat = active.materials.getOrNull(active.matSlot) ?: active.materials.firstOrNull()
+    if (mat == null) {
+        Text(
+            text = "Nenhum material no objeto ativo.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(vertical = 6.dp)
+        )
+        return
+    }
+    var pickerOpen by remember { mutableStateOf(false) }
+    var renameIndex by remember { mutableIntStateOf(-1) }
+    var renameText by remember { mutableStateOf("") }
+    var bakeSize by remember { mutableIntStateOf(512) }
+
+    FieldLabel("Domínio")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (domain in 0..2) {
+            FlatButton(
+                text = PAINT_DOMAIN_NAMES[domain],
+                onClick = { vm.choosePaintDomain(domain) },
+                active = vm.paintDomain == domain,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+
+    if (vm.paintDomain == 0) {
+        FieldLabel("Ferramenta")
+        Spacer(Modifier.height(4.dp))
+        val toolRows = (PAINT_TOOL_NAMES.size + 1) / 2
+        for (row in 0 until toolRows) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                for (col in 0..1) {
+                    val index = row * 2 + col
+                    if (index < PAINT_TOOL_NAMES.size) {
+                        FlatButton(
+                            text = PAINT_TOOL_NAMES[index],
+                            onClick = { vm.choosePaintTool(index) },
+                            active = vm.paintTool == index,
+                            modifier = Modifier.weight(1f),
+                            height = 24
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+            if (row < toolRows - 1) Spacer(Modifier.height(4.dp))
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+
+    FieldLabel("Cor")
+    Spacer(Modifier.height(4.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(24.dp)
+                .clip(FlatShape)
+                .background(Color(android.graphics.Color.parseColor(vm.paintColorHex)), FlatShape)
+                .border(1.dp, Kz.BorderStrong, FlatShape)
+                .clickable { pickerOpen = true }
+        )
+        Text(
+            text = vm.paintColorHex,
+            style = MaterialTheme.typography.labelSmall.copy(fontFamily = PlexMono),
+            color = Kz.PaperDim,
+            modifier = Modifier.weight(1f)
+        )
+        FlatButton(
+            text = "Escolher",
+            onClick = { pickerOpen = true },
+            height = 24
+        )
+    }
+    if (pickerOpen) {
+        ColorPickerDialog(
+            initialHex = vm.paintColorHex,
+            recent = vm.recentColors,
+            onPreview = { vm.setPaintColor(it) },
+            onConfirm = { hex ->
+                vm.setPaintColor(hex)
+                vm.addRecentColor(hex)
+                pickerOpen = false
+            },
+            onDismiss = { pickerOpen = false }
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (hex in DEFAULT_RECENT_COLORS) {
+            ColorSwatch(
+                hex = hex,
+                selected = vm.paintColorHex.equals(hex, true),
+                onClick = {
+                    vm.setPaintColor(hex)
+                    vm.addRecentColor(hex)
+                },
+                size = 18
+            )
+        }
+    }
+
+    if (vm.paintDomain == 0) {
+        Spacer(Modifier.height(8.dp))
+        if (vm.paintTool != PAINT_EYEDROPPER && vm.paintTool != PAINT_FILTER) {
+            var radius by remember(vm.paintRadiusDp) { mutableFloatStateOf(vm.paintRadiusDp) }
+            LabeledSlider(
+                label = "Raio",
+                value = radius,
+                valueRange = 4f..180f,
+                display = { "${it.roundToInt()}" },
+                onValueChange = { radius = it },
+                onCommit = { vm.changePaintRadiusDp(radius) }
+            )
+        }
+        if (vm.paintTool != PAINT_EYEDROPPER) {
+            var strength by remember(vm.paintStrength) { mutableFloatStateOf(vm.paintStrength) }
+            LabeledSlider(
+                label = "Força",
+                value = strength,
+                valueRange = 0.02f..1f,
+                display = { formatDecimal(it, 2) },
+                onValueChange = { strength = it },
+                onCommit = { vm.changePaintStrength(strength) }
+            )
+        }
+        if (vm.paintTool == PAINT_BRUSH || vm.paintTool == PAINT_ERASER) {
+            var hardness by remember(vm.paintHardness) { mutableFloatStateOf(vm.paintHardness) }
+            LabeledSlider(
+                label = "Dureza",
+                value = hardness,
+                valueRange = 0f..0.98f,
+                display = { formatDecimal(it, 2) },
+                onValueChange = { hardness = it },
+                onCommit = { vm.changePaintHardness(hardness) }
+            )
+        }
+        if (vm.paintTool != PAINT_EYEDROPPER) {
+            Spacer(Modifier.height(4.dp))
+            KzCheckbox(
+                checked = vm.paintMask,
+                onCheckedChange = { vm.changePaintMask(it) },
+                label = "Pintar máscara da camada ativa"
+            )
+        }
+        if (vm.paintTool == PAINT_FILTER) {
+            Spacer(Modifier.height(4.dp))
+            FlatButton(
+                text = if (vm.paintMask) "Filtrar máscara" else "Filtrar camada ativa",
+                onClick = { vm.paintFilterLayer() },
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+                height = 26
+            )
+        }
+        if (vm.paintTool == PAINT_PROJECT) {
+            Spacer(Modifier.height(6.dp))
+            val rawImages = vm.scene.images.filter { it.mime == "image/x-caligo-rgba" }
+            val current = rawImages.firstOrNull { it.index == vm.paintSourceImage } ?: rawImages.firstOrNull()
+            FieldLabel("Imagem de origem")
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlatButton(
+                    text = "‹",
+                    onClick = {
+                        if (rawImages.isNotEmpty()) {
+                            val idx = rawImages.indexOfFirst { it.index == (current?.index ?: -1) }
+                            val next = (idx - 1 + rawImages.size) % rawImages.size
+                            vm.choosePaintSourceImage(rawImages[next].index)
+                        }
+                    },
+                    enabled = rawImages.size > 1,
+                    modifier = Modifier.width(28.dp),
+                    height = 24
+                )
+                Text(
+                    text = current?.name ?: "Nenhuma imagem",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.PaperDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                FlatButton(
+                    text = "›",
+                    onClick = {
+                        if (rawImages.isNotEmpty()) {
+                            val idx = rawImages.indexOfFirst { it.index == (current?.index ?: -1) }
+                            val next = (idx + 1) % rawImages.size
+                            vm.choosePaintSourceImage(rawImages[next].index)
+                        }
+                    },
+                    enabled = rawImages.size > 1,
+                    modifier = Modifier.width(28.dp),
+                    height = 24
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            var projScale by remember(vm.paintProjectScale) { mutableFloatStateOf(vm.paintProjectScale) }
+            LabeledSlider(
+                label = "Escala",
+                value = projScale,
+                valueRange = 0.1f..8f,
+                display = { formatDecimal(it, 2) },
+                onValueChange = { projScale = it },
+                onCommit = { vm.changePaintProjectScale(projScale) }
+            )
+            Text(
+                text = "A projeção usa as coordenadas de objeto para amostrar a imagem escolhida.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted
+            )
+        }
+    } else {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = if (vm.paintDomain == 2) {
+                "Cada vértice recebe uma cor única compartilhada por todos os cantos."
+            } else {
+                "Cada canto de face recebe sua própria cor."
+            },
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted
+        )
+        Spacer(Modifier.height(6.dp))
+        var radius by remember(vm.paintRadiusDp) { mutableFloatStateOf(vm.paintRadiusDp) }
+        LabeledSlider(
+            label = "Raio",
+            value = radius,
+            valueRange = 4f..180f,
+            display = { "${it.roundToInt()}" },
+            onValueChange = { radius = it },
+            onCommit = { vm.changePaintRadiusDp(radius) }
+        )
+        var strength by remember(vm.paintStrength) { mutableFloatStateOf(vm.paintStrength) }
+        LabeledSlider(
+            label = "Força",
+            value = strength,
+            valueRange = 0.02f..1f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { strength = it },
+            onCommit = { vm.changePaintStrength(strength) }
+        )
+        var hardness by remember(vm.paintHardness) { mutableFloatStateOf(vm.paintHardness) }
+        LabeledSlider(
+            label = "Dureza",
+            value = hardness,
+            valueRange = 0f..0.98f,
+            display = { formatDecimal(it, 2) },
+            onValueChange = { hardness = it },
+            onCommit = { vm.changePaintHardness(hardness) }
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatButton(
+                text = "Preencher tudo",
+                onClick = { vm.paintFillVertex(false) },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+            FlatButton(
+                text = "Preencher seleção",
+                onClick = { vm.paintFillVertex(true) },
+                enabled = vm.scene.mode != MODE_OBJECT,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+
+    if (vm.paintDomain == 0) {
+        Spacer(Modifier.height(10.dp))
+        FieldLabel("Camadas de pintura")
+        Spacer(Modifier.height(4.dp))
+        val layers = mat.paintLayers
+        if (layers.isEmpty()) {
+            Text(
+                text = "Adicione uma camada para pintar sobre o material.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted
+            )
+        }
+        for (index in layers.indices.reversed()) {
+            val layer = layers[index]
+            val activeLayer = index == mat.activePaintLayer
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(26.dp)
+                    .clip(FlatShape)
+                    .background(if (activeLayer) Kz.PanelHigh else Color.Transparent)
+                    .clickable { vm.paintSelectLayer(index) }
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(if (activeLayer) Kz.Ember else Kz.MutedDark, FlatShape)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = layer.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (activeLayer) Kz.Paper else Kz.PaperDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    kind = if (layer.visible) KIconKind.Eye else KIconKind.EyeOff,
+                    onClick = {
+                        vm.paintUpdateLayer(
+                            index, layer.opacity, layer.blend, !layer.visible,
+                            layer.maskInvert, layer.maskStrength
+                        )
+                    },
+                    boxSize = 20,
+                    iconSize = 11,
+                    label = if (layer.visible) "Ocultar camada" else "Mostrar camada"
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatButton(
+                text = "+ Camada",
+                onClick = { vm.paintAddLayer() },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+            FlatButton(
+                text = "Renomear",
+                onClick = {
+                    val index = mat.activePaintLayer
+                    if (index >= 0 && index < layers.size) {
+                        renameIndex = index
+                        renameText = layers[index].name
+                    }
+                },
+                enabled = mat.activePaintLayer in layers.indices,
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+            IconButton(
+                kind = KIconKind.Trash,
+                onClick = {
+                    if (mat.activePaintLayer in layers.indices) vm.paintRemoveLayer(mat.activePaintLayer)
+                },
+                enabled = mat.activePaintLayer in layers.indices,
+                boxSize = 24,
+                iconSize = 12,
+                label = "Remover camada de pintura"
+            )
+        }
+        val activeIndex = mat.activePaintLayer
+        if (activeIndex in layers.indices) {
+            val layer = layers[activeIndex]
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlatButton(
+                    text = "Descer",
+                    onClick = { vm.paintMoveLayer(activeIndex, -1) },
+                    enabled = activeIndex > 0,
+                    modifier = Modifier.weight(1f),
+                    height = 22
+                )
+                FlatButton(
+                    text = "Subir",
+                    onClick = { vm.paintMoveLayer(activeIndex, 1) },
+                    enabled = activeIndex < layers.size - 1,
+                    modifier = Modifier.weight(1f),
+                    height = 22
+                )
+                FlatButton(
+                    text = "Máscara",
+                    onClick = { vm.paintToggleLayerMask(activeIndex, layer.mask < 0) },
+                    active = layer.mask >= 0,
+                    modifier = Modifier.weight(1f),
+                    height = 22
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            var opacity by remember(activeIndex, layer.opacity) { mutableFloatStateOf(layer.opacity) }
+            LabeledSlider(
+                label = "Opacidade",
+                value = opacity,
+                valueRange = 0f..1f,
+                display = { formatDecimal(it, 2) },
+                onValueChange = { opacity = it },
+                onCommit = {
+                    vm.paintUpdateLayer(
+                        activeIndex, opacity, layer.blend, layer.visible,
+                        layer.maskInvert, layer.maskStrength
+                    )
+                }
+            )
+            Spacer(Modifier.height(4.dp))
+            FieldLabel("Mistura")
+            Spacer(Modifier.height(3.dp))
+            val blendRows = (PAINT_BLEND_NAMES.size + 1) / 2
+            for (row in 0 until blendRows) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    for (col in 0..1) {
+                        val blend = row * 2 + col
+                        if (blend < PAINT_BLEND_NAMES.size) {
+                            FlatButton(
+                                text = PAINT_BLEND_NAMES[blend],
+                                onClick = {
+                                    vm.paintUpdateLayer(
+                                        activeIndex, layer.opacity, blend, layer.visible,
+                                        layer.maskInvert, layer.maskStrength
+                                    )
+                                },
+                                active = layer.blend == blend,
+                                modifier = Modifier.weight(1f),
+                                height = 20
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (row < blendRows - 1) Spacer(Modifier.height(3.dp))
+            }
+            if (layer.mask >= 0) {
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FlatButton(
+                        text = "Inverter máscara",
+                        onClick = {
+                            vm.paintUpdateLayer(
+                                activeIndex, layer.opacity, layer.blend, layer.visible,
+                                !layer.maskInvert, layer.maskStrength
+                            )
+                        },
+                        active = layer.maskInvert,
+                        modifier = Modifier.weight(1f),
+                        height = 22
+                    )
+                }
+                var maskStrength by remember(activeIndex, layer.maskStrength) { mutableFloatStateOf(layer.maskStrength) }
+                LabeledSlider(
+                    label = "Máscara",
+                    value = maskStrength,
+                    valueRange = 0f..1f,
+                    display = { formatDecimal(it, 2) },
+                    onValueChange = { maskStrength = it },
+                    onCommit = {
+                        vm.paintUpdateLayer(
+                            activeIndex, layer.opacity, layer.blend, layer.visible,
+                            layer.maskInvert, maskStrength
+                        )
+                    }
+                )
+                Text(
+                    text = "Ative Pintar máscara para pintar preto ou branco na máscara da camada ativa.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.Muted
+                )
+            }
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    FieldLabel("Bake para textura")
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (size in listOf(256, 512, 1024, 2048)) {
+            FlatButton(
+                text = "$size",
+                onClick = { bakeSize = size },
+                active = bakeSize == size,
+                modifier = Modifier.weight(1f),
+                height = 22
+            )
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (kind in 0..1) {
+            FlatButton(
+                text = BAKE_KIND_NAMES[kind],
+                onClick = { vm.bakePaintTexture(kind, bakeSize) },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+    Spacer(Modifier.height(3.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (kind in 2..3) {
+            FlatButton(
+                text = BAKE_KIND_NAMES[kind],
+                onClick = { vm.bakePaintTexture(kind, bakeSize) },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+    }
+    Spacer(Modifier.height(3.dp))
+    Text(
+        text = "O bake gera uma imagem crua a partir das UVs do objeto ativo: cor, normal em espaço tangente, oclusão por raios e iluminação das luzes da cena. Atribua a imagem no material.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.Muted
+    )
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = "Arraste um dedo sobre a malha para pintar. Dois dedos giram, movem e aproximam a câmera. Cada pincelada vira um passo no desfazer.",
+        style = MaterialTheme.typography.labelSmall,
+        color = Kz.PaperDim
+    )
+
+    if (renameIndex >= 0) {
+        Dialog(onDismissRequest = { renameIndex = -1 }) {
+            Surface(
+                shape = FlatShape,
+                color = Kz.Panel,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Kz.BorderSoft),
+                modifier = Modifier.width(300.dp)
+            ) {
+                Column {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Kz.InkLift)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Renomear camada de pintura", style = MaterialTheme.typography.titleSmall, color = Kz.Paper)
+                    }
+                    HDivider()
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        KzTextField(
+                            value = renameText,
+                            onValueChange = { renameText = it.take(32) },
+                            placeholder = "Nome da camada"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        FlatButton(text = "Cancelar", onClick = { renameIndex = -1 })
+                        Spacer(Modifier.width(6.dp))
+                        FlatButton(
+                            text = "Renomear",
+                            primary = true,
+                            enabled = renameText.isNotBlank(),
+                            onClick = {
+                                vm.paintRenameLayer(renameIndex, renameText)
+                                renameIndex = -1
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

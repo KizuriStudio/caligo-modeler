@@ -13,13 +13,14 @@
 
 #include "caligo/material.hpp"
 #include "caligo/scene.hpp"
+#include "image_io.hpp"
 
 namespace caligo {
 
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 7;
+constexpr uint32_t kProjectVersion = 8;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -59,6 +60,30 @@ std::string ObjName(const std::string& name) {
   std::string out;
   for (char c : name) out += (c == ' ' || c == '\t') ? '_' : c;
   return out.empty() ? std::string("Objeto") : out;
+}
+
+std::string JsonEscape(const std::string& text) {
+  std::string out;
+  out.reserve(text.size() + 8);
+  for (unsigned char c : text) {
+    switch (c) {
+      case '"': out += "\\\""; break;
+      case '\\': out += "\\\\"; break;
+      case '\n': out += "\\n"; break;
+      case '\r': out += "\\r"; break;
+      case '\t': out += "\\t"; break;
+      default:
+        if (c < 0x20) {
+          char buf[8];
+          std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+          out += buf;
+        } else {
+          out += static_cast<char>(c);
+        }
+        break;
+    }
+  }
+  return out;
 }
 
 std::string Fmt(float v, int decimals = 6) {
@@ -163,6 +188,26 @@ void WriteMaterialTail(std::ostream& out, const Material& material) {
     WritePod(out, static_cast<int32_t>(link.toNode));
     WritePod(out, static_cast<int32_t>(link.toSocket));
   }
+  // Version 8 paint layer block.
+  WritePod(out, static_cast<int32_t>(material.activePaintLayer));
+  WritePod(out, material.paintBaseColor.x);
+  WritePod(out, material.paintBaseColor.y);
+  WritePod(out, material.paintBaseColor.z);
+  WritePod(out, static_cast<int32_t>(material.paintBaseImage));
+  const uint32_t paintLayerCount = static_cast<uint32_t>(material.paintLayers.size());
+  WritePod(out, paintLayerCount);
+  for (const PaintLayer& layer : material.paintLayers) {
+    WriteString(out, layer.name);
+    WritePod(out, static_cast<int32_t>(layer.image));
+    WritePod(out, static_cast<int32_t>(layer.maskImage));
+    WritePod(out, layer.opacity);
+    WritePod(out, static_cast<int32_t>(layer.blend));
+    const uint8_t visible = layer.visible ? 1 : 0;
+    const uint8_t invert = layer.maskInvert ? 1 : 0;
+    WritePod(out, visible);
+    WritePod(out, invert);
+    WritePod(out, layer.maskStrength);
+  }
 }
 
 bool ReadMaterialTail(std::istream& in, Material& material, uint32_t version) {
@@ -241,6 +286,49 @@ bool ReadMaterialTail(std::istream& in, Material& material, uint32_t version) {
     }
     link = {static_cast<int>(fromNode), static_cast<int>(fromSocket), static_cast<int>(toNode),
             static_cast<int>(toSocket)};
+  }
+  if (version >= 8) {
+    int32_t activePaintLayer = -1;
+    int32_t paintBaseImage = -1;
+    if (!ReadPod(in, activePaintLayer) || !ReadPod(in, material.paintBaseColor.x) ||
+        !ReadPod(in, material.paintBaseColor.y) || !ReadPod(in, material.paintBaseColor.z) ||
+        !ReadPod(in, paintBaseImage)) {
+      return false;
+    }
+    material.activePaintLayer = activePaintLayer;
+    material.paintBaseImage = static_cast<int>(paintBaseImage);
+    for (float* c : {&material.paintBaseColor.x, &material.paintBaseColor.y, &material.paintBaseColor.z}) {
+      if (!std::isfinite(*c)) *c = 0.0f;
+      *c = Clamp(*c, 0.0f, 1.0f);
+    }
+    uint32_t layerCount = 0;
+    if (!ReadPod(in, layerCount) || layerCount > 256) return false;
+    material.paintLayers.resize(layerCount);
+    for (PaintLayer& layer : material.paintLayers) {
+      int32_t image = -1;
+      int32_t mask = -1;
+      int32_t blend = 0;
+      uint8_t visible = 1;
+      uint8_t invert = 0;
+      if (!ReadString(in, layer.name)) return false;
+      if (!ReadPod(in, image) || !ReadPod(in, mask) || !ReadPod(in, layer.opacity) || !ReadPod(in, blend) ||
+          !ReadPod(in, visible) || !ReadPod(in, invert) || !ReadPod(in, layer.maskStrength)) {
+        return false;
+      }
+      layer.image = static_cast<int>(image);
+      layer.maskImage = static_cast<int>(mask);
+      layer.opacity = std::isfinite(layer.opacity) ? Clamp(layer.opacity, 0.0f, 1.0f) : 1.0f;
+      layer.blend = ClampInt(static_cast<int>(blend), 0, 7);
+      layer.visible = visible != 0;
+      layer.maskInvert = invert != 0;
+      layer.maskStrength = std::isfinite(layer.maskStrength) ? Clamp(layer.maskStrength, 0.0f, 1.0f) : 1.0f;
+    }
+    if (material.paintLayers.empty()) {
+      material.activePaintLayer = -1;
+    } else {
+      material.activePaintLayer =
+          ClampInt(material.activePaintLayer, -1, static_cast<int>(material.paintLayers.size()) - 1);
+    }
   }
   (void)version;
   return true;
@@ -999,11 +1087,97 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   }
   if (visible.empty()) return false;
 
-  std::vector<GlbObjectData> data(visible.size());
-  std::vector<bool> hasMesh(visible.size(), false);
   std::vector<uint8_t> bin;
-  const float cosLimit = std::cos(40.0f * kPi / 180.0f);
+  struct GlbView {
+    size_t offset = 0;
+    size_t length = 0;
+    int target = -1;
+  };
+  std::vector<GlbView> views;
+  std::vector<std::string> accessorJson;
+  struct GlbImageOut {
+    int view = -1;
+    std::string mime;
+    std::string name;
+  };
+  std::vector<GlbImageOut> images;
+  std::vector<int> textures;
+  std::unordered_map<int, int> imageToTexture;
+  struct GlbMaterialOut {
+    std::string name;
+    Material material;
+    int baseTex = -1;
+    int mrTex = -1;
+    int normalTex = -1;
+    int occTex = -1;
+  };
+  std::vector<GlbMaterialOut> materials;
+  struct GlbPrimOut {
+    int posAcc = -1;
+    int normAcc = -1;
+    int uvAcc = -1;
+    int colorAcc = -1;
+    int idxAcc = -1;
+    int material = -1;
+    bool hasUV = false;
+    bool hasColor = false;
+  };
+  struct GlbMeshOut {
+    std::string name;
+    std::vector<GlbPrimOut> prims;
+  };
+  std::vector<GlbMeshOut> meshes;
+  std::vector<int> meshByVisible(visible.size(), -1);
 
+  auto addView = [&](size_t offset, size_t length, int target) {
+    GlbView view;
+    view.offset = offset;
+    view.length = length;
+    view.target = target;
+    views.push_back(view);
+    return static_cast<int>(views.size()) - 1;
+  };
+  auto addAccessor = [&](const std::string& body) {
+    accessorJson.push_back(body);
+    return static_cast<int>(accessorJson.size()) - 1;
+  };
+  auto ensureTexture = [&](int imageIndex) -> int {
+    if (imageIndex < 0 || imageIndex >= static_cast<int>(doc.state.images.size())) return -1;
+    auto cached = imageToTexture.find(imageIndex);
+    if (cached != imageToTexture.end()) return cached->second;
+    const ImageAsset& asset = doc.state.images[static_cast<size_t>(imageIndex)];
+    std::vector<uint8_t> bytes;
+    std::string mime = asset.mime;
+    if (asset.mime == kRawImageMime) {
+      int w = 0;
+      int h = 0;
+      const uint8_t* pixels = nullptr;
+      if (!DecodeRawImage(asset.mime, asset.bytes, &w, &h, &pixels)) return -1;
+      bytes = EncodePngRgba(pixels, w, h);
+      mime = "image/png";
+    } else if (asset.mime == "image/png" || asset.mime == "image/jpeg") {
+      bytes = asset.bytes;
+    } else {
+      return -1;
+    }
+    if (bytes.empty()) return -1;
+    Align4(bin);
+    const size_t offset = bin.size();
+    AppendBytes(bin, bytes.data(), bytes.size());
+    Align4(bin);
+    GlbImageOut image;
+    image.view = addView(offset, bytes.size(), -1);
+    image.mime = mime;
+    image.name = asset.name;
+    images.push_back(std::move(image));
+    const int imageOut = static_cast<int>(images.size()) - 1;
+    textures.push_back(imageOut);
+    const int texIndex = static_cast<int>(textures.size()) - 1;
+    imageToTexture[imageIndex] = texIndex;
+    return texIndex;
+  };
+
+  const float cosLimit = std::cos(40.0f * kPi / 180.0f);
   for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
     if (object.mesh.Empty() && !object.HasEnabledModifiers()) continue;
@@ -1011,73 +1185,174 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     if (eval.faces.empty()) continue;
     const Topology topo = BuildTopology(eval);
     std::vector<Vec3> faceNormals(eval.FaceCount());
-    for (int f = 0; f < eval.FaceCount(); ++f) faceNormals[f] = FaceNormal(eval, f);
-    GlbObjectData& d = data[oi];
-    bool anyPoint = false;
+    for (int f = 0; f < eval.FaceCount(); ++f) faceNormals[static_cast<size_t>(f)] = FaceNormal(eval, f);
+    const bool hasUV = eval.cornerUV.size() == eval.CornerCount();
+    const bool hasColor = eval.cornerColor.size() == eval.CornerCount();
+    const int materialCount = std::max(1, object.MaterialCount());
+    std::vector<int> faceSlot(static_cast<size_t>(eval.FaceCount()), 0);
+    std::vector<bool> used(static_cast<size_t>(materialCount), false);
     for (int f = 0; f < eval.FaceCount(); ++f) {
-      const Face& face = eval.faces[f];
-      const int n = static_cast<int>(face.v.size());
-      if (n < 3) continue;
-      const int cornerBase = d.vertexCount;
-      for (int i = 0; i < n; ++i) {
-        const int v = face.v[i];
-        Vec3 normalSum{0.0f, 0.0f, 0.0f};
-        for (int g : topo.vertexFaces[v]) {
-          if (Dot(faceNormals[f], faceNormals[g]) >= cosLimit) normalSum += faceNormals[g];
-        }
-        const Vec3 nrm = LengthSq(normalSum) > 1.0e-10f ? Normalize(normalSum) : faceNormals[f];
-        const Vec3& p = eval.positions[v];
-        d.positions.push_back(p.x);
-        d.positions.push_back(p.y);
-        d.positions.push_back(p.z);
-        d.normals.push_back(nrm.x);
-        d.normals.push_back(nrm.y);
-        d.normals.push_back(nrm.z);
-        if (!anyPoint) {
-          d.min = p;
-          d.max = p;
-          anyPoint = true;
-        } else {
-          d.min = MinVec(d.min, p);
-          d.max = MaxVec(d.max, p);
-        }
-        d.vertexCount++;
-      }
-      const auto tris = TriangulateFace(eval, f);
-      for (const auto& tri : tris) {
-        int c[3] = {-1, -1, -1};
-        for (int k = 0; k < 3; ++k) {
-          for (int i = 0; i < n; ++i) {
-            if (face.v[i] == tri[k]) {
-              c[k] = i;
-              break;
+      const int slot = ClampInt(static_cast<int>(FaceMaterialAt(eval, f)), 0, materialCount - 1);
+      faceSlot[static_cast<size_t>(f)] = slot;
+      used[static_cast<size_t>(slot)] = true;
+    }
+    GlbMeshOut meshOut;
+    meshOut.name = JsonEscape(ObjName(object.name));
+    for (int slot = 0; slot < materialCount; ++slot) {
+      if (!used[static_cast<size_t>(slot)]) continue;
+      const Material& mat = object.MaterialSlot(slot);
+      GlbMaterialOut matOut;
+      matOut.name = ObjName(object.name);
+      if (materialCount > 1) matOut.name += "_" + std::to_string(slot);
+      matOut.material = mat;
+      matOut.baseTex = ensureTexture(mat.baseColorImage);
+      matOut.mrTex = ensureTexture(mat.metallicRoughnessImage);
+      matOut.normalTex = ensureTexture(mat.normalImage);
+      matOut.occTex = ensureTexture(mat.occlusionImage);
+      const int materialIndex = static_cast<int>(materials.size());
+      materials.push_back(std::move(matOut));
+
+      std::vector<float> positions;
+      std::vector<float> normals;
+      std::vector<float> uvs;
+      std::vector<float> colors;
+      std::vector<uint32_t> indices;
+      Vec3 minP{0.0f, 0.0f, 0.0f};
+      Vec3 maxP{0.0f, 0.0f, 0.0f};
+      bool anyPoint = false;
+      int vertexCount = 0;
+      for (int f = 0; f < eval.FaceCount(); ++f) {
+        if (faceSlot[static_cast<size_t>(f)] != slot) continue;
+        const Face& face = eval.faces[static_cast<size_t>(f)];
+        const int n = static_cast<int>(face.v.size());
+        if (n < 3) continue;
+        const int cornerBase = vertexCount;
+        const size_t sourceBase = CornerOffset(eval, f);
+        for (int i = 0; i < n; ++i) {
+          const int v = face.v[static_cast<size_t>(i)];
+          Vec3 normalSum{0.0f, 0.0f, 0.0f};
+          for (int g : topo.vertexFaces[static_cast<size_t>(v)]) {
+            if (Dot(faceNormals[static_cast<size_t>(f)], faceNormals[static_cast<size_t>(g)]) >= cosLimit) {
+              normalSum += faceNormals[static_cast<size_t>(g)];
             }
           }
+          const Vec3 nrm = LengthSq(normalSum) > 1.0e-10f ? Normalize(normalSum) : faceNormals[static_cast<size_t>(f)];
+          const Vec3& p = eval.positions[static_cast<size_t>(v)];
+          positions.push_back(p.x);
+          positions.push_back(p.y);
+          positions.push_back(p.z);
+          normals.push_back(nrm.x);
+          normals.push_back(nrm.y);
+          normals.push_back(nrm.z);
+          if (hasUV) {
+            const Vec2& uv = eval.cornerUV[sourceBase + static_cast<size_t>(i)];
+            uvs.push_back(uv.x);
+            uvs.push_back(uv.y);
+          }
+          if (hasColor) {
+            const Vec4& c = eval.cornerColor[sourceBase + static_cast<size_t>(i)];
+            colors.push_back(c.x);
+            colors.push_back(c.y);
+            colors.push_back(c.z);
+            colors.push_back(c.w);
+          }
+          if (!anyPoint) {
+            minP = p;
+            maxP = p;
+            anyPoint = true;
+          } else {
+            minP = MinVec(minP, p);
+            maxP = MaxVec(maxP, p);
+          }
+          vertexCount++;
         }
-        if (c[0] < 0 || c[1] < 0 || c[2] < 0) continue;
-        d.indices.push_back(static_cast<uint32_t>(cornerBase + c[0]));
-        d.indices.push_back(static_cast<uint32_t>(cornerBase + c[1]));
-        d.indices.push_back(static_cast<uint32_t>(cornerBase + c[2]));
+        const auto tris = TriangulateFace(eval, f);
+        for (const auto& tri : tris) {
+          int c[3] = {-1, -1, -1};
+          for (int k = 0; k < 3; ++k) {
+            for (int i = 0; i < n; ++i) {
+              if (face.v[static_cast<size_t>(i)] == tri[static_cast<size_t>(k)]) {
+                c[k] = i;
+                break;
+              }
+            }
+          }
+          if (c[0] < 0 || c[1] < 0 || c[2] < 0) continue;
+          indices.push_back(static_cast<uint32_t>(cornerBase + c[0]));
+          indices.push_back(static_cast<uint32_t>(cornerBase + c[1]));
+          indices.push_back(static_cast<uint32_t>(cornerBase + c[2]));
+        }
       }
+      if (vertexCount == 0 || indices.empty()) {
+        materials.pop_back();
+        continue;
+      }
+
+      auto appendVecFloats = [&](const std::vector<float>& values, int target) {
+        Align4(bin);
+        const size_t offset = bin.size();
+        AppendBytes(bin, values.data(), values.size() * sizeof(float));
+        Align4(bin);
+        return addView(offset, values.size() * sizeof(float), target);
+      };
+      GlbPrimOut prim;
+      prim.material = materialIndex;
+      prim.hasUV = hasUV;
+      prim.hasColor = hasColor;
+      const int posView = appendVecFloats(positions, 34962);
+      const int normView = appendVecFloats(normals, 34962);
+      int uvView = -1;
+      int colorView = -1;
+      if (hasUV) uvView = appendVecFloats(uvs, 34962);
+      if (hasColor) colorView = appendVecFloats(colors, 34962);
+      Align4(bin);
+      const size_t idxOffset = bin.size();
+      AppendBytes(bin, indices.data(), indices.size() * sizeof(uint32_t));
+      Align4(bin);
+      const int idxView = addView(idxOffset, indices.size() * sizeof(uint32_t), 34963);
+
+      {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << posView << ",\"componentType\":5126,\"count\":" << vertexCount
+          << ",\"type\":\"VEC3\",\"min\":[" << FmtG(minP.x) << "," << FmtG(minP.y) << "," << FmtG(minP.z)
+          << "],\"max\":[" << FmtG(maxP.x) << "," << FmtG(maxP.y) << "," << FmtG(maxP.z) << "]}";
+        prim.posAcc = addAccessor(b.str());
+      }
+      {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << normView << ",\"componentType\":5126,\"count\":" << vertexCount
+          << ",\"type\":\"VEC3\"}";
+        prim.normAcc = addAccessor(b.str());
+      }
+      if (hasUV) {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << uvView << ",\"componentType\":5126,\"count\":" << vertexCount
+          << ",\"type\":\"VEC2\"}";
+        prim.uvAcc = addAccessor(b.str());
+      }
+      if (hasColor) {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << colorView << ",\"componentType\":5126,\"count\":" << vertexCount
+          << ",\"type\":\"VEC4\"}";
+        prim.colorAcc = addAccessor(b.str());
+      }
+      {
+        std::ostringstream b;
+        b << "{\"bufferView\":" << idxView << ",\"componentType\":5125,\"count\":" << indices.size()
+          << ",\"type\":\"SCALAR\"}";
+        prim.idxAcc = addAccessor(b.str());
+      }
+      meshOut.prims.push_back(prim);
     }
-    d.indexCount = static_cast<int>(d.indices.size());
-    if (d.vertexCount == 0 || d.indexCount == 0) continue;
-    hasMesh[oi] = true;
-    Align4(bin);
-    d.positionOffset = bin.size();
-    AppendBytes(bin, d.positions.data(), d.positions.size() * sizeof(float));
-    Align4(bin);
-    d.normalOffset = bin.size();
-    AppendBytes(bin, d.normals.data(), d.normals.size() * sizeof(float));
-    Align4(bin);
-    d.indexOffset = bin.size();
-    AppendBytes(bin, d.indices.data(), d.indices.size() * sizeof(uint32_t));
-    Align4(bin);
+    if (!meshOut.prims.empty()) {
+      meshByVisible[oi] = static_cast<int>(meshes.size());
+      meshes.push_back(std::move(meshOut));
+    }
   }
 
   int validCount = 0;
   for (size_t oi = 0; oi < visible.size(); ++oi) {
-    if (hasMesh[oi]) validCount++;
+    if (meshByVisible[oi] >= 0) validCount++;
   }
   if (validCount == 0) return false;
 
@@ -1096,6 +1371,17 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   std::ostringstream json;
   json << "{";
   json << "\"asset\":{\"version\":\"2.0\",\"generator\":\"Caligo Modeler\"},";
+  bool usedEmissiveExtension = false;
+  for (const GlbMaterialOut& m : materials) {
+    if (m.material.emissionStrength > 1.0001f &&
+        (m.material.emissive.x > 0.0f || m.material.emissive.y > 0.0f || m.material.emissive.z > 0.0f)) {
+      usedEmissiveExtension = true;
+      break;
+    }
+  }
+  if (usedEmissiveExtension) {
+    json << "\"extensionsUsed\":[\"KHR_materials_emissive_strength\"],";
+  }
   json << "\"scene\":0,";
   json << "\"scenes\":[{\"nodes\":[";
   for (size_t i = 0; i < roots.size(); ++i) {
@@ -1104,88 +1390,69 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   }
   json << "]}],";
 
-  // Accessors and buffer views are indexed per object in order.
-  int nextAccessor = 0;
-  int nextView = 0;
-  std::ostringstream acc;
-  std::ostringstream views;
-  std::ostringstream meshes;
+  std::ostringstream meshesJson;
+  for (size_t mi = 0; mi < meshes.size(); ++mi) {
+    if (mi > 0) meshesJson << ",";
+    const GlbMeshOut& mesh = meshes[mi];
+    meshesJson << "{\"name\":\"" << mesh.name << "\",\"primitives\":[";
+    for (size_t pi = 0; pi < mesh.prims.size(); ++pi) {
+      if (pi > 0) meshesJson << ",";
+      const GlbPrimOut& prim = mesh.prims[pi];
+      meshesJson << "{\"attributes\":{\"POSITION\":" << prim.posAcc << ",\"NORMAL\":" << prim.normAcc;
+      if (prim.hasUV) meshesJson << ",\"TEXCOORD_0\":" << prim.uvAcc;
+      if (prim.hasColor) meshesJson << ",\"COLOR_0\":" << prim.colorAcc;
+      meshesJson << "},\"indices\":" << prim.idxAcc << ",\"material\":" << prim.material << ",\"mode\":4}";
+    }
+    meshesJson << "]}";
+  }
+
+  std::ostringstream materialsJson;
+  for (size_t mi = 0; mi < materials.size(); ++mi) {
+    if (mi > 0) materialsJson << ",";
+    const GlbMaterialOut& m = materials[mi];
+    const Material& mat = m.material;
+    const float opacity = std::isfinite(mat.opacity) ? Clamp(mat.opacity, 0.0f, 1.0f) : 1.0f;
+    materialsJson << "{\"name\":\"" << JsonEscape(m.name) << "\",\"pbrMetallicRoughness\":{";
+    materialsJson << "\"baseColorFactor\":[" << FmtG(mat.color.x) << "," << FmtG(mat.color.y) << ","
+                  << FmtG(mat.color.z) << "," << FmtG(opacity) << "],\"metallicFactor\":" << FmtG(mat.metalness)
+                  << ",\"roughnessFactor\":" << FmtG(mat.roughness);
+    if (m.baseTex >= 0) {
+      materialsJson << ",\"baseColorTexture\":{\"index\":" << m.baseTex << "}";
+    }
+    if (m.mrTex >= 0) {
+      materialsJson << ",\"metallicRoughnessTexture\":{\"index\":" << m.mrTex << "}";
+    }
+    materialsJson << "}";
+    if (m.normalTex >= 0) {
+      materialsJson << ",\"normalTexture\":{\"index\":" << m.normalTex
+                    << ",\"scale\":" << FmtG(mat.normalStrength) << "}";
+    }
+    if (m.occTex >= 0) {
+      materialsJson << ",\"occlusionTexture\":{\"index\":" << m.occTex
+                    << ",\"strength\":" << FmtG(mat.occlusionStrength) << "}";
+    }
+    const float strength = mat.emissionStrength;
+    if (strength > 0.0f && (mat.emissive.x > 0.0f || mat.emissive.y > 0.0f || mat.emissive.z > 0.0f)) {
+      if (strength > 1.0001f) {
+        materialsJson << ",\"emissiveFactor\":[" << FmtG(mat.emissive.x) << "," << FmtG(mat.emissive.y) << ","
+                      << FmtG(mat.emissive.z) << "]";
+        materialsJson << ",\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":"
+                      << FmtG(strength) << "}}";
+      } else {
+        materialsJson << ",\"emissiveFactor\":[" << FmtG(mat.emissive.x * strength) << ","
+                      << FmtG(mat.emissive.y * strength) << "," << FmtG(mat.emissive.z * strength) << "]";
+      }
+    }
+    if (opacity < 0.999f) materialsJson << ",\"alphaMode\":\"BLEND\"";
+    materialsJson << "}";
+  }
+
   std::ostringstream nodes;
-  std::ostringstream materials;
-  bool firstAccessor = true;
-  bool firstView = true;
-  bool firstMesh = true;
-  bool firstNode = true;
-  bool firstMaterial = true;
-  int meshIndex = 0;
-  int materialIndex = 0;
   for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
-    if (hasMesh[oi]) {
-      const GlbObjectData& d = data[oi];
-      const int posAcc = nextAccessor++;
-      const int normAcc = nextAccessor++;
-      const int idxAcc = nextAccessor++;
-      const int posView = nextView++;
-      const int normView = nextView++;
-      const int idxView = nextView++;
-
-      auto addView = [&](int byteOffset, int byteLength, int target) {
-        if (!firstView) views << ",";
-        firstView = false;
-        views << "{\"buffer\":0,\"byteOffset\":" << byteOffset << ",\"byteLength\":" << byteLength
-              << ",\"target\":" << target << "}";
-      };
-      addView(static_cast<int>(d.positionOffset), static_cast<int>(d.positions.size() * sizeof(float)), 34962);
-      addView(static_cast<int>(d.normalOffset), static_cast<int>(d.normals.size() * sizeof(float)), 34962);
-      addView(static_cast<int>(d.indexOffset), static_cast<int>(d.indices.size() * sizeof(uint32_t)), 34963);
-
-      auto addAccessor = [&](const std::string& body) {
-        if (!firstAccessor) acc << ",";
-        firstAccessor = false;
-        acc << body;
-      };
-      {
-        std::ostringstream b;
-        b << "{\"bufferView\":" << posView << ",\"componentType\":5126,\"count\":" << d.vertexCount
-          << ",\"type\":\"VEC3\",\"min\":[" << FmtG(d.min.x) << "," << FmtG(d.min.y) << "," << FmtG(d.min.z)
-          << "],\"max\":[" << FmtG(d.max.x) << "," << FmtG(d.max.y) << "," << FmtG(d.max.z) << "]}";
-        addAccessor(b.str());
-      }
-      {
-        std::ostringstream b;
-        b << "{\"bufferView\":" << normView << ",\"componentType\":5126,\"count\":" << d.vertexCount
-          << ",\"type\":\"VEC3\"}";
-        addAccessor(b.str());
-      }
-      {
-        std::ostringstream b;
-        b << "{\"bufferView\":" << idxView << ",\"componentType\":5125,\"count\":" << d.indexCount
-          << ",\"type\":\"SCALAR\"}";
-        addAccessor(b.str());
-      }
-
-      if (!firstMesh) meshes << ",";
-      firstMesh = false;
-      meshes << "{\"name\":\"" << ObjName(object.name) << "\",\"primitives\":[{\"attributes\":{\"POSITION\":" << posAcc
-             << ",\"NORMAL\":" << normAcc << "},\"indices\":" << idxAcc << ",\"material\":" << materialIndex << "}]}";
-
-      if (!firstMaterial) materials << ",";
-      firstMaterial = false;
-      materials << "{\"name\":\"" << ObjName(object.name) << "\",\"pbrMetallicRoughness\":{\"baseColorFactor\":["
-               << FmtG(object.material.color.x) << "," << FmtG(object.material.color.y) << ","
-               << FmtG(object.material.color.z) << ",1],\"metallicFactor\":" << FmtG(object.material.metalness)
-               << ",\"roughnessFactor\":" << FmtG(object.material.roughness) << "}}";
-    }
-
-    if (!firstNode) nodes << ",";
-    firstNode = false;
-    nodes << "{\"name\":\"" << ObjName(object.name) << "\"";
-    if (hasMesh[oi]) {
-      nodes << ",\"mesh\":" << meshIndex;
-      meshIndex++;
-      materialIndex++;
-    }
+    if (oi > 0) nodes << ",";
+    nodes << "{\"name\":\"" << JsonEscape(ObjName(object.name)) << "\"";
+    if (meshByVisible[oi] >= 0) nodes << ",\"mesh\":" << meshByVisible[oi];
     if (LengthSq(object.position) > 0.0f) {
       nodes << ",\"translation\":[" << FmtG(object.position.x) << "," << FmtG(object.position.y) << ","
             << FmtG(object.position.z) << "]";
@@ -1209,17 +1476,39 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     }
     nodes << "}";
   }
-  (void)nextAccessor;
-  (void)nextView;
 
   json << "\"nodes\":[" << nodes.str() << "],";
-  if (firstMesh) json << "\"meshes\":[],";
-  else json << "\"meshes\":[" << meshes.str() << "],";
-  if (firstMaterial) json << "\"materials\":[],";
-  else json << "\"materials\":[" << materials.str() << "],";
-  json << "\"accessors\":[" << acc.str() << "],";
-  json << "\"bufferViews\":[" << views.str() << "],";
-  json << "\"buffers\":[{\"byteLength\":" << bin.size() << "}]";
+  json << "\"meshes\":[" << meshesJson.str() << "],";
+  json << "\"materials\":[" << materialsJson.str() << "],";
+  if (!images.empty()) {
+    std::ostringstream imagesJson;
+    for (size_t ii = 0; ii < images.size(); ++ii) {
+      if (ii > 0) imagesJson << ",";
+      imagesJson << "{\"name\":\"" << JsonEscape(images[ii].name) << "\",\"mimeType\":\"" << images[ii].mime
+                 << "\",\"bufferView\":" << images[ii].view << "}";
+    }
+    json << "\"images\":[" << imagesJson.str() << "],";
+    std::ostringstream texturesJson;
+    for (size_t ti = 0; ti < textures.size(); ++ti) {
+      if (ti > 0) texturesJson << ",";
+      texturesJson << "{\"source\":" << textures[ti] << ",\"sampler\":0}";
+    }
+    json << "\"textures\":[" << texturesJson.str() << "],";
+    json << "\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}],";
+  }
+  json << "\"accessors\":[";
+  for (size_t ai = 0; ai < accessorJson.size(); ++ai) {
+    if (ai > 0) json << ",";
+    json << accessorJson[ai];
+  }
+  json << "],\"bufferViews\":[";
+  for (size_t vi = 0; vi < views.size(); ++vi) {
+    if (vi > 0) json << ",";
+    json << "{\"buffer\":0,\"byteOffset\":" << views[vi].offset << ",\"byteLength\":" << views[vi].length;
+    if (views[vi].target >= 0) json << ",\"target\":" << views[vi].target;
+    json << "}";
+  }
+  json << "],\"buffers\":[{\"byteLength\":" << bin.size() << "}]";
   json << "}";
 
   std::string jsonText = json.str();
@@ -1244,7 +1533,6 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   if (!bin.empty()) out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
   return static_cast<bool>(out);
 }
-
 bool ImportOBJFile(Document& doc, const std::string& path) {
   std::ifstream in(path);
   if (!in) return false;

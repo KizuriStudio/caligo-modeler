@@ -325,4 +325,37 @@ object NativeBridge {
     )
     external fun copyViewToSceneCamera(handle: Long)
     external fun useSceneCamera(handle: Long)
+
+    external fun setPaintMode(handle: Long, on: Boolean)
+    external fun setPaintDomain(handle: Long, domain: Int)
+    external fun paintAddLayer(handle: Long, name: String, size: Int): Int
+    external fun paintRemoveLayer(handle: Long, index: Int): Boolean
+    external fun paintSelectLayer(handle: Long, index: Int): Boolean
+    external fun paintUpdateLayer(
+        handle: Long, index: Int, opacity: Float, blend: Int, visible: Boolean, maskInvert: Boolean,
+        maskStrength: Float
+    ): Boolean
+    external fun paintRenameLayer(handle: Long, index: Int, name: String): Boolean
+    external fun paintMoveLayer(handle: Long, index: Int, delta: Int): Boolean
+    external fun paintSetLayerMask(handle: Long, index: Int, enabled: Boolean): Boolean
+    external fun paintBegin(
+        handle: Long, x: Float, y: Float, r: Float, g: Float, b: Float, a: Float, radiusPx: Float,
+        strength: Float, hardness: Float, tool: Int, mask: Boolean
+    ): Boolean
+    external fun paintBeginProject(
+        handle: Long, x: Float, y: Float, sourceImage: Int, radiusPx: Float, strength: Float,
+        scale: Float, offsetU: Float, offsetV: Float, rotation: Float, mask: Boolean
+    ): Boolean
+    external fun paintStroke(handle: Long, x: Float, y: Float): Boolean
+    external fun paintEnd(handle: Long, commit: Boolean): Boolean
+    external fun paintCancel(handle: Long)
+    external fun paintFilter(
+        handle: Long, r: Float, g: Float, b: Float, a: Float, strength: Float, mask: Boolean
+    ): Boolean
+    external fun paintPickColor(handle: Long, x: Float, y: Float, out: FloatArray): Boolean
+    external fun paintVertexFill(
+        handle: Long, r: Float, g: Float, b: Float, a: Float, selectedOnly: Boolean
+    ): Boolean
+    external fun paintPreview(handle: Long)
+    external fun bakeTexture(handle: Long, kind: Int, size: Int, name: String, samples: Int): Int
 }

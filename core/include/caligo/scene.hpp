@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,19 @@ struct MaterialLink {
   int toSocket = 0;
 };
 
+// One paintable texture layer. image and maskImage are raw RGBA assets in
+// DocumentState::images. blend uses the PaintBlend values from paint.hpp.
+struct PaintLayer {
+  std::string name;
+  int image = -1;
+  int maskImage = -1;
+  float opacity = 1.0f;
+  int blend = 0;
+  bool visible = true;
+  bool maskInvert = false;
+  float maskStrength = 1.0f;
+};
+
 struct Material {
   Vec3 color{0.85f, 0.81f, 0.74f};
   float roughness = 0.55f;
@@ -111,6 +125,12 @@ struct Material {
   bool useNodes = false;
   std::vector<MaterialNode> nodes;
   std::vector<MaterialLink> links;
+  // Phase 6 paint layers. The first layer captures the base color and base
+  // image so removing the last layer restores the unpainted material.
+  std::vector<PaintLayer> paintLayers;
+  int activePaintLayer = -1;
+  Vec3 paintBaseColor{0.85f, 0.81f, 0.74f};
+  int paintBaseImage = -1;
 };
 
 struct ImageAsset {
@@ -274,9 +294,18 @@ struct EvalCacheEntry {
   Mesh mesh;
 };
 
+struct PaintStrokeState;
+struct PaintStrokeDeleter {
+  void operator()(PaintStrokeState* state) const;
+};
+using PaintStrokePtr = std::unique_ptr<PaintStrokeState, PaintStrokeDeleter>;
+
 class Document {
  public:
   Document();
+  ~Document();
+  Document(const Document&) = delete;
+  Document& operator=(const Document&) = delete;
   void NewDocument();
   void SetName(const std::string& newName);
 
@@ -316,6 +345,8 @@ class Document {
   float viewportWidth = 1.0f;
   float viewportHeight = 1.0f;
   bool sculptMode = false;
+  bool paintMode = false;
+  int paintDomain = 0;  // 0 texture, 1 vertex per corner, 2 vertex
   bool sculptCursorVisible = false;
   Vec3 sculptCursorWorld{0.0f, 0.0f, 0.0f};
   float sculptCursorRadius = 0.25f;
@@ -463,6 +494,32 @@ class Document {
   int AddActiveVertexGroup(const std::string& name);
   bool AssignSelectionToVertexGroup(int group, float weight);
   bool FillActiveCornerColor(float r, float g, float b, float a);
+
+  // Phase 6 texture and vertex painting, layers and bake for the active object
+  // and active material slot. All committed operations record undo.
+  bool PaintMode() const { return paintMode; }
+  void SetPaintMode(bool on);
+  int PaintDomain() const { return paintDomain; }
+  void SetPaintDomain(int domain);
+  int PaintAddLayer(const std::string& layerName, int size);
+  bool PaintRemoveLayer(int index);
+  bool PaintSelectLayer(int index);
+  bool PaintUpdateLayer(int index, float opacity, int blend, bool visible, bool maskInvert, float maskStrength);
+  bool PaintRenameLayer(int index, const std::string& layerName);
+  bool PaintMoveLayer(int index, int delta);
+  bool PaintSetLayerMask(int index, bool enabled);
+  bool PaintBeginStroke(float x, float y, const Vec4& color, float radiusPx, float strength, float hardness, int tool,
+                        bool mask);
+  bool PaintBeginProjectStroke(float x, float y, int sourceImage, float radiusPx, float strength, float scale,
+                               float offsetU, float offsetV, float rotation, bool mask);
+  bool PaintContinueStroke(float x, float y);
+  bool PaintEndStroke(bool commit);
+  void CancelPaintStroke();
+  bool PaintFilter(const Vec4& color, float strength, bool mask);
+  bool PaintPickColor(float x, float y, Vec4* outColor) const;
+  bool PaintVertexFill(const Vec4& color, bool selectedOnly);
+  void PaintRefresh();
+  int BakeTexture(int kind, int size, const std::string& imageName, int samples = 24);
 
   // Evaluated mesh cache.
   const Mesh* EvaluatedMesh(int index) const;
@@ -727,6 +784,8 @@ class Document {
     SculptAccel accel;
   };
   mutable std::vector<PickCache> pickCaches;
+  void ResetPaintState();
+  PaintStrokePtr paintStroke;
   bool sculptGrab = false;
   Vec3 sculptGrabAnchor{0.0f, 0.0f, 0.0f};
   Vec3 sculptGrabWorldAnchor{0.0f, 0.0f, 0.0f};

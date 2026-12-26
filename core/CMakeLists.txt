@@ -16,6 +16,7 @@ add_library(caligo_core STATIC
   src/uv.cpp
   src/uv_document.cpp
   src/material.cpp
+  src/paint.cpp
   src/io.cpp
 )
 target_include_directories(caligo_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

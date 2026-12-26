@@ -6,6 +6,7 @@
 #include <limits>
 
 #include "image_io.hpp"
+#include "caligo/paint.hpp"
 
 namespace caligo {
 namespace {
@@ -918,6 +919,22 @@ bool CompileMaterialGraph(DocumentState& state, Material& material, const std::s
   const int alphaLink = IncomingLink(material, bsdf->id, mat_socket::kPrincipledAlpha);
   if (alphaLink >= 0) {
     compiled.opacity = Clamp(EvalScalarInput(state, material, *bsdf, mat_socket::kPrincipledAlpha, 0.5f, 0.5f, 0), 0.0f, 1.0f);
+  }
+
+  // Paint layers sit on top of the graph result: they are composed over the
+  // effective base color and replace the base map and its mapping.
+  if (!material.paintLayers.empty()) {
+    const int paintImage = ComposePaintLayers(state, material, prefix, compiled.color, compiled.baseColorImage);
+    if (paintImage >= 0) {
+      compiled.baseColorImage = paintImage;
+      compiled.color = {1.0f, 1.0f, 1.0f};
+      compiled.mapMode = 0;
+      compiled.scaleU = 1.0f;
+      compiled.scaleV = 1.0f;
+      compiled.offsetU = 0.0f;
+      compiled.offsetV = 0.0f;
+      compiled.rotation = 0.0f;
+    }
   }
 
   material = compiled;

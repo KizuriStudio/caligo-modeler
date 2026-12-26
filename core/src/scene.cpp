@@ -13,6 +13,7 @@
 #include <unordered_set>
 
 #include "caligo/material.hpp"
+#include "caligo/paint.hpp"
 #include "caligo/uv.hpp"
 #include "io_internal.hpp"
 
@@ -305,6 +306,7 @@ void Document::NewDocument() {
   undoStack.clear();
   redoStack.clear();
   session = TransformSession{};
+  ResetPaintState();
   sculptMode = false;
   sculptCursorVisible = false;
   ClearSculptStroke();
@@ -1881,6 +1883,10 @@ bool Document::SetMaterialSlot(int slot, const Material& value) {
   next.rotation = Clamp(next.rotation, -64.0f, 64.0f);
   if (next.useNodes) {
     CompileMaterialGraph(state, next, "o" + std::to_string(objIndex) + "_s" + std::to_string(slot));
+  } else if (!next.paintLayers.empty()) {
+    next.paintBaseColor = next.color;
+    next.paintBaseImage = -1;
+    ApplyPaintComposite(state, next, "o" + std::to_string(objIndex) + "_s" + std::to_string(slot));
   }
   obj = ActiveObject();
   if (!obj || slot >= obj->MaterialCount()) return false;
@@ -1998,6 +2004,11 @@ bool Document::SetMaterialNodesEnabled(bool enabled) {
     CompileMaterialGraph(state, *mat, ActiveMaterialPrefix(*this));
   } else {
     mat->useNodes = false;
+    if (!mat->paintLayers.empty()) {
+      mat->color = mat->paintBaseColor;
+      mat->baseColorImage = mat->paintBaseImage;
+      ApplyPaintComposite(state, *mat, ActiveMaterialPrefix(*this));
+    }
   }
   PushUndo(before, enabled ? "Ativar nós do material" : "Desativar nós do material");
   return true;
@@ -3437,6 +3448,10 @@ void Document::CaptureSculptStrokeBase(const std::vector<int>& verts) {
 void Document::SetSculptMode(bool on) {
   if (sculptMode == on) return;
   if (sculptStrokeActive) EndSculptStroke(true);
+  if (on && paintMode) {
+    if (paintStroke) CancelPaintStroke();
+    paintMode = false;
+  }
   sculptMode = on;
   sculptCursorVisible = false;
   if (!on) {
@@ -5938,6 +5953,8 @@ std::string Document::SceneJson() const {
   out << "\"active\":" << state.active << ",";
   out << "\"mode\":" << static_cast<int>(state.mode) << ",";
   out << "\"sculpt\":" << (sculptMode ? "true" : "false") << ",";
+  out << "\"paintMode\":" << (paintMode ? "true" : "false") << ",";
+  out << "\"paintDomain\":" << paintDomain << ",";
   out << "\"sculptFast\":" << (sculptSurfaceActive ? "true" : "false") << ",";
   out << "\"sculptSymmetry\":" << sculptSymmetryMask << ",";
   out << "\"sculptDyntopo\":" << (sculptDynamicTopology ? "true" : "false") << ",";
@@ -6072,9 +6089,10 @@ std::string Document::SceneJson() const {
     for (int mi = 0; mi < o.MaterialCount(); ++mi) {
       const Material& mat = o.MaterialSlot(mi);
       if (mi > 0) out << ",";
-      const int mr = ClampInt(static_cast<int>(mat.color.x * 255.0f + 0.5f), 0, 255);
-      const int mg = ClampInt(static_cast<int>(mat.color.y * 255.0f + 0.5f), 0, 255);
-      const int mb = ClampInt(static_cast<int>(mat.color.z * 255.0f + 0.5f), 0, 255);
+      const Vec3 displayColor = (!mat.useNodes && !mat.paintLayers.empty()) ? mat.paintBaseColor : mat.color;
+      const int mr = ClampInt(static_cast<int>(displayColor.x * 255.0f + 0.5f), 0, 255);
+      const int mg = ClampInt(static_cast<int>(displayColor.y * 255.0f + 0.5f), 0, 255);
+      const int mb = ClampInt(static_cast<int>(displayColor.z * 255.0f + 0.5f), 0, 255);
       char mhex[16];
       std::snprintf(mhex, sizeof(mhex), "#%02X%02X%02X", mr, mg, mb);
       out << "{\"color\":\"" << mhex << "\",\"roughness\":" << FormatFloat(mat.roughness)
@@ -6115,6 +6133,18 @@ std::string Document::SceneJson() const {
         if (li > 0) out << ",";
         out << "{\"fromNode\":" << link.fromNode << ",\"fromSocket\":" << link.fromSocket
             << ",\"toNode\":" << link.toNode << ",\"toSocket\":" << link.toSocket << "}";
+      }
+      out << "],\"activePaintLayer\":" << mat.activePaintLayer
+          << ",\"paintBaseImage\":" << mat.paintBaseImage
+          << ",\"paintLayers\":[";
+      for (size_t pi = 0; pi < mat.paintLayers.size(); ++pi) {
+        const PaintLayer& layer = mat.paintLayers[pi];
+        if (pi > 0) out << ",";
+        out << "{\"name\":\"" << JsonEscape(layer.name) << "\",\"image\":" << layer.image
+            << ",\"mask\":" << layer.maskImage << ",\"opacity\":" << FormatFloat(layer.opacity)
+            << ",\"blend\":" << layer.blend << ",\"visible\":" << (layer.visible ? "true" : "false")
+            << ",\"maskInvert\":" << (layer.maskInvert ? "true" : "false")
+            << ",\"maskStrength\":" << FormatFloat(layer.maskStrength) << "}";
       }
       out << "]}";
     }
@@ -6234,6 +6264,7 @@ bool Document::SaveProject(const std::string& path) { return WriteProjectFile(*t
 
 bool Document::LoadProject(const std::string& path) {
   if (!ReadProjectFile(*this, path)) return false;
+  ResetPaintState();
   if (sculptStrokeActive) ClearSculptStroke();
   sculptMode = false;
   sculptCursorVisible = false;

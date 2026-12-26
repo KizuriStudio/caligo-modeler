@@ -84,7 +84,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
         blocks = listOf(
             bullets(
                 "Barra de menus no topo: Arquivo, Editar, Visualizar, Adicionar, Malha, Objeto, Cena e Ajuda.",
-                "Coluna de ferramentas à esquerda do viewport: Esculpir, Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
+                "Coluna de ferramentas à esquerda do viewport: Pintura, Esculpir, Selecionar, Mover, Girar, Escalar, caixa de seleção, loop cut e edição proporcional.",
                 "Viewport central: é a área 3D onde você vê, seleciona e manipula a cena. No topo ficam o seletor de modo e as opções da ferramenta ativa.",
                 "Canto superior direito do viewport: gizmo de navegação com os eixos X, Y e Z e botões redondos de aproximar, afastar, enquadrar tudo, enquadrar seleção e alternar perspectiva e ortográfica.",
                 "Painel direito: lista Cena (Outliner) na parte de cima e Propriedades na parte de baixo, com abas Objeto, Modificadores, Cena, UV, Precisão e Arquivo. O Outliner mostra a hierarquia em árvore, com setas para abrir e fechar os filhos e recuo por nível. Arraste a divisória para redimensionar ou recolher o painel.",
@@ -387,7 +387,38 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "Grafo padrão restaura os cinco nós iniciais sem apagar as imagens da cena."
             ),
             note(
-                "Cada slot tem seus próprios campos, imagens, mapeamento e grafo. Cores por canto de face, camadas de UV e imagens ficam guardadas no projeto v7 e sobrevivem a operações que preservam os atributos da malha; para desdobrar, projetar e empacotar use a aba UV."
+                "Cada slot tem seus próprios campos, imagens, mapeamento e grafo. Cores por canto de face, camadas de UV, imagens e camadas de pintura ficam guardadas no projeto v8 e sobrevivem a operações que preservam os atributos da malha; para desdobrar, projetar e empacotar use a aba UV."
+            )
+        )
+    ),
+    ManualChapter(
+        title = "Pintura e bake",
+        summary = "Pintura de textura e de vértice, camadas com máscara, projeção de textura e bake para cor, normal, oclusão e luz.",
+        blocks = listOf(
+            paragraph(
+                "O modo Pintura pinta diretamente sobre o objeto ativo em dois domínios: textura, que grava em camadas RGBA sobre o material, e vértice, que grava cor por canto de face ou uma cor compartilhada por vértice. Para pintar textura, o objeto precisa ter UVs; use a aba UV para desdobrar ou projetar antes."
+            ),
+            titledSteps(
+                "Pintar em camadas no modo Textura",
+                "Selecione o objeto, toque no botão Pintura da coluna esquerda ou escolha Pintura no seletor de modo e fique no domínio Textura.",
+                "No painel Pintura, toque em + Camada para criar a primeira camada. Ela nasce transparente e é composta sobre a cor base do material, ou sobre a imagem base quando o material já tinha um mapa de cor.",
+                "Escolha a cor, o raio, a força e a dureza. Pincel pinta, Borracha apaga a camada ativa, Conta-gotas captura a cor sob o toque, Preenchimento espalha a cor por região contínua com tolerância, Filtro tinge a camada ativa e Projeção amostra uma imagem crua do projeto.",
+                "Ajuste opacidade, modo de mistura, visibilidade e a máscara da camada. Ative Pintar máscara para pintar preto ou branco na máscara; a força da máscara controla o quanto ela protege e Inverter troca as áreas protegidas e livres.",
+                "Cada pincelada vira um passo no desfazer. Remover todas as camadas devolve o material à cor ou imagem base original."
+            ),
+            bullets(
+                "Ferramentas: Pincel, Borracha, Conta-gotas, Preenchimento, Filtro e Projeção. O Conta-gotas e o Filtro agem no toque; nas demais, arraste sobre a malha.",
+                "Camadas: a lista mostra as camadas de cima para baixo. Toque para ativar, use o olho para mostrar ou ocultar, Subir e Descer para mudar a ordem, Renomear para trocar o nome e a lixeira para remover.",
+                "Mistura: Misturar, Multiplicar, Somar, Tela, Sobrepor, Subtrair, Escurecer e Clarear.",
+                "Máscara: cada camada pode ter uma máscara própria em tons de cinza. O canal vermelho define a proteção, com inversão e força ajustáveis.",
+                "Projeção: escolha uma imagem crua da cena, como uma textura procedural ou uma textura assada, e ajuste a escala. A projeção usa as coordenadas de objeto para amostrar a imagem no ponto tocado.",
+                "Vértice: no domínio Cantos cada canto de face recebe sua própria cor; no domínio Vértices a cor é compartilhada por todos os cantos do mesmo vértice. Use Preencher tudo ou Preencher seleção para aplicar a cor de uma vez.",
+                "Visualização: a pintura aparece no viewport nos modos Material e Render. Em Sólido o viewport ignora as texturas.",
+                "Bake: escolha o tamanho de 256, 512, 1024 ou 2048 e toque em Cor, Normal, Oclusão ou Luz. O bake gera uma imagem crua na cena a partir das UVs do objeto ativo; atribua a imagem no material desejado. A oclusão usa raios e a luz soma as luzes da cena multiplicadas pela cor do material.",
+                "Exportação: o GLB grava as UVs, os materiais por slot, as texturas embutidas em PNG, as cores por canto, o emissivo, a opacidade, o mapa de oclusão, a escala do mapa normal e o mapa de rugosidade e metalicidade."
+            ),
+            note(
+                "O modo Pintura não altera a geometria. Em objetos sem UVs a pintura de textura não tem onde gravar; use o domínio Vértice ou gere UVs na aba UV. As camadas, as máscaras e a imagem base ficam guardadas no projeto v8."
             )
         )
     ),
@@ -438,7 +469,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
                 "UVs: o botão Gerar UV em caixa cria uma camada de UV simples por canto de face para o objeto ativo. A aba UV traz o editor 2D, camadas, desdobramento e empacotamento."
             ),
             note(
-                "Projetos antigos dos formatos v1 a v6 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos, sem marcas de aresta, uma camada de UV sincronizada com os cantos gravados e material sem imagens nem grafo de nós. O formato v7 guarda emissivo, opacidade, forças, mapeamento, imagens e grafo de todos os slots."
+                "Projetos antigos dos formatos v1 a v7 abrem normalmente e recebem os valores padrão dos campos novos: um material, coleção Cena, sem pai, sem grupos, sem marcas de aresta, uma camada de UV sincronizada com os cantos gravados e material sem imagens, grafo de nós ou camadas de pintura. O formato v8 guarda emissivo, opacidade, forças, mapeamento, imagens, grafo de todos os slots e camadas de pintura com máscara."
             )
         )
     ),
@@ -472,7 +503,7 @@ val MANUAL_CHAPTERS: List<ManualChapter> = listOf(
             bullets(
                 "Importar modelo aceita arquivos do armazenamento do aparelho. O modelo é centralizado, apoiado na grade e ajustado para cerca de 2 unidades. A importação cria um objeto raiz vazio com o nome do arquivo e coloca todas as partes ou nós de topo como filhos dele; selecione a raiz no Outliner para mover, girar ou escalar o modelo inteiro.",
                 "OBJ transforma cada grupo em um filho da raiz, STL vira uma malha filha e GLB e GLTF preservam a hierarquia de nós, materiais PBR, texturas de cor base, UVs e cores por canto.",
-                "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB.",
+                "Exportar OBJ, STL ou GLB grava o arquivo em Downloads/CaligoModeler preservando cores e materiais no GLB. O GLB grava primitivas por slot de material, UVs, cores por canto, texturas embutidas em PNG, emissivo, opacidade, oclusão, escala do mapa normal e mapa de rugosidade e metalicidade.",
                 "Exportar PNG renderiza a cena em resolução de tela, 2x ou 4K, com fundo escuro ou transparente, usando a vista atual ou a câmera da cena, e grava em Downloads/CaligoModeler.",
                 "A importação roda em segundo plano com aviso de progresso. Você pode continuar acompanhando a tela sem o aplicativo congelar.",
                 "Não há limite artificial de vértices, triângulos ou faces. O limite é a memória do aparelho: o aplicativo usa um orçamento baseado na RAM total e, quando a operação não cabe, explica o motivo em português, mantém a cena atual e não fecha."

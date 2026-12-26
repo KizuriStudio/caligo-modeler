@@ -855,8 +855,7 @@ JNIEXPORT jlong JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_getImage
     mix(image.bytes.size());
     mix(std::hash<std::string>{}(image.name));
     mix(std::hash<std::string>{}(image.mime));
-    const size_t step = image.bytes.size() > 64 ? image.bytes.size() / 32 : 1;
-    for (size_t i = 0; i < image.bytes.size(); i += step) mix(image.bytes[i]);
+    for (size_t i = 0; i < image.bytes.size(); ++i) mix(image.bytes[i]);
   }
   return static_cast<jlong>(hash);
 }
@@ -1523,6 +1522,131 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_mater
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_materialRemoveLink(
     JNIEnv*, jobject, jlong handle, jint linkIndex) {
   return Get(handle)->MaterialRemoveLink(static_cast<int>(linkIndex)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setPaintMode(JNIEnv*, jobject,
+                                                                                   jlong handle, jboolean on) {
+  Get(handle)->SetPaintMode(on == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setPaintDomain(JNIEnv*, jobject, jlong handle,
+                                                                                     jint domain) {
+  Get(handle)->SetPaintDomain(static_cast<int>(domain));
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintAddLayer(JNIEnv* env, jobject,
+                                                                                     jlong handle, jstring name,
+                                                                                     jint size) {
+  return static_cast<jint>(Get(handle)->PaintAddLayer(ToStd(env, name), static_cast<int>(size)));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintRemoveLayer(JNIEnv*, jobject,
+                                                                                            jlong handle,
+                                                                                            jint index) {
+  return Get(handle)->PaintRemoveLayer(static_cast<int>(index)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintSelectLayer(JNIEnv*, jobject,
+                                                                                            jlong handle,
+                                                                                            jint index) {
+  return Get(handle)->PaintSelectLayer(static_cast<int>(index)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintUpdateLayer(
+    JNIEnv*, jobject, jlong handle, jint index, jfloat opacity, jint blend, jboolean visible, jboolean maskInvert,
+    jfloat maskStrength) {
+  return Get(handle)->PaintUpdateLayer(static_cast<int>(index), opacity, static_cast<int>(blend),
+                                       visible == JNI_TRUE, maskInvert == JNI_TRUE, maskStrength)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintRenameLayer(JNIEnv* env, jobject,
+                                                                                            jlong handle,
+                                                                                            jint index,
+                                                                                            jstring name) {
+  return Get(handle)->PaintRenameLayer(static_cast<int>(index), ToStd(env, name)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintMoveLayer(JNIEnv*, jobject,
+                                                                                          jlong handle, jint index,
+                                                                                          jint delta) {
+  return Get(handle)->PaintMoveLayer(static_cast<int>(index), static_cast<int>(delta)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintSetLayerMask(JNIEnv*, jobject,
+                                                                                             jlong handle,
+                                                                                             jint index,
+                                                                                             jboolean enabled) {
+  return Get(handle)->PaintSetLayerMask(static_cast<int>(index), enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintBegin(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jfloat r, jfloat g, jfloat b, jfloat a, jfloat radiusPx,
+    jfloat strength, jfloat hardness, jint tool, jboolean mask) {
+  return Get(handle)->PaintBeginStroke(x, y, {r, g, b, a}, radiusPx, strength, hardness, static_cast<int>(tool),
+                                       mask == JNI_TRUE)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintBeginProject(
+    JNIEnv*, jobject, jlong handle, jfloat x, jfloat y, jint sourceImage, jfloat radiusPx, jfloat strength,
+    jfloat scale, jfloat offsetU, jfloat offsetV, jfloat rotation, jboolean mask) {
+  return Get(handle)->PaintBeginProjectStroke(x, y, static_cast<int>(sourceImage), radiusPx, strength, scale, offsetU,
+                                              offsetV, rotation, mask == JNI_TRUE)
+             ? JNI_TRUE
+             : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintStroke(JNIEnv*, jobject,
+                                                                                       jlong handle, jfloat x,
+                                                                                       jfloat y) {
+  return Get(handle)->PaintContinueStroke(x, y) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintEnd(JNIEnv*, jobject, jlong handle,
+                                                                                    jboolean commit) {
+  return Get(handle)->PaintEndStroke(commit == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintCancel(JNIEnv*, jobject, jlong handle) {
+  Get(handle)->CancelPaintStroke();
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintFilter(
+    JNIEnv*, jobject, jlong handle, jfloat r, jfloat g, jfloat b, jfloat a, jfloat strength, jboolean mask) {
+  return Get(handle)->PaintFilter({r, g, b, a}, strength, mask == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintPickColor(JNIEnv* env, jobject,
+                                                                                           jlong handle, jfloat x,
+                                                                                           jfloat y,
+                                                                                           jfloatArray out) {
+  caligo::Vec4 color{0.0f, 0.0f, 0.0f, 1.0f};
+  if (!Get(handle)->PaintPickColor(x, y, &color)) return JNI_FALSE;
+  if (out && env->GetArrayLength(out) >= 4) {
+    const jfloat values[4] = {color.x, color.y, color.z, color.w};
+    env->SetFloatArrayRegion(out, 0, 4, values);
+  }
+  return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintVertexFill(
+    JNIEnv*, jobject, jlong handle, jfloat r, jfloat g, jfloat b, jfloat a, jboolean selectedOnly) {
+  return Get(handle)->PaintVertexFill({r, g, b, a}, selectedOnly == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_paintPreview(JNIEnv*, jobject,
+                                                                                     jlong handle) {
+  Get(handle)->PaintRefresh();
+}
+
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bakeTexture(
+    JNIEnv* env, jobject, jlong handle, jint kind, jint size, jstring name, jint samples) {
+  return static_cast<jint>(
+      Get(handle)->BakeTexture(static_cast<int>(kind), static_cast<int>(size), ToStd(env, name),
+                               static_cast<int>(samples)));
 }
 
 }  // extern "C"
