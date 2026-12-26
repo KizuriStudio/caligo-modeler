@@ -690,6 +690,11 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setLi
   return Get(handle)->SetLightType(static_cast<int>(index), static_cast<int>(type)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setLightAreaSize(
+    JNIEnv*, jobject, jlong handle, jint index, jfloat sizeX, jfloat sizeY) {
+  return Get(handle)->SetLightAreaSize(static_cast<int>(index), sizeX, sizeY) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setLightPosition(
     JNIEnv*, jobject, jlong handle, jint index, jfloat x, jfloat y, jfloat z) {
   return Get(handle)->SetLightPosition(static_cast<int>(index), {x, y, z}) ? JNI_TRUE : JNI_FALSE;
@@ -1403,6 +1408,20 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEdi
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_uvEditorPickIsland(
     JNIEnv*, jobject, jlong handle, jfloat u, jfloat v, jint op) {
   return Get(handle)->UVEditorPickIsland(u, v, static_cast<int>(op)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_curveToMesh(
+    JNIEnv*, jobject, jlong handle, jfloat thickness) {
+  Document* doc = Get(handle);
+  Object* obj = doc->ActiveObject();
+  if (!obj || !obj->isCurve) return JNI_FALSE;
+  const DocumentState before = doc->state;
+  obj->mesh = CurveToMesh(obj->curve, thickness);
+  obj->isCurve = false;
+  SyncMeshAttributes(obj->mesh);
+  doc->state.sel.Resize(obj->mesh);
+  doc->PushUndo(before, "Converter curva em malha");
+  return JNI_TRUE;
 }
 
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_exportUVLayout(

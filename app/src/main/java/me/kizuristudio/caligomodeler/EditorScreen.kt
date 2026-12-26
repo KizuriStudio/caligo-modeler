@@ -1642,6 +1642,7 @@ private fun MenuBar(
                 MenuAction("Adicionar luz de ponto", onClick = { close(); vm.addLight(0) })
                 MenuAction("Adicionar luz do sol", onClick = { close(); vm.addLight(1) })
                 MenuAction("Adicionar spotlight", onClick = { close(); vm.addLight(2) })
+                MenuAction("Adicionar luz de \u00e1rea", onClick = { close(); vm.addLight(3) })
                 MenuAction("Restaurar luzes padrão", onClick = { close(); vm.resetLights() })
                 MenuAction("Usar vista atual como câmera", onClick = { close(); vm.copyViewToSceneCamera() })
                 MenuAction("Ir para câmera da cena", onClick = { close(); vm.useSceneCamera() })

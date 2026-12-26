@@ -89,9 +89,9 @@ val PAINT_BLEND_NAMES = listOf(
 )
 val BAKE_KIND_NAMES = listOf("Cor", "Normal", "Oclusão", "Luz")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
-val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera")
+val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera", "Curva Bézier", "Texto")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar", "Parafuso", "Arame", "Decimar", "Encolher no alvo", "Gaiola", "Curva", "Pele", "Multirresolução", "Remesh")
-val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot")
+val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot", "Luz de \u00e1rea")
 val PIVOT_MODE_NAMES = mapOf(
     0 to "Centro / Mediana",
     1 to "Cursor 3D",

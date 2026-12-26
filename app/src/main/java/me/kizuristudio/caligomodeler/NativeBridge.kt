@@ -307,6 +307,7 @@ object NativeBridge {
     ): Boolean
     external fun uvEditorPickIsland(handle: Long, u: Float, v: Float, op: Int): Boolean
     external fun uvIslandStats(handle: Long): String?
+    external fun curveToMesh(handle: Long, thickness: Float): Boolean
     external fun exportUVLayout(
         handle: Long, path: String, png: Boolean, size: Int, lineWidth: Float, transparent: Boolean
     ): Boolean
@@ -321,6 +322,7 @@ object NativeBridge {
     external fun selectLight(handle: Long, index: Int)
     external fun deleteLight(handle: Long, index: Int): Boolean
     external fun setLightType(handle: Long, index: Int, type: Int): Boolean
+    external fun setLightAreaSize(handle: Long, index: Int, sizeX: Float, sizeY: Float): Boolean
     external fun setLightPosition(handle: Long, index: Int, x: Float, y: Float, z: Float): Boolean
     external fun setLightDirection(handle: Long, index: Int, x: Float, y: Float, z: Float): Boolean
     external fun setLightColor(handle: Long, index: Int, r: Float, g: Float, b: Float): Boolean

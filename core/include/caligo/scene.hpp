@@ -277,7 +277,7 @@ struct TransformSession {
   DocumentState base;
 };
 
-enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8, BezierCurve = 9 };
+enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8, BezierCurve = 9, Text = 10 };
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
 
 std::vector<Light> DefaultLights();
@@ -297,6 +297,13 @@ Mesh BooleanMeshExact(const Mesh& a, const Mesh& b, int operation, float toleran
 // Avalia uma curva B�zier e gera uma malha de linhas (linhas de aresta)
 // para renderiza��o no viewport. resolution � v�rtices por segmento.
 Mesh EvaluateCurve(const Curve& curve, int resolution);
+
+// Converte uma curva B�zier em malha de linhas finas (extrus�o opcional).
+Mesh CurveToMesh(const Curve& curve, float thickness = 0.02f);
+
+// Gera uma malha simples de texto 3D usando fonte de traço (stroke).
+// O texto � gerado na dire��o X, com espa�amento entre caracteres.
+Mesh MakeText(const std::string& text, float size);
 Mesh ArrayMesh(const Mesh& mesh, int count, const Vec3& offset);
 Mesh CatmullClark(const Mesh& mesh, int levels);
 // Same as CatmullClark, but edge crease attributes sharpen the surface and
@@ -582,6 +589,7 @@ class Document {
   void SelectLight(int index);
   bool DeleteLight(int index);
   bool SetLightType(int index, int type);
+  bool SetLightAreaSize(int index, float sizeX, float sizeY);
   bool SetLightPosition(int index, const Vec3& pos);
   bool SetLightDirection(int index, const Vec3& dir);
   bool SetLightColor(int index, const Vec3& color);

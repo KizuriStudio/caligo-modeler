@@ -1282,6 +1282,20 @@ int Document::AddPrimitive(int type) {
       PushUndo(before, "Adicionar " + state.objects.back().name);
       return state.active;
     }
+    case PrimitiveType::Text: {
+      baseName = "Texto";
+      Mesh mesh = MakeText("Texto", 1.0f);
+      Object object;
+      object.name = UniqueName(state.objects, baseName);
+      object.mesh = std::move(mesh);
+      object.position = {0.0f, 0.0f, 0.0f};
+      const DocumentState before = state;
+      state.objects.push_back(std::move(object));
+      state.active = static_cast<int>(state.objects.size()) - 1;
+      state.sel.Resize(state.objects.back().mesh);
+      PushUndo(before, "Adicionar " + state.objects.back().name);
+      return state.active;
+    }
   }
   const DocumentState before = state;
   Object object;
@@ -2320,7 +2334,7 @@ bool Document::CheckMemoryBudget(size_t extraBytes, const char* what) {
 int Document::AddLight(int type) {
   const DocumentState before = state;
   Light light;
-  light.type = static_cast<LightType>(ClampInt(type, 0, 2));
+  light.type = static_cast<LightType>(ClampInt(type, 0, 3));
   const int count = static_cast<int>(state.lights.size());
   const float offset = static_cast<float>(count) * 0.35f;
   if (light.type == LightType::Point) {
@@ -2336,6 +2350,14 @@ int Document::AddLight(int type) {
     light.intensity = 2.6f;
     light.range = 7.0f;
     light.spotAngle = 30.0f;
+  } else if (light.type == LightType::Area) {
+    light.name = "Luz de \u00e1rea";
+    light.position = {1.6f + offset, 2.8f, 1.8f};
+    light.direction = Normalize({-0.5f, -1.0f, -0.4f});
+    light.intensity = 1.5f;
+    light.range = 6.0f;
+    light.areaSizeX = 1.0f;
+    light.areaSizeY = 1.0f;
   } else {
     light.name = "Sol";
     light.position = {1.6f + offset, 2.8f, 1.8f};
@@ -2382,7 +2404,7 @@ bool Document::DeleteLight(int index) {
 
 bool Document::SetLightType(int index, int type) {
   if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
-  const int next = ClampInt(type, 0, 2);
+  const int next = ClampInt(type, 0, 3);
   if (static_cast<int>(state.lights[index].type) == next) return false;
   const DocumentState before = state;
   state.lights[index].type = static_cast<LightType>(next);
@@ -2390,8 +2412,20 @@ bool Document::SetLightType(int index, int type) {
     state.lights[index].intensity = std::min(std::max(state.lights[index].intensity, 0.5f), 12.0f);
   } else if (next == 1) {
     state.lights[index].intensity = std::min(state.lights[index].intensity, 4.0f);
+  } else if (next == 3) {
+    state.lights[index].areaSizeX = 1.0f;
+    state.lights[index].areaSizeY = 1.0f;
   }
   PushUndo(before, "Tipo de luz");
+  return true;
+}
+
+bool Document::SetLightAreaSize(int index, float sizeX, float sizeY) {
+  if (index < 0 || index >= static_cast<int>(state.lights.size())) return false;
+  const DocumentState before = state;
+  state.lights[index].areaSizeX = Clamp(sizeX, 0.1f, 10.0f);
+  state.lights[index].areaSizeY = Clamp(sizeY, 0.1f, 10.0f);
+  PushUndo(before, "Tamanho da luz de \u00e1rea");
   return true;
 }
 

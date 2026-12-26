@@ -3331,6 +3331,61 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                 )
             }
         }
+        if (light.type == 3) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Tamanho da luz de \u00e1rea",
+                style = MaterialTheme.typography.labelSmall,
+                color = Kz.Muted
+            )
+            Spacer(Modifier.height(2.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Largura",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.PaperDim,
+                    modifier = Modifier.width(40.dp)
+                )
+                Slider(
+                    value = light.areaSizeX,
+                    onValueChange = { vm.setLightAreaSize(index, it, light.areaSizeY) },
+                    valueRange = 0.1f..5f,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${light.areaSizeX.formatDecimal(1)}",
+                    style = TextStyle(fontFamily = PlexMono, fontSize = 10.sp),
+                    color = Kz.PaperDim,
+                    modifier = Modifier.width(30.dp)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Altura",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Kz.PaperDim,
+                    modifier = Modifier.width(40.dp)
+                )
+                Slider(
+                    value = light.areaSizeY,
+                    onValueChange = { vm.setLightAreaSize(index, light.areaSizeX, it) },
+                    valueRange = 0.1f..5f,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "${light.areaSizeY.formatDecimal(1)}",
+                    style = TextStyle(fontFamily = PlexMono, fontSize = 10.sp),
+                    color = Kz.PaperDim,
+                    modifier = Modifier.width(30.dp)
+                )
+            }
+        }
         Spacer(Modifier.height(5.dp))
         Row(
             modifier = Modifier

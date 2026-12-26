@@ -1855,6 +1855,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         return NativeBridge.uvIslandStats(handle)
     }
 
+    fun convertCurveToMesh(thickness: Float = 0.02f) {
+        if (NativeBridge.curveToMesh(handle, thickness)) {
+            refresh()
+            showMessage("Curva convertida em malha")
+        } else {
+            showMessage("Selecione uma curva primeiro")
+        }
+    }
+
     fun exportUVLayout(png: Boolean, size: Int, transparent: Boolean) {
         if (importRunning || exportRunning) {
             showMessage("Aguarde a operação atual terminar")
@@ -3014,6 +3023,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setLightType(index: Int, type: Int) {
         if (NativeBridge.setLightType(handle, index, type)) refresh()
+    }
+
+    fun setLightAreaSize(index: Int, sizeX: Float, sizeY: Float) {
+        if (NativeBridge.setLightAreaSize(handle, index, sizeX, sizeY)) refresh()
     }
 
     fun setLightPosition(index: Int, pos: FloatArray) {
