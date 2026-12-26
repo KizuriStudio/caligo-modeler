@@ -1607,6 +1607,7 @@ private fun MenuBar(
                 MenuAction("Separar partes soltas", enabled = hasObject, onClick = { close(); vm.separateLooseParts() })
                 MenuAction("Alternar sombreamento", enabled = hasObject, onClick = { close(); vm.cycleShading() })
                 MenuAction("Aplicar modificadores", enabled = hasObject, onClick = { close(); vm.applyModifiers() })
+                MenuAction("Converter curva em malha", enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isCurve == true, onClick = { close(); vm.convertCurveToMesh() })
                 MenuAction("Adicionar Espelho", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MIRROR) })
                 MenuAction("Adicionar Array", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_ARRAY) })
                 MenuAction("Adicionar Subdivisão", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SUBDIVISION) })
