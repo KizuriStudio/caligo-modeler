@@ -13,6 +13,8 @@
 #include "../src/image_io.hpp"
 
 using caligo::Document;
+using caligo::Object;
+using caligo::DocumentState;
 
 namespace {
 
