@@ -3147,10 +3147,18 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       armature.isArmature = true;
       armature.armature.frameEnd = 1;
       std::unordered_map<int, int> boneByNode;
+      std::vector<int> boneForJointSlot(joints->array.size(), -1);
       for (size_t ji = 0; ji < joints->array.size(); ++ji) {
         const int nodeIndex = joints->array[ji].Int(-1);
         if (nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) continue;
-        boneByNode[nodeIndex] = static_cast<int>(armature.armature.bones.size());
+        auto duplicate = boneByNode.find(nodeIndex);
+        if (duplicate != boneByNode.end()) {
+          boneForJointSlot[ji] = duplicate->second;
+          continue;
+        }
+        const int boneIndex = static_cast<int>(armature.armature.bones.size());
+        boneByNode[nodeIndex] = boneIndex;
+        boneForJointSlot[ji] = boneIndex;
         Bone bone;
         const JValue& node = nodes->array[static_cast<size_t>(nodeIndex)];
         bone.name = node.Get("name") ? node.Get("name")->Str() : "Bone " + std::to_string(ji + 1);
@@ -3159,8 +3167,10 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         bone.tail = head + Vec3{0.0f, 0.1f, 0.0f};
         armature.armature.bones.push_back(std::move(bone));
       }
-      for (size_t ji = 0; ji < joints->array.size() && ji < armature.armature.bones.size(); ++ji) {
+      for (size_t ji = 0; ji < joints->array.size(); ++ji) {
         const int nodeIndex = joints->array[ji].Int(-1);
+        const int boneIndex = boneForJointSlot[ji];
+        if (boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) continue;
         int parentNode = -1;
         for (int candidate = 0; candidate < static_cast<int>(nodes->array.size()); ++candidate) {
           const JValue* children = nodes->array[static_cast<size_t>(candidate)].Get("children");
@@ -3169,8 +3179,9 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         }
         auto parent = boneByNode.find(parentNode);
         if (parent != boneByNode.end()) {
-          armature.armature.bones[ji].parent = parent->second;
-          armature.armature.bones[parent->second].tail = armature.armature.bones[ji].head;
+          armature.armature.bones[static_cast<size_t>(boneIndex)].parent = parent->second;
+          armature.armature.bones[static_cast<size_t>(parent->second)].tail =
+              armature.armature.bones[static_cast<size_t>(boneIndex)].head;
         }
       }
       armature.armature.animation.resize(armature.armature.bones.size());
@@ -3182,7 +3193,7 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         if (meshObjectIndex < 0 || meshObjectIndex >= static_cast<int>(doc.state.objects.size())) continue;
         Object& meshObject = doc.state.objects[static_cast<size_t>(meshObjectIndex)];
         meshObject.armatureBinding = armatureIndex;
-        std::vector<VertexGroup> ordered( doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size());
+        std::vector<VertexGroup> ordered(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size());
         for (size_t bi = 0; bi < ordered.size(); ++bi) ordered[bi].name = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[bi].name;
         for (VertexGroup& group : meshObject.mesh.vertexGroups) {
           const std::string prefix = "__gltf_joint_";
@@ -3190,9 +3201,13 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
           const std::string jointText = group.name.substr(prefix.size());
           if (jointText.empty() || jointText.find_first_not_of("0123456789") != std::string::npos) continue;
           const int joint = std::atoi(jointText.c_str());
-          if (joint >= 0 && joint < static_cast<int>(ordered.size()) &&
-              group.weights.size() == meshObject.mesh.positions.size()) {
-            ordered[static_cast<size_t>(joint)].weights = std::move(group.weights);
+          if (joint >= 0 && joint < static_cast<int>(boneForJointSlot.size())) {
+            const int boneIndex = boneForJointSlot[static_cast<size_t>(joint)];
+            if (boneIndex < 0 || boneIndex >= static_cast<int>(ordered.size()) ||
+                group.weights.size() != meshObject.mesh.positions.size()) {
+              continue;
+            }
+            ordered[static_cast<size_t>(boneIndex)].weights = std::move(group.weights);
           }
         }
         meshObject.mesh.vertexGroups = std::move(ordered);
