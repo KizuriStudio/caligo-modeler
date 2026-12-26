@@ -35,6 +35,8 @@ import kotlin.math.sin
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -221,6 +223,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingPaintY = 0f
     private var memoryBudget = 0L
     private var savedRevision = 0
+    private var animationFrameInFlight = false
     private val autosaveHandler = Handler(Looper.getMainLooper())
     private val autosaveTask = Runnable { writeAutosave() }
 
@@ -416,7 +419,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         attachedRenderer?.onRenderRequested?.invoke()
     }
 
-    private fun refreshSceneOnly(): SceneUi {
+    private fun refreshSceneOnly(updateUv: Boolean = true): SceneUi {
         val parsed = parseSceneJson(NativeBridge.getSceneJson(handle))
         scene = parsed
         if (parsed.sculpt != sculptMode) {
@@ -436,7 +439,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         heavyScene = memoryBudget > 0 && scene.stats.mem > memoryBudget * 7 / 10
         autosaveHandler.removeCallbacks(autosaveTask)
         if (nowDirty && !heavyScene) autosaveHandler.postDelayed(autosaveTask, 1500)
-        refreshUvEditor()
+        if (updateUv) refreshUvEditor()
         return parsed
     }
 
@@ -479,6 +482,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         rebuildGeometry()
         rebuildView()
         refreshSceneOnly()
+    }
+
+    // Property edits must not rebuild mesh buffers. Most of the editor state is
+    // consumed directly by the renderer from the next packet.
+    private fun refreshStateOnly() {
+        refreshSceneOnly(updateUv = false)
+        publish()
+    }
+
+    private fun refreshGeometryOnly() {
+        rebuildGeometry()
+        refreshSceneOnly()
+        publish()
+    }
+
+    private fun refreshTransformOnly() {
+        refreshSceneOnly()
+        rebuildView()
     }
 
     fun showMessage(text: String) {
@@ -674,7 +695,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             fov.coerceIn(15f, 110f),
             ortho
         )
-        refresh()
+        rebuildView()
+        refreshSceneOnly()
     }
 
     // ---- Tool and mode -----------------------------------------------------
@@ -1337,7 +1359,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             mat.normalStrength, mat.occlusionStrength, mat.mapMode,
             mat.scaleU, mat.scaleV, mat.offsetU, mat.offsetV, mat.rotation
         )
-        if (ok) refresh()
+        if (ok) refreshGeometryOnly()
         return ok
     }
 
@@ -1353,7 +1375,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             next.normalStrength, next.occlusionStrength, next.mapMode,
             next.scaleU, next.scaleV, next.offsetU, next.offsetV, next.rotation
         )
-        if (ok) refresh()
+        if (ok) refreshGeometryOnly()
         return ok
     }
 
@@ -2649,7 +2671,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             rotDeg[0], rotDeg[1], rotDeg[2],
             scale[0], scale[1], scale[2]
         )
-        refresh()
+        refreshTransformOnly()
     }
 
     fun applyTransform(kind: Int, axisValue: Int, value: Float): Boolean {
@@ -3024,33 +3046,33 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setLightType(index: Int, type: Int) {
-        if (NativeBridge.setLightType(handle, index, type)) refresh()
+        if (NativeBridge.setLightType(handle, index, type)) refreshStateOnly()
     }
 
     fun setLightAreaSize(index: Int, sizeX: Float, sizeY: Float) {
-        if (NativeBridge.setLightAreaSize(handle, index, sizeX, sizeY)) refresh()
+        if (NativeBridge.setLightAreaSize(handle, index, sizeX, sizeY)) refreshStateOnly()
     }
 
     fun setLightPosition(index: Int, pos: FloatArray) {
-        if (NativeBridge.setLightPosition(handle, index, pos[0], pos[1], pos[2])) refresh()
+        if (NativeBridge.setLightPosition(handle, index, pos[0], pos[1], pos[2])) refreshStateOnly()
     }
 
     fun setLightDirection(index: Int, dir: FloatArray) {
-        if (NativeBridge.setLightDirection(handle, index, dir[0], dir[1], dir[2])) refresh()
+        if (NativeBridge.setLightDirection(handle, index, dir[0], dir[1], dir[2])) refreshStateOnly()
     }
 
     fun setLightColor(index: Int, hex: String) {
         val rgb = hexToRgb(hex)
-        if (NativeBridge.setLightColor(handle, index, rgb[0], rgb[1], rgb[2])) refresh()
+        if (NativeBridge.setLightColor(handle, index, rgb[0], rgb[1], rgb[2])) refreshStateOnly()
     }
 
     fun setLightParams(index: Int, intensity: Float, range: Float, spot: Float) {
-        if (NativeBridge.setLightParams(handle, index, intensity, range, spot)) refresh()
+        if (NativeBridge.setLightParams(handle, index, intensity, range, spot)) refreshStateOnly()
     }
 
     fun toggleLightVisibility(index: Int) {
         val light = scene.lights.getOrNull(index) ?: return
-        if (NativeBridge.setLightVisible(handle, index, !light.visible)) refresh()
+        if (NativeBridge.setLightVisible(handle, index, !light.visible)) refreshStateOnly()
     }
 
     fun resetLights() {
@@ -3114,6 +3136,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (NativeBridge.setCurrentFrame(handle, frame)) refresh()
     }
 
+    private suspend fun setAnimationFrame(frame: Int) {
+        if (animationFrameInFlight) return
+        animationFrameInFlight = true
+        try {
+            val updated = withContext(Dispatchers.Default) {
+                NativeBridge.setCurrentFrame(handle, frame)
+            }
+            if (!updated) return
+            // Camera, object transforms and overlays do not change while playing.
+            // Rebuilding those on the main thread made large skinned meshes stall the UI.
+            withContext(Dispatchers.Default) { rebuildGeometry() }
+            refreshSceneOnly()
+            publish()
+        } finally {
+            animationFrameInFlight = false
+        }
+    }
+
     fun toggleAnimationPlayback() {
         animationPlaying = !animationPlaying
     }
@@ -3130,6 +3170,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             armature.currentFrame + 1
         }
         setCurrentFrame(next)
+    }
+
+    suspend fun advanceAnimationFrameAt(frame: Int) {
+        setAnimationFrame(frame)
     }
 
     fun setActiveText(text: String, size: Float = scene.objects.getOrNull(scene.active)?.textSize ?: 1f) {
@@ -3167,12 +3211,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun setObjectColor(hex: String) {
         val rgb = hexToRgb(hex)
         NativeBridge.setObjectColor(handle, rgb[0], rgb[1], rgb[2])
-        refresh()
+        refreshGeometryOnly()
     }
 
     fun setMaterial(roughness: Float, metalness: Float) {
         NativeBridge.setObjectMaterial(handle, roughness, metalness)
-        refresh()
+        refreshGeometryOnly()
     }
 
     fun addRecentColor(hex: String) {
@@ -3215,7 +3259,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setModifierParam(index: Int, param: Int, value: Float) {
-        if (NativeBridge.setModifierParam(handle, index, param, value)) refresh()
+        if (NativeBridge.setModifierParam(handle, index, param, value)) refreshGeometryOnly()
     }
 
     fun moveModifier(index: Int, delta: Int) {

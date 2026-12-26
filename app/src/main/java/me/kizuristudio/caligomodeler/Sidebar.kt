@@ -1952,7 +1952,6 @@ private fun ObjectProperties(vm: EditorViewModel) {
         valueRange = 0f..1f,
         display = { formatDecimal(it, 2) },
         onValueChange = { rough = it },
-        onLiveChange = { vm.setMaterial(it, metal) },
         onCommit = { vm.setMaterial(rough, metal) }
     )
     LabeledSlider(
@@ -1961,7 +1960,6 @@ private fun ObjectProperties(vm: EditorViewModel) {
         valueRange = 0f..1f,
         display = { formatDecimal(it, 2) },
         onValueChange = { metal = it },
-        onLiveChange = { vm.setMaterial(rough, it) },
         onCommit = { vm.setMaterial(rough, metal) }
     )
 
@@ -2055,7 +2053,6 @@ private fun ObjectProperties(vm: EditorViewModel) {
             valueRange = 0f..1f,
             display = { formatDecimal(it, 2) },
             onValueChange = { slotRough = it },
-            onLiveChange = { vm.setMaterialSlotRoughness(active.matSlot, it) },
             onCommit = { vm.setMaterialSlotRoughness(active.matSlot, slotRough) }
         )
         LabeledSlider(
@@ -2064,7 +2061,6 @@ private fun ObjectProperties(vm: EditorViewModel) {
             valueRange = 0f..1f,
             display = { formatDecimal(it, 2) },
             onValueChange = { slotMetal = it },
-            onLiveChange = { vm.setMaterialSlotMetalness(active.matSlot, it) },
             onCommit = { vm.setMaterialSlotMetalness(active.matSlot, slotMetal) }
         )
         Spacer(Modifier.height(4.dp))
@@ -3419,6 +3415,8 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
     var spot by remember(index, light.spot, light.type) {
         mutableFloatStateOf(light.spot.coerceIn(5f, 85f))
     }
+    var areaX by remember(index, light.areaSizeX, light.type) { mutableFloatStateOf(light.areaSizeX) }
+    var areaY by remember(index, light.areaSizeY, light.type) { mutableFloatStateOf(light.areaSizeY) }
     var pickerOpen by remember(index) { mutableStateOf(false) }
     var pickerOriginal by remember(index) { mutableStateOf(light.colorHex) }
     Column(
@@ -3463,13 +3461,14 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                     modifier = Modifier.width(40.dp)
                 )
                 Slider(
-                    value = light.areaSizeX,
-                    onValueChange = { value -> vm.setLightAreaSize(index, value, light.areaSizeY) },
+                    value = areaX,
+                    onValueChange = { value -> areaX = value },
+                    onValueChangeFinished = { vm.setLightAreaSize(index, areaX, areaY) },
                     valueRange = 0.1f..5f,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = java.lang.String.format(java.util.Locale.US, "%.1f", light.areaSizeX),
+                    text = java.lang.String.format(java.util.Locale.US, "%.1f", areaX),
                     style = TextStyle(fontFamily = PlexMono, fontSize = 10.sp),
                     color = Kz.PaperDim,
                     modifier = Modifier.width(30.dp)
@@ -3486,13 +3485,14 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                     modifier = Modifier.width(40.dp)
                 )
                 Slider(
-                    value = light.areaSizeY,
-                    onValueChange = { value -> vm.setLightAreaSize(index, light.areaSizeX, value) },
+                    value = areaY,
+                    onValueChange = { value -> areaY = value },
+                    onValueChangeFinished = { vm.setLightAreaSize(index, areaX, areaY) },
                     valueRange = 0.1f..5f,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
-                    text = java.lang.String.format(java.util.Locale.US, "%.1f", light.areaSizeY),
+                    text = java.lang.String.format(java.util.Locale.US, "%.1f", areaY),
                     style = TextStyle(fontFamily = PlexMono, fontSize = 10.sp),
                     color = Kz.PaperDim,
                     modifier = Modifier.width(30.dp)

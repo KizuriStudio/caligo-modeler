@@ -156,14 +156,27 @@ fun EditorScreen(vm: EditorViewModel) {
     }
 
     LaunchedEffect(vm.animationPlaying) {
+        var startedAt = 0L
+        var startFrame = 1
+        var lastFrame = -1
         while (vm.animationPlaying) {
             val armature = vm.scene.objects.firstOrNull { it.isArmature }
             if (armature == null || armature.frameEnd <= armature.frameStart) {
                 vm.stopAnimationPlayback()
                 break
             }
-            delay((1000f / armature.fps.coerceIn(1f, 120f)).toLong().coerceAtLeast(8L))
-            vm.advanceAnimationFrame()
+            if (startedAt == 0L) {
+                startedAt = System.nanoTime()
+                startFrame = armature.currentFrame
+            }
+            val elapsedFrames = ((System.nanoTime() - startedAt) * armature.fps.coerceIn(1f, 120f) / 1_000_000_000.0).toInt()
+            val span = (armature.frameEnd - armature.frameStart + 1).coerceAtLeast(1)
+            val frame = armature.frameStart + ((startFrame - armature.frameStart + elapsedFrames) % span)
+            if (frame != lastFrame) {
+                lastFrame = frame
+                vm.advanceAnimationFrameAt(frame)
+            }
+            delay(8L)
         }
     }
 
