@@ -210,6 +210,7 @@ data class ObjectUi(
     val uvLayerNames: List<String> = emptyList(),
     val uvSeams: Int = 0,
     val uvIslands: Int = 0,
+    val isCurve: Boolean = false,
     val materials: List<MaterialUi> = emptyList()
 )
 
@@ -564,6 +565,7 @@ fun parseSceneJson(json: String): SceneUi {
                         uvLayerNames = parseUvLayerNames(o.optJSONArray("uvLayers")),
                         uvSeams = o.optInt("uvSeams", 0),
                         uvIslands = o.optInt("uvIslands", 0),
+                        isCurve = o.optBoolean("isCurve", false),
                         materials = materials
                     )
                 )

@@ -6137,6 +6137,7 @@ std::string Document::SceneJson() const {
                 ? ComputeUVIslands(o.mesh).count
                 : 0)
         << ",";
+    out << "\"isCurve\":" << (o.isCurve ? "true" : "false") << ",";
     out << "\"materials\":[";
     for (int mi = 0; mi < o.MaterialCount(); ++mi) {
       const Material& mat = o.MaterialSlot(mi);
