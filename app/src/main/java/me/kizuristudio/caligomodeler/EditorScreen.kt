@@ -37,6 +37,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -151,6 +152,20 @@ fun EditorScreen(vm: EditorViewModel) {
         if (vm.snackbar != null) {
             delay(2800)
             vm.dismissSnackbar()
+        }
+    }
+
+    LaunchedEffect(vm.animationPlaying, vm.scene.active, vm.scene.objects) {
+        while (vm.animationPlaying) {
+            val active = vm.scene.objects.getOrNull(vm.scene.active)
+            val armature = if (active?.isArmature == true) active else vm.scene.objects.firstOrNull { it.isArmature }
+            if (armature == null || armature.frameEnd <= armature.frameStart) {
+                vm.stopAnimationPlayback()
+                break
+            }
+            delay((1000f / armature.fps.coerceIn(1f, 120f)).toLong().coerceAtLeast(8L))
+            val next = if (armature.currentFrame >= armature.frameEnd) armature.frameStart else armature.currentFrame + 1
+            vm.setCurrentFrame(next)
         }
     }
 
@@ -438,6 +453,7 @@ fun EditorScreen(vm: EditorViewModel) {
                 }
             }
             HDivider()
+            AnimationTimeline(vm = vm)
             StatusBar(vm = vm)
         }
 
@@ -2899,6 +2915,51 @@ private fun KnifeOverlay(points: FloatArray, modifier: Modifier = Modifier) {
 }
 
 // ---- Status bar ------------------------------------------------------------
+
+@Composable
+private fun AnimationTimeline(vm: EditorViewModel) {
+    val armature = vm.scene.objects.getOrNull(vm.scene.active)?.takeIf { it.isArmature }
+        ?: vm.scene.objects.firstOrNull { it.isArmature }
+    if (armature == null) return
+
+    val start = armature.frameStart.coerceAtMost(armature.frameEnd)
+    val end = armature.frameEnd.coerceAtLeast(start + 1)
+    val frame = armature.currentFrame.coerceIn(start, end)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Kz.Panel)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("ANIMAÇÃO", color = Kz.Muted, fontSize = 10.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.width(10.dp))
+            FlatButton(
+                text = if (vm.animationPlaying) "Pausar" else "Play",
+                onClick = { vm.toggleAnimationPlayback() },
+                active = vm.animationPlaying,
+                height = 25
+            )
+            Spacer(Modifier.width(6.dp))
+            FlatButton(text = "Parar", onClick = {
+                vm.stopAnimationPlayback()
+                vm.setCurrentFrame(start)
+            }, height = 25)
+            Spacer(Modifier.width(12.dp))
+            Text("Quadro $frame / $end", color = Kz.PaperDim, fontSize = 11.sp)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(start.toString(), color = Kz.Muted, fontSize = 10.sp)
+            Slider(
+                value = frame.toFloat(),
+                onValueChange = { vm.stopAnimationPlayback(); vm.setCurrentFrame(it.roundToInt()) },
+                valueRange = start.toFloat()..end.toFloat(),
+                modifier = Modifier.weight(1f)
+            )
+            Text(end.toString(), color = Kz.Muted, fontSize = 10.sp)
+        }
+    }
+}
 
 @Composable
 private fun StatusBar(vm: EditorViewModel) {

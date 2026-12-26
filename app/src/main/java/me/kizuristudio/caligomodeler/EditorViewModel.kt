@@ -121,6 +121,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     var liveTransform by mutableStateOf<String?>(null)
         private set
     var dirty by mutableStateOf(false)
+
+    var animationPlaying by mutableStateOf(false)
         private set
     var proportionalEnabled by mutableStateOf(false)
         private set
@@ -3110,6 +3112,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setCurrentFrame(frame: Int) {
         if (NativeBridge.setCurrentFrame(handle, frame)) refresh()
+    }
+
+    fun toggleAnimationPlayback() {
+        animationPlaying = !animationPlaying
+    }
+
+    fun stopAnimationPlayback() {
+        animationPlaying = false
     }
 
     fun setActiveText(text: String, size: Float = scene.objects.getOrNull(scene.active)?.textSize ?: 1f) {
