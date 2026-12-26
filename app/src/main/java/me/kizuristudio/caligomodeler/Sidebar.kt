@@ -156,7 +156,16 @@ fun OutlinerPanel(vm: EditorViewModel, modifier: Modifier = Modifier) {
                 }
             }
             for (root in roots) walk(root, 0)
-            for (i in objects.indices) if (i !in visited) walk(i, 0)
+            // Objetos nao visitados so sao raizes se nao tiverem pai valido.
+            // Filhos de nos colapsados nao devem aparecer no nivel 0.
+            for (i in objects.indices) {
+                if (i !in visited) {
+                    val parent = objects[i].parent
+                    if (parent !in objects.indices || parent == i) {
+                        walk(i, 0)
+                    }
+                }
+            }
             rows.forEach { row ->
                 val obj = objects[row.index]
                 OutlinerRow(

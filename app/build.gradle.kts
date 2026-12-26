@@ -13,7 +13,7 @@ android {
         applicationId = "me.kizuristudio.caligomodeler"
         minSdk = 26
         targetSdk = 34
-        versionCode = (System.getenv("CALIGO_VERSION_CODE") ?: "26").toInt()
+        versionCode = (System.getenv("CALIGO_VERSION_CODE") ?: "27").toInt()
         versionName = System.getenv("CALIGO_VERSION_NAME") ?: "1.7.0-dev"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

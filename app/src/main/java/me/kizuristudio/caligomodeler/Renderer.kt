@@ -52,6 +52,7 @@ class CaligoRenderer(
     private var uSurfaceHasNormal = 0
     private var uSurfaceHasOcc = 0
     private var uSurfaceHasMr = 0
+    private var uSurfaceUnlit = 0
     private var uSurfaceMapMode = 0
     private var uSurfaceScaleU = 0
     private var uSurfaceScaleV = 0
@@ -90,6 +91,7 @@ class CaligoRenderer(
     private var groupMrImages = IntArray(0)
     private var groupObjects = IntArray(0)
     private var groupMapModes = IntArray(0)
+    private var groupUnlit = IntArray(0)
     private var groupScaleU = FloatArray(0)
     private var groupScaleV = FloatArray(0)
     private var groupOffsetU = FloatArray(0)
@@ -201,6 +203,7 @@ uniform int uHasBase;
 uniform int uHasNormal;
 uniform int uHasOcc;
 uniform int uHasMr;
+uniform int uUnlit;
 uniform int uMapMode;
 uniform int uViewMode;
 uniform float uScaleU;
@@ -289,33 +292,38 @@ void main() {
     mapN.xy *= uNormalStrength;
     n = perturbNormal(n, vPos, uv, normalize(mapN));
   }
-  vec3 color = vec3(0.0);
-  for (int i = 0; i < 8; i++) {
-    if (i >= uLightCount) break;
-    vec3 l;
-    float att = 1.0;
-    if (uLightType[i] == 1) {
-      l = normalize(-uLightDir[i]);
-    } else {
-      vec3 toLight = uLightPos[i] - vPos;
-      float d = length(toLight);
-      l = toLight / max(d, 0.0001);
-      float falloff = clamp(1.0 - d / max(uLightParams[i].x, 0.01), 0.0, 1.0);
-      att = falloff * falloff;
-      if (uLightType[i] == 2) {
-        float cd = dot(-l, normalize(uLightDir[i]));
-        att *= smoothstep(uLightParams[i].y, uLightParams[i].z, cd);
+  vec3 color;
+  if (uUnlit == 1) {
+    color = base * ao;
+  } else {
+    color = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      if (i >= uLightCount) break;
+      vec3 l;
+      float att = 1.0;
+      if (uLightType[i] == 1) {
+        l = normalize(-uLightDir[i]);
+      } else {
+        vec3 toLight = uLightPos[i] - vPos;
+        float d = length(toLight);
+        l = toLight / max(d, 0.0001);
+        float falloff = clamp(1.0 - d / max(uLightParams[i].x, 0.01), 0.0, 1.0);
+        att = falloff * falloff;
+        if (uLightType[i] == 2) {
+          float cd = dot(-l, normalize(uLightDir[i]));
+          att *= smoothstep(uLightParams[i].y, uLightParams[i].z, cd);
+        }
       }
+      color += shade(n, v, l, uLightColor[i], rough, metal, base) * att;
     }
-    color += shade(n, v, l, uLightColor[i], rough, metal, base) * att;
+    float hemi = n.y * 0.5 + 0.5;
+    vec3 ambient = mix(vec3(0.07), vec3(0.12), hemi) * base * ao;
+    color += ambient * mix(1.0, 0.62, metal);
+    float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+    color += rim * vec3(0.07) * (uViewMode == 2 ? 1.35 : 1.0);
   }
-  float hemi = n.y * 0.5 + 0.5;
-  vec3 ambient = mix(vec3(0.105), vec3(0.195), hemi) * base * ao;
-  color += ambient * mix(1.0, 0.62, metal);
   color += vEmissive;
-  float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  color += rim * vec3(0.07) * (uViewMode == 2 ? 1.35 : 1.0);
-  color = color / (color + vec3(0.86));
+  color = color / (color + vec3(0.5));
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
   fragColor = vec4(color, clamp(vColor.a * texAlpha, 0.0, 1.0));
 }
@@ -395,6 +403,7 @@ void main() {
         uSurfaceHasNormal = GLES30.glGetUniformLocation(surfaceProgram, "uHasNormal")
         uSurfaceHasOcc = GLES30.glGetUniformLocation(surfaceProgram, "uHasOcc")
         uSurfaceHasMr = GLES30.glGetUniformLocation(surfaceProgram, "uHasMr")
+        uSurfaceUnlit = GLES30.glGetUniformLocation(surfaceProgram, "uUnlit")
         uSurfaceMapMode = GLES30.glGetUniformLocation(surfaceProgram, "uMapMode")
         uSurfaceViewMode = GLES30.glGetUniformLocation(surfaceProgram, "uViewMode")
         uSurfaceScaleU = GLES30.glGetUniformLocation(surfaceProgram, "uScaleU")
@@ -613,6 +622,7 @@ void main() {
         groupMrImages = IntArray(0)
         groupObjects = IntArray(0)
         groupMapModes = IntArray(0)
+        groupUnlit = IntArray(0)
         groupScaleU = FloatArray(0)
         groupScaleV = FloatArray(0)
         groupOffsetU = FloatArray(0)
@@ -657,6 +667,7 @@ void main() {
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE3)
                 GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, mrTex)
                 GLES30.glUniform1i(uSurfaceHasMr, if (mrTex != 0) 1 else 0)
+                GLES30.glUniform1i(uSurfaceUnlit, groupUnlit[i])
                 GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
                 GLES30.glUniform1i(uSurfaceMapMode, groupMapModes[i])
                 GLES30.glUniform1f(uSurfaceScaleU, groupScaleU[i])
@@ -1078,7 +1089,7 @@ void main() {
             GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, ib.remaining(), ib, GLES30.GL_DYNAMIC_DRAW)
             surfaceIndexCount = surfaceIndices.remaining() / 4
             val groups = packet.surfaceGroups
-            val stride = 15
+            val stride = 16
             if (groups.remaining() >= stride * 4) {
                 val gb = groups.duplicate()
                 gb.order(ByteOrder.nativeOrder())
@@ -1093,6 +1104,7 @@ void main() {
                 groupMrImages = IntArray(count)
                 groupObjects = IntArray(count)
                 groupMapModes = IntArray(count)
+                groupUnlit = IntArray(count)
                 groupScaleU = FloatArray(count)
                 groupScaleV = FloatArray(count)
                 groupOffsetU = FloatArray(count)
@@ -1110,13 +1122,14 @@ void main() {
                     groupMrImages[i] = ints.get(base + 5)
                     groupObjects[i] = ints.get(base + 6)
                     groupMapModes[i] = ints.get(base + 7)
-                    groupScaleU[i] = Float.fromBits(ints.get(base + 8))
-                    groupScaleV[i] = Float.fromBits(ints.get(base + 9))
-                    groupOffsetU[i] = Float.fromBits(ints.get(base + 10))
-                    groupOffsetV[i] = Float.fromBits(ints.get(base + 11))
-                    groupRotation[i] = Float.fromBits(ints.get(base + 12))
-                    groupNormalStrength[i] = Float.fromBits(ints.get(base + 13))
-                    groupOccStrength[i] = Float.fromBits(ints.get(base + 14))
+                    groupUnlit[i] = ints.get(base + 8)
+                    groupScaleU[i] = Float.fromBits(ints.get(base + 9))
+                    groupScaleV[i] = Float.fromBits(ints.get(base + 10))
+                    groupOffsetU[i] = Float.fromBits(ints.get(base + 11))
+                    groupOffsetV[i] = Float.fromBits(ints.get(base + 12))
+                    groupRotation[i] = Float.fromBits(ints.get(base + 13))
+                    groupNormalStrength[i] = Float.fromBits(ints.get(base + 14))
+                    groupOccStrength[i] = Float.fromBits(ints.get(base + 15))
                 }
             }
         }

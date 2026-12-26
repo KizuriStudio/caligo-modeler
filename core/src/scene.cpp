@@ -169,7 +169,7 @@ std::vector<Light> DefaultLights() {
   key.position = {1.6f, 2.8f, 1.8f};
   key.direction = Normalize({-0.45f, -0.82f, -0.55f});
   key.color = {1.0f, 0.98f, 0.95f};
-  key.intensity = 1.0f;
+  key.intensity = 0.85f;
   lights.push_back(key);
 
   Light fill;
@@ -178,7 +178,7 @@ std::vector<Light> DefaultLights() {
   fill.position = {-2.2f, 1.6f, -1.8f};
   fill.direction = Normalize({0.70f, -0.30f, 0.45f});
   fill.color = {0.72f, 0.80f, 0.94f};
-  fill.intensity = 0.38f;
+  fill.intensity = 0.30f;
   lights.push_back(fill);
 
   Light rim;
@@ -187,7 +187,7 @@ std::vector<Light> DefaultLights() {
   rim.position = {0.0f, -1.5f, 2.2f};
   rim.direction = Normalize({0.20f, 0.55f, -0.70f});
   rim.color = {0.66f, 0.78f, 1.0f};
-  rim.intensity = 0.28f;
+  rim.intensity = 0.22f;
   lights.push_back(rim);
   return lights;
 }
@@ -1290,14 +1290,15 @@ void Document::DeleteActiveObject() {
   if (!ActiveObject()) return;
   const DocumentState before = state;
   const int removedIndex = state.active;
-  const int removedParent = state.objects[static_cast<size_t>(removedIndex)].parent;
+  int removedParent = state.objects[static_cast<size_t>(removedIndex)].parent;
   state.objects.erase(state.objects.begin() + removedIndex);
+  // Ajuste removedParent para o deslocamento de indices apos o erase.
+  if (removedParent > removedIndex) removedParent -= 1;
   for (Object& object : state.objects) {
     // Children of the removed object are re-parented to its parent, matching
     // Blender: deleting a parent never deletes or corrupts the children.
     if (object.parent == removedIndex) object.parent = removedParent;
     else if (object.parent > removedIndex) object.parent -= 1;
-    if (object.parent == removedIndex) object.parent = -1;
     for (Modifier& modifier : object.modifiers) {
       if (modifier.type != ModifierType::Boolean) continue;
       const int targetIndex = static_cast<int>(modifier.params[1] + (modifier.params[1] >= 0.0f ? 0.5f : -0.5f));
@@ -5577,6 +5578,7 @@ void Document::BuildSurface() {
         group.mrImage = validImage(material.metallicRoughnessImage);
         group.object = oi;
         group.mapMode = ClampInt(material.mapMode, 0, 4);
+        group.unlit = material.unlit ? 1 : 0;
         group.scaleU = material.scaleU;
         group.scaleV = material.scaleV;
         group.offsetU = material.offsetU;
@@ -6112,6 +6114,10 @@ std::string Document::SceneJson() const {
           << ",\"offsetU\":" << FormatFloat(mat.offsetU)
           << ",\"offsetV\":" << FormatFloat(mat.offsetV)
           << ",\"rotation\":" << FormatFloat(mat.rotation)
+          << ",\"unlit\":" << (mat.unlit ? "true" : "false")
+          << ",\"specularColor\":[" << FormatFloat(mat.specularColor.x) << ","
+          << FormatFloat(mat.specularColor.y) << "," << FormatFloat(mat.specularColor.z) << "]"
+          << ",\"glossiness\":" << FormatFloat(mat.glossiness)
           << ",\"useNodes\":" << (mat.useNodes ? "true" : "false")
           << ",\"nodes\":[";
       for (size_t ni = 0; ni < mat.nodes.size(); ++ni) {

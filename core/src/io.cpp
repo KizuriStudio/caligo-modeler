@@ -2390,6 +2390,23 @@ Material ParseGltfMaterial(const JValue& m) {
         mat.emissionStrength = Clamp(static_cast<float>(value->Num(1.0)), 0.0f, 20.0f);
       }
     }
+    if (const JValue* unlit = exts->Get("KHR_materials_unlit")) {
+      mat.unlit = true;
+    }
+    if (const JValue* specGloss = exts->Get("KHR_materials_pbrSpecularGlossiness")) {
+      if (const JValue* spec = specGloss->Get("specularFactor")) {
+        if (spec->kind == JValue::Kind::Array && spec->array.size() >= 3) {
+          auto clamp01 = [](double c) { return static_cast<float>(c < 0.0 ? 0.0 : (c > 1.0 ? 1.0 : c)); };
+          mat.specularColor = {clamp01(spec->array[0].Num(1.0)), clamp01(spec->array[1].Num(1.0)),
+                               clamp01(spec->array[2].Num(1.0))};
+        }
+      }
+      if (const JValue* gloss = specGloss->Get("glossinessFactor")) {
+        mat.glossiness = Clamp(static_cast<float>(gloss->Num(1.0)), 0.0f, 1.0f);
+      }
+      // KHR_materials_pbrSpecularGlossiness: a textura specularGlossinessTexture
+      // será tratada no loop de texturas após esta função.
+    }
   }
   if (const JValue* alphaMode = m.Get("alphaMode")) {
     if (alphaMode->kind == JValue::Kind::String && alphaMode->string == "BLEND") {
@@ -2818,9 +2835,32 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
           const JValue& m = mats->array[mi];
           const JValue* pbr = m.Get("pbrMetallicRoughness");
           if (!pbr) continue;
+          auto applyTextureTransform = [&](const JValue* texInfo, Material& mat) {
+            if (!texInfo) return;
+            if (const JValue* tExts = texInfo->Get("extensions")) {
+              if (const JValue* transform = tExts->Get("KHR_texture_transform")) {
+                if (const JValue* scale = transform->Get("scale")) {
+                  if (scale->kind == JValue::Kind::Array && scale->array.size() >= 2) {
+                    mat.scaleU = static_cast<float>(scale->array[0].Num(1.0));
+                    mat.scaleV = static_cast<float>(scale->array[1].Num(1.0));
+                  }
+                }
+                if (const JValue* offset = transform->Get("offset")) {
+                  if (offset->kind == JValue::Kind::Array && offset->array.size() >= 2) {
+                    mat.offsetU = static_cast<float>(offset->array[0].Num(0.0));
+                    mat.offsetV = static_cast<float>(offset->array[1].Num(0.0));
+                  }
+                }
+                if (const JValue* rotation = transform->Get("rotation")) {
+                  mat.rotation = static_cast<float>(rotation->Num(0.0));
+                }
+              }
+            }
+          };
           if (const JValue* baseTex = pbr->Get("baseColorTexture")) {
             const int tex = baseTex->Get("index") ? baseTex->Get("index")->Int(-1) : -1;
             materials[mi].baseColorImage = importTexture(tex);
+            applyTextureTransform(baseTex, materials[mi]);
           }
           if (const JValue* mrTex = pbr->Get("metallicRoughnessTexture")) {
             const int tex = mrTex->Get("index") ? mrTex->Get("index")->Int(-1) : -1;
@@ -2829,6 +2869,16 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
           if (const JValue* normalTex = m.Get("normalTexture")) {
             const int tex = normalTex->Get("index") ? normalTex->Get("index")->Int(-1) : -1;
             materials[mi].normalImage = importTexture(tex);
+          }
+          // KHR_materials_pbrSpecularGlossiness: specularGlossinessTexture.
+          if (const JValue* exts2 = m.Get("extensions")) {
+            if (const JValue* specGloss = exts2->Get("KHR_materials_pbrSpecularGlossiness")) {
+              if (const JValue* specTex = specGloss->Get("specularGlossinessTexture")) {
+                const int tex = specTex->Get("index") ? specTex->Get("index")->Int(-1) : -1;
+                materials[mi].metallicRoughnessImage = importTexture(tex);
+                applyTextureTransform(specTex, materials[mi]);
+              }
+            }
           }
         }
       }
@@ -2876,6 +2926,43 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   std::vector<Object*> added;
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
   NormalizeImportedObjects(added, doc.state.objects);
+
+  // KHR_lights_punctual: importar luzes definidas na extensão.
+  if (const JValue* exts = ctx.root.Get("extensions")) {
+    if (const JValue* klp = exts->Get("KHR_lights_punctual")) {
+      if (const JValue* klpLights = klp->Get("lights")) {
+        if (klpLights->kind == JValue::Kind::Array) {
+          for (const JValue& kl : klpLights->array) {
+            Light light;
+            if (const JValue* nm = kl.Get("name")) light.name = nm->Str();
+            const std::string type = kl.Get("type") ? kl.Get("type")->Str() : std::string("directional");
+            if (type == "point") light.type = LightType::Point;
+            else if (type == "spot") light.type = LightType::Spot;
+            else light.type = LightType::Sun;
+            if (const JValue* col = kl.Get("color")) {
+              if (col->kind == JValue::Kind::Array && col->array.size() >= 3) {
+                auto clamp01 = [](double c) { return static_cast<float>(c < 0.0 ? 0.0 : (c > 1.0 ? 1.0 : c)); };
+                light.color = {clamp01(col->array[0].Num(1.0)), clamp01(col->array[1].Num(1.0)),
+                               clamp01(col->array[2].Num(1.0))};
+              }
+            }
+            if (const JValue* inten = kl.Get("intensity")) light.intensity = static_cast<float>(inten->Num(1.0));
+            if (const JValue* rng = kl.Get("range")) light.range = static_cast<float>(rng->Num(8.0));
+            if (const JValue* spot = kl.Get("spot")) {
+              if (const JValue* outer = spot->Get("outerConeAngle")) {
+                light.spotAngle = static_cast<float>(outer->Num(0.7853981634) * 180.0 / 3.1415926535);
+              }
+            }
+            light.position = {0.0f, 0.0f, 0.0f};
+            light.direction = {0.0f, -1.0f, 0.0f};
+            doc.state.lights.push_back(std::move(light));
+          }
+          if (!doc.state.lights.empty()) doc.state.activeLight = static_cast<int>(doc.state.lights.size()) - 1;
+        }
+      }
+    }
+  }
+
   doc.state.active = rootIndex;
   doc.state.sel.Resize(doc.state.objects[rootIndex].mesh);
   return true;

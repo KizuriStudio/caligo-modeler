@@ -123,6 +123,11 @@ struct Material {
   float offsetV = 0.0f;
   float rotation = 0.0f;
   bool useNodes = false;
+  // KHR_materials_unlit: ignora iluminação do viewport.
+  bool unlit = false;
+  // KHR_materials_pbrSpecularGlossiness: fluxo de trabalho alternativo PBR.
+  Vec3 specularColor{1.0f, 1.0f, 1.0f};
+  float glossiness = 0.5f;
   std::vector<MaterialNode> nodes;
   std::vector<MaterialLink> links;
   // Phase 6 paint layers. The first layer captures the base color and base
@@ -673,9 +678,9 @@ class Document {
   // Interleaved surface vertex: pos(3) normal(3) color(4 RGBA) uv(2) rough(1) metal(1) emissive(3).
   static constexpr int kSurfaceFloats = 17;
   // Surface group record: kSurfaceGroupInts ints followed by kSurfaceGroupFloats floats.
-  // Ints: indexOffset, indexCount, baseImage, normalImage, occlusionImage, mrImage, object, mapMode.
+  // Ints: indexOffset, indexCount, baseImage, normalImage, occlusionImage, mrImage, object, mapMode, unlit.
   // Floats: scaleU, scaleV, offsetU, offsetV, rotationRadians, normalStrength, occlusionStrength.
-  static constexpr int kSurfaceGroupInts = 8;
+  static constexpr int kSurfaceGroupInts = 9;
   static constexpr int kSurfaceGroupFloats = 7;
   static constexpr int kSurfaceGroupStrideInts = kSurfaceGroupInts + kSurfaceGroupFloats;
   struct SurfaceGroup {
@@ -687,6 +692,7 @@ class Document {
     int mrImage = -1;
     int object = -1;
     int mapMode = 0;
+    int unlit = 0;
     float scaleU = 1.0f;
     float scaleV = 1.0f;
     float offsetU = 0.0f;
