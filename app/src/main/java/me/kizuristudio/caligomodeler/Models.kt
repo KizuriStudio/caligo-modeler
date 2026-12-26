@@ -276,6 +276,7 @@ data class SceneUi(
     val name: String = "Sem título",
     val active: Int = -1,
     val mode: Int = MODE_OBJECT,
+    val selectedBone: Int = -1,
     val sculpt: Boolean = false,
     val paintMode: Boolean = false,
     val paintDomain: Int = 0,
@@ -349,7 +350,6 @@ data class RenderPacket(
     val tool: Int = TOOL_SELECT,
     val axis: Int = 0,
     val selectionMode: Int = MODE_OBJECT,
-    val selectedBone: Int = -1,
     val highlightAxis: Int = -1
 ) {
     companion object {
