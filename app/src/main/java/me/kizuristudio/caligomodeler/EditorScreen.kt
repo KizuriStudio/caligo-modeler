@@ -1609,6 +1609,7 @@ private fun MenuBar(
                 MenuAction("Aplicar modificadores", enabled = hasObject, onClick = { close(); vm.applyModifiers() })
                 MenuAction("Converter curva em malha", enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isCurve == true, onClick = { close(); vm.convertCurveToMesh() })
                 MenuAction("Adicionar osso", enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isArmature == true, onClick = { close(); vm.addBone() })
+                MenuAction("Vincular à primeira armadura", enabled = hasObject && vm.scene.objects.any { it.isArmature } && vm.scene.objects.getOrNull(vm.scene.active)?.isArmature != true, onClick = { close(); vm.bindActiveToFirstArmature() })
                 MenuAction(
                     if (vm.scene.objects.getOrNull(vm.scene.active)?.poseMode == true) "Sair do modo Pose" else "Entrar no modo Pose",
                     enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isArmature == true,
@@ -2284,6 +2285,19 @@ private fun ModeDropdown(vm: EditorViewModel) {
                         modeMenu = false
                         vm.setMode(mode)
                     }
+                )
+            }
+            val activeObject = vm.scene.objects.getOrNull(vm.scene.active)
+            if (activeObject?.isArmature == true) {
+                MenuAction(
+                    text = "Armadura",
+                    hint = if (vm.scene.mode == MODE_ARMATURE) "ativo" else null,
+                    onClick = { modeMenu = false; vm.setMode(MODE_ARMATURE) }
+                )
+                MenuAction(
+                    text = "Pose",
+                    hint = if (vm.scene.mode == MODE_POSE) "ativo" else null,
+                    onClick = { modeMenu = false; vm.setMode(MODE_POSE) }
                 )
             }
             MenuAction(

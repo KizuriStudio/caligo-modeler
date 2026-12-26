@@ -1671,6 +1671,71 @@ private fun ObjectProperties(vm: EditorViewModel) {
         }
     }
 
+    if (active.isArmature) {
+        Spacer(Modifier.height(10.dp))
+        FieldLabel("Armadura")
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "${active.boneCount} ossos${if (active.poseMode) " · Pose ativa" else ""}",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlatButton(
+                text = "Adicionar osso",
+                onClick = { vm.addBone() },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+            FlatButton(
+                text = if (active.poseMode) "Sair da pose" else "Modo Pose",
+                onClick = { vm.toggleArmaturePose() },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+        }
+        val selectedBone = active.bones.getOrNull(vm.scene.selectedBone)
+        if (selectedBone != null) {
+            Spacer(Modifier.height(6.dp))
+            Text("Osso: ${selectedBone.name}", style = MaterialTheme.typography.labelSmall, color = Kz.PaperDim)
+            var rx by remember(selectedBone.rotation[0]) { mutableStateOf(selectedBone.rotation[0].toString()) }
+            var ry by remember(selectedBone.rotation[1]) { mutableStateOf(selectedBone.rotation[1].toString()) }
+            var rz by remember(selectedBone.rotation[2]) { mutableStateOf(selectedBone.rotation[2].toString()) }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                KzTextField(value = rx, onValueChange = { rx = it }, modifier = Modifier.weight(1f), placeholder = "X")
+                KzTextField(value = ry, onValueChange = { ry = it }, modifier = Modifier.weight(1f), placeholder = "Y")
+                KzTextField(value = rz, onValueChange = { rz = it }, modifier = Modifier.weight(1f), placeholder = "Z")
+                FlatButton(
+                    text = "Aplicar",
+                    onClick = {
+                        vm.setActiveBoneRotation(
+                            vm.scene.selectedBone,
+                            floatArrayOf(rx.toFloatOrNull() ?: 0f, ry.toFloatOrNull() ?: 0f, rz.toFloatOrNull() ?: 0f)
+                        )
+                    },
+                    height = 24
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        var frameText by remember(active.currentFrame) { mutableStateOf(active.currentFrame.toString()) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            KzTextField(
+                value = frameText,
+                onValueChange = { frameText = it.filter(Char::isDigit).take(4) },
+                modifier = Modifier.weight(1f)
+            )
+            FlatButton(
+                text = "Ir ao quadro",
+                onClick = { frameText.toIntOrNull()?.let(vm::setCurrentFrame) },
+                modifier = Modifier.weight(1f),
+                height = 24
+            )
+            FlatButton(text = "Inserir chave", onClick = { vm.insertBoneKeyframe(0, active.currentFrame) }, modifier = Modifier.weight(1f), height = 24)
+        }
+    }
+
     if (active.isText) {
         Spacer(Modifier.height(10.dp))
         FieldLabel("Texto 3D")

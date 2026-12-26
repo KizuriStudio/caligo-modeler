@@ -8,7 +8,7 @@
 
 namespace caligo {
 
-enum class SelectionMode : int { Object = 0, Vertex = 1, Edge = 2, Face = 3 };
+enum class SelectionMode : int { Object = 0, Vertex = 1, Edge = 2, Face = 3, Armature = 4, Pose = 5 };
 
 struct Selection {
   std::vector<uint8_t> verts;

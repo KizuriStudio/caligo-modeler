@@ -819,6 +819,8 @@ int Document::SelectionElementCount() const {
     case SelectionMode::Vertex: return state.sel.VertexCount();
     case SelectionMode::Edge: return state.sel.EdgeCount();
     case SelectionMode::Face: return state.sel.FaceCount();
+    case SelectionMode::Armature:
+    case SelectionMode::Pose: return state.selectedBone >= 0 ? 1 : 0;
   }
   return 0;
 }
@@ -834,9 +836,18 @@ void Document::SyncSelectionCounts() {
 void Document::SetMode(SelectionMode mode) {
   if (mode == state.mode) return;
   lastOp.valid = false;
-  const Object* obj = ActiveObject();
+  Object* obj = ActiveObject();
   const SelectionMode old = state.mode;
   state.mode = mode;
+  if (mode == SelectionMode::Armature || mode == SelectionMode::Pose) {
+    state.sel.Clear();
+    state.selectedBone = (obj && obj->isArmature && !obj->armature.bones.empty()) ? 0 : -1;
+    if (obj && obj->isArmature) {
+      obj->armature.poseMode = mode == SelectionMode::Pose;
+    }
+    return;
+  }
+  state.selectedBone = -1;
   if (!obj) {
     state.sel.Clear();
     return;
@@ -908,6 +919,38 @@ void Document::SetMode(SelectionMode mode) {
     }
   }
   state.sel = std::move(ns);
+}
+
+bool Document::SelectBone(int boneIndex) {
+  Object* object = ActiveObject();
+  if (!object || !object->isArmature || boneIndex < 0 || boneIndex >= static_cast<int>(object->armature.bones.size())) return false;
+  state.selectedBone = boneIndex;
+  state.mode = object->armature.poseMode ? SelectionMode::Pose : SelectionMode::Armature;
+  return true;
+}
+
+bool Document::PickBone(float screenX, float screenY, float thresholdPx, int* outBone) const {
+  const Object* object = ActiveObject();
+  if (!object || !object->isArmature || !outBone) return false;
+  float best = thresholdPx * thresholdPx;
+  int hit = -1;
+  for (int i = 0; i < static_cast<int>(object->armature.bones.size()); ++i) {
+    const Bone& bone = object->armature.bones[static_cast<size_t>(i)];
+    float hx = 0.0f, hy = 0.0f, tx = 0.0f, ty = 0.0f;
+    if (!ProjectPoint(WorldPoint(*object, bone.head), &hx, &hy, nullptr) ||
+        !ProjectPoint(WorldPoint(*object, bone.tail), &tx, &ty, nullptr)) continue;
+    const float dx = tx - hx;
+    const float dy = ty - hy;
+    const float len2 = dx * dx + dy * dy;
+    const float t = len2 > 1.0e-6f ? Clamp(((screenX - hx) * dx + (screenY - hy) * dy) / len2, 0.0f, 1.0f) : 0.0f;
+    const float px = hx + t * dx - screenX;
+    const float py = hy + t * dy - screenY;
+    const float distance = px * px + py * py;
+    if (distance <= best) { best = distance; hit = i; }
+  }
+  if (hit < 0) return false;
+  *outBone = hit;
+  return true;
 }
 
 void Document::SelectAll() {
@@ -1860,6 +1903,86 @@ bool Document::SetArmaturePoseMode(int armatureIndex, bool enabled) {
   return true;
 }
 
+bool Document::SetCurrentFrame(int frame) {
+  int next = std::max(1, frame);
+  bool changed = false;
+  for (Object& object : state.objects) {
+    if (!object.isArmature) continue;
+    next = ClampInt(next, object.armature.frameStart, object.armature.frameEnd);
+    if (object.armature.currentFrame != next) {
+      object.armature.currentFrame = next;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+bool Document::InsertBoneKeyframe(int armatureIndex, int boneIndex, int frame) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return false;
+  Object& armature = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!armature.isArmature || boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) return false;
+  const DocumentState before = state;
+  const int at = ClampInt(frame, armature.armature.frameStart, armature.armature.frameEnd);
+  if (armature.armature.animation.size() < armature.armature.bones.size()) {
+    armature.armature.animation.resize(armature.armature.bones.size());
+  }
+  auto& keys = armature.armature.animation[static_cast<size_t>(boneIndex)];
+  const Bone& bone = armature.armature.bones[static_cast<size_t>(boneIndex)];
+  BoneKeyframe key{at, bone.rotation, bone.head, bone.scale};
+  bool replaced = false;
+  for (BoneKeyframe& existing : keys) {
+    if (existing.frame == at) { existing = key; replaced = true; break; }
+  }
+  if (!replaced) keys.push_back(key);
+  std::sort(keys.begin(), keys.end(), [](const BoneKeyframe& a, const BoneKeyframe& b) { return a.frame < b.frame; });
+  armature.armature.currentFrame = at;
+  PushUndo(before, "Inserir quadro-chave");
+  return true;
+}
+
+bool Document::SetArmatureFrameRange(int armatureIndex, int start, int end, float fps) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return false;
+  Object& armature = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!armature.isArmature || start < 1 || end < start || fps <= 0.0f) return false;
+  const DocumentState before = state;
+  armature.armature.frameStart = start;
+  armature.armature.frameEnd = end;
+  armature.armature.fps = fps;
+  armature.armature.currentFrame = ClampInt(armature.armature.currentFrame, start, end);
+  PushUndo(before, "Configurar animação");
+  return true;
+}
+
+bool Document::BindObjectToArmature(int objectIndex, int armatureIndex) {
+  if (objectIndex < 0 || objectIndex >= static_cast<int>(state.objects.size()) ||
+      armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size()) || objectIndex == armatureIndex) return false;
+  if (!state.objects[static_cast<size_t>(armatureIndex)].isArmature) return false;
+  const DocumentState before = state;
+  Object& object = state.objects[static_cast<size_t>(objectIndex)];
+  object.armatureBinding = armatureIndex;
+  const Armature& armature = state.objects[static_cast<size_t>(armatureIndex)].armature;
+  object.mesh.vertexGroups.clear();
+  for (const Bone& bone : armature.bones) {
+    VertexGroup group;
+    group.name = bone.name;
+    group.weights.assign(object.mesh.positions.size(), 0.0f);
+    object.mesh.vertexGroups.push_back(std::move(group));
+  }
+  for (size_t vi = 0; vi < object.mesh.positions.size(); ++vi) {
+    int best = -1;
+    float bestDistance = std::numeric_limits<float>::max();
+    for (size_t bi = 0; bi < armature.bones.size(); ++bi) {
+      const Bone& bone = armature.bones[bi];
+      const Vec3 delta = object.mesh.positions[vi] - bone.head;
+      const float distance = LengthSq(delta);
+      if (distance < bestDistance) { bestDistance = distance; best = static_cast<int>(bi); }
+    }
+    if (best >= 0) object.mesh.vertexGroups[static_cast<size_t>(best)].weights[vi] = 1.0f;
+  }
+  PushUndo(before, "Vincular armadura");
+  return true;
+}
+
 bool Document::SetObjectParent(int childIndex, int parentIndex) {
   if (childIndex < 0 || childIndex >= static_cast<int>(state.objects.size())) return false;
   if (parentIndex < -1 || parentIndex >= static_cast<int>(state.objects.size())) return false;
@@ -2379,6 +2502,19 @@ bool Document::FillActiveCornerColor(float r, float g, float b, float a) {
 const Mesh* Document::EvaluatedMesh(int index) const {
   if (index < 0 || index >= static_cast<int>(state.objects.size())) return nullptr;
   const Object& obj = state.objects[static_cast<size_t>(index)];
+  if (!obj.HasEnabledModifiers() && obj.armatureBinding < 0) return &obj.mesh;
+  if (obj.armatureBinding >= 0 && obj.armatureBinding < static_cast<int>(state.objects.size())) {
+    const Object& armature = state.objects[static_cast<size_t>(obj.armatureBinding)];
+    if (armature.isArmature && armature.armature.poseMode) {
+      if (evalCache.size() < state.objects.size()) evalCache.resize(state.objects.size());
+      EvalCacheEntry& entry = evalCache[static_cast<size_t>(index)];
+      entry.mesh = EvaluateObject(obj, &state.objects);
+      entry.valid = true;
+      entry.epoch = evalEpoch;
+      entry.signature = static_cast<uint64_t>(armature.armature.currentFrame) ^ (revision << 1);
+      return &entry.mesh;
+    }
+  }
   if (!obj.HasEnabledModifiers()) return &obj.mesh;
   if (evalCache.size() < state.objects.size()) evalCache.resize(state.objects.size());
   EvalCacheEntry& entry = evalCache[static_cast<size_t>(index)];
@@ -2841,6 +2977,13 @@ bool Document::Pick(float screenX, float screenY, int op, float thresholdPx) {
   }
   Object* obj = ActiveObject();
   if (!obj) return false;
+  if (state.mode == SelectionMode::Armature || state.mode == SelectionMode::Pose) {
+    int bone = -1;
+    if (!PickBone(screenX, screenY, thresholdPx, &bone)) return false;
+    if (op == 2) { if (state.selectedBone == bone) state.selectedBone = -1; }
+    else if (op == 0 || op == 1) SelectBone(bone);
+    return true;
+  }
   SyncSelectionCounts();
   auto apply = [&](uint8_t& flag) {
     if (op == 0) {
@@ -6140,6 +6283,7 @@ std::string Document::SceneJson() const {
   out << "\"revision\":" << revision << ",";
   out << "\"active\":" << state.active << ",";
   out << "\"mode\":" << static_cast<int>(state.mode) << ",";
+  out << "\"selectedBone\":" << state.selectedBone << ",";
   out << "\"sculpt\":" << (sculptMode ? "true" : "false") << ",";
   out << "\"paintMode\":" << (paintMode ? "true" : "false") << ",";
   out << "\"paintDomain\":" << paintDomain << ",";
@@ -6278,7 +6422,12 @@ std::string Document::SceneJson() const {
     out << "\"textSize\":" << FormatFloat(o.textSize) << ",";
     out << "\"isText\":" << (o.isText ? "true" : "false") << ",";
     out << "\"isArmature\":" << (o.isArmature ? "true" : "false") << ",";
+    out << "\"armatureBinding\":" << o.armatureBinding << ",";
     out << "\"poseMode\":" << (o.armature.poseMode ? "true" : "false") << ",";
+    out << "\"currentFrame\":" << o.armature.currentFrame << ",";
+    out << "\"frameStart\":" << o.armature.frameStart << ",";
+    out << "\"frameEnd\":" << o.armature.frameEnd << ",";
+    out << "\"fps\":" << FormatFloat(o.armature.fps) << ",";
     out << "\"bones\":[";
     for (size_t bi = 0; bi < o.armature.bones.size(); ++bi) {
       if (bi > 0) out << ",";
@@ -6286,7 +6435,25 @@ std::string Document::SceneJson() const {
       out << "{\"name\":\"" << JsonEscape(bone.name) << "\",\"parent\":" << bone.parent
           << ",\"head\":[" << FormatFloat(bone.head.x) << "," << FormatFloat(bone.head.y) << "," << FormatFloat(bone.head.z)
           << "],\"tail\":[" << FormatFloat(bone.tail.x) << "," << FormatFloat(bone.tail.y) << "," << FormatFloat(bone.tail.z)
+          << "],\"rotation\":[" << FormatFloat(bone.rotation.x) << "," << FormatFloat(bone.rotation.y) << "," << FormatFloat(bone.rotation.z)
+          << "],\"scale\":[" << FormatFloat(bone.scale.x) << "," << FormatFloat(bone.scale.y) << "," << FormatFloat(bone.scale.z)
           << "],\"connected\":" << (bone.connected ? "true" : "false") << "}";
+    }
+    out << "],";
+    out << "\"animation\":[";
+    for (size_t bi = 0; bi < o.armature.animation.size(); ++bi) {
+      if (bi > 0) out << ",";
+      out << "[";
+      const auto& keys = o.armature.animation[bi];
+      for (size_t ki = 0; ki < keys.size(); ++ki) {
+        if (ki > 0) out << ",";
+        const BoneKeyframe& key = keys[ki];
+        out << "{\"frame\":" << key.frame << ",\"rotation\":["
+            << FormatFloat(key.rotation.x) << "," << FormatFloat(key.rotation.y) << "," << FormatFloat(key.rotation.z)
+            << "],\"position\":[" << FormatFloat(key.position.x) << "," << FormatFloat(key.position.y) << "," << FormatFloat(key.position.z)
+            << "],\"scale\":[" << FormatFloat(key.scale.x) << "," << FormatFloat(key.scale.y) << "," << FormatFloat(key.scale.z) << "]}";
+      }
+      out << "]";
     }
     out << "],";
     out << "\"materials\":[";

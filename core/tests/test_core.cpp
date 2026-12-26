@@ -485,6 +485,10 @@ void TestArmaturePhase9Foundation() {
   const Object& armature = doc.state.objects[static_cast<size_t>(armatureIndex)];
   Check(armature.isArmature && armature.armature.bones.size() == 1, "armature has root bone");
   Check(armature.armature.bones[0].name == "Osso", "root bone has name");
+  Check(doc.SelectBone(0), "select root bone");
+  Check(doc.state.selectedBone == 0, "selected bone is stored");
+  doc.SetMode(SelectionMode::Armature);
+  Check(doc.state.mode == SelectionMode::Armature, "armature mode is stored");
   const int childIndex = doc.AddBone(armatureIndex, 0, "Braco");
   Check(childIndex == 1, "extrude child bone");
   Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[1].parent == 0,
@@ -508,6 +512,50 @@ void TestArmaturePhase9Foundation() {
         "armature pose and hierarchy roundtrip");
   Check(loaded.SceneJson().find("\"isArmature\":true") != std::string::npos,
         "armature appears in scene json");
+  std::remove(path.c_str());
+}
+
+void TestArmatureWeightsAndAnimation() {
+  Document doc;
+  const int armatureIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::Armature));
+  const int meshIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+  Check(doc.BindObjectToArmature(meshIndex, armatureIndex), "bind mesh to armature");
+  Check(doc.state.objects[static_cast<size_t>(meshIndex)].mesh.vertexGroups.size() == 1,
+        "binding creates bone weight group");
+  Check(doc.state.objects[static_cast<size_t>(meshIndex)].armatureBinding == armatureIndex,
+        "binding is stored on mesh object");
+  Check(doc.SetArmaturePoseMode(armatureIndex, true), "enable pose for deformation");
+  const Vec3 before = EvaluateObject(doc.state.objects[static_cast<size_t>(meshIndex)], &doc.state.objects).positions[0];
+  Check(doc.SetBoneTransform(armatureIndex, 0, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 45.0f}, {1.0f, 1.0f, 1.0f}),
+        "pose bone transform");
+  const Vec3 after = EvaluateObject(doc.state.objects[static_cast<size_t>(meshIndex)], &doc.state.objects).positions[0];
+  Check(!Near(before.x, after.x) || !Near(before.y, after.y), "pose deforms bound mesh");
+  Check(doc.InsertBoneKeyframe(armatureIndex, 0, 1), "insert first bone keyframe");
+  Check(doc.SetBoneTransform(armatureIndex, 0, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 90.0f}, {1.0f, 1.0f, 1.0f}),
+        "change second pose");
+  Check(doc.SetCurrentFrame(24) || doc.state.objects[static_cast<size_t>(armatureIndex)].armature.currentFrame == 24,
+        "change animation frame");
+  Check(doc.InsertBoneKeyframe(armatureIndex, 0, 24), "insert second bone keyframe");
+  Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.animation[0].size() == 2,
+        "animation stores two keyframes");
+  Check(doc.EvaluatedMesh(meshIndex) != nullptr, "bound mesh has evaluated pose buffer");
+  const BoneKeyframe& first = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.animation[0][0];
+  const BoneKeyframe& second = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.animation[0][1];
+  Check(first.rotation.z < second.rotation.z, "keyframes preserve changing pose");
+  Check(doc.SetCurrentFrame(12) || doc.state.objects[static_cast<size_t>(armatureIndex)].armature.currentFrame == 12,
+        "seek between keyframes");
+  const Vec3 mid = EvaluateObject(doc.state.objects[static_cast<size_t>(meshIndex)], &doc.state.objects).positions[0];
+  Check(mid.x != before.x || mid.y != before.y, "interpolated pose deforms mesh");
+  const std::string path = "/tmp/caligo_modeler_armature_animation_roundtrip.caligo";
+  Check(doc.SaveProject(path), "save armature animation project");
+  Document loaded;
+  Check(loaded.LoadProject(path), "load armature animation project");
+  const Object& loadedMesh = loaded.state.objects[static_cast<size_t>(meshIndex)];
+  const Object& loadedRig = loaded.state.objects[static_cast<size_t>(armatureIndex)];
+  Check(loadedMesh.armatureBinding == armatureIndex && !loadedMesh.mesh.vertexGroups.empty(),
+        "mesh binding and weights roundtrip");
+  Check(loadedRig.armature.animation.size() == 1 && loadedRig.armature.animation[0].size() == 2,
+        "animation keyframes roundtrip");
   std::remove(path.c_str());
 }
 
@@ -4979,6 +5027,7 @@ int main() {
   TestRenderDataAndJson();
   TestCurvesAndTextPhase8();
   TestArmaturePhase9Foundation();
+  TestArmatureWeightsAndAnimation();
   TestCameraAndFrames();
   TestAdvancedInteraction();
   TestModelingToolsAndStack();

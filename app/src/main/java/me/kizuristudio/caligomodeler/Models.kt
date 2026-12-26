@@ -82,7 +82,7 @@ const val EXPORT_PNG_4K = 2
 const val IMPORT_GLTF = 3
 
 val TOOL_NAMES = listOf("Selecionar", "Mover", "Girar", "Escalar")
-val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face")
+val MODE_NAMES = listOf("Objeto", "Vértice", "Aresta", "Face", "Armadura", "Pose")
 val SCULPT_BRUSH_NAMES = listOf(
     "Desenhar", "Inflar", "Suavizar", "Puxar", "Achatar", "Pinçar", "Torcer", "Camada",
     "Vinco", "Dobrar", "Esticar", "Padrão", "Máscara"
@@ -218,11 +218,25 @@ data class ObjectUi(
     val isCurve: Boolean = false,
     val isText: Boolean = false,
     val isArmature: Boolean = false,
+    val armatureBinding: Int = -1,
     val poseMode: Boolean = false,
+    val currentFrame: Int = 1,
+    val frameStart: Int = 1,
+    val frameEnd: Int = 120,
+    val fps: Float = 24f,
     val boneCount: Int = 0,
+    val bones: List<BoneUi> = emptyList(),
     val textValue: String = "",
     val textSize: Float = 1f,
     val materials: List<MaterialUi> = emptyList()
+)
+
+data class BoneUi(
+    val name: String = "Osso",
+    val parent: Int = -1,
+    val head: FloatArray = floatArrayOf(0f, 0f, 0f),
+    val tail: FloatArray = floatArrayOf(0f, 1f, 0f),
+    val rotation: FloatArray = floatArrayOf(0f, 0f, 0f)
 )
 
 data class StatsUi(
@@ -335,6 +349,7 @@ data class RenderPacket(
     val tool: Int = TOOL_SELECT,
     val axis: Int = 0,
     val selectionMode: Int = MODE_OBJECT,
+    val selectedBone: Int = -1,
     val highlightAxis: Int = -1
 ) {
     companion object {
@@ -466,6 +481,21 @@ fun parseSceneJson(json: String): SceneUi {
                     for (k in 0 until minOf(3, scaleJson.length())) scale[k] = scaleJson.optDouble(k, 1.0).toFloat()
                 }
                 val materials = ArrayList<MaterialUi>()
+                val bones = ArrayList<BoneUi>()
+                o.optJSONArray("bones")?.let { arr ->
+                    for (bi in 0 until arr.length()) {
+                        val b = arr.optJSONObject(bi) ?: continue
+                        bones.add(
+                            BoneUi(
+                                name = b.optString("name", "Osso"),
+                                parent = b.optInt("parent", -1),
+                                head = floatVec3(b.optJSONArray("head"), floatArrayOf(0f, 0f, 0f)),
+                                tail = floatVec3(b.optJSONArray("tail"), floatArrayOf(0f, 1f, 0f)),
+                                rotation = floatVec3(b.optJSONArray("rotation"), floatArrayOf(0f, 0f, 0f))
+                            )
+                        )
+                    }
+                }
                 o.optJSONArray("materials")?.let { mats ->
                     for (mi in 0 until mats.length()) {
                         val m = mats.optJSONObject(mi) ?: continue
@@ -579,8 +609,14 @@ fun parseSceneJson(json: String): SceneUi {
                         isCurve = o.optBoolean("isCurve", false),
                         isText = o.optBoolean("isText", false),
                         isArmature = o.optBoolean("isArmature", false),
+                        armatureBinding = o.optInt("armatureBinding", -1),
                         poseMode = o.optBoolean("poseMode", false),
+                        currentFrame = o.optInt("currentFrame", 1),
+                        frameStart = o.optInt("frameStart", 1),
+                        frameEnd = o.optInt("frameEnd", 120),
+                        fps = o.optDouble("fps", 24.0).toFloat(),
                         boneCount = o.optJSONArray("bones")?.length() ?: 0,
+                        bones = bones,
                         textValue = o.optString("text", ""),
                         textSize = o.optDouble("textSize", 1.0).toFloat(),
                         materials = materials
@@ -708,6 +744,7 @@ fun parseSceneJson(json: String): SceneUi {
             name = root.optString("name", "Sem título"),
             active = root.optInt("active", -1),
             mode = root.optInt("mode", MODE_OBJECT),
+            selectedBone = root.optInt("selectedBone", -1),
             sculpt = root.optBoolean("sculpt", false),
             paintMode = root.optBoolean("paintMode", false),
             paintDomain = root.optInt("paintDomain", 0),

@@ -261,6 +261,35 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setAr
   return Get(handle)->SetArmaturePoseMode(static_cast<int>(armatureIndex), enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_selectBone(
+    JNIEnv*, jobject, jlong handle, jint boneIndex) {
+  return Get(handle)->SelectBone(static_cast<int>(boneIndex)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bindObjectToArmature(
+    JNIEnv*, jobject, jlong handle, jint objectIndex, jint armatureIndex) {
+  return Get(handle)->BindObjectToArmature(static_cast<int>(objectIndex), static_cast<int>(armatureIndex)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_insertBoneKeyframe(
+    JNIEnv*, jobject, jlong handle, jint armatureIndex, jint boneIndex, jint frame) {
+  return Get(handle)->InsertBoneKeyframe(static_cast<int>(armatureIndex), static_cast<int>(boneIndex), static_cast<int>(frame)) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setBoneTransform(
+    JNIEnv*, jobject, jlong handle, jint armatureIndex, jint boneIndex,
+    jfloat hx, jfloat hy, jfloat hz, jfloat tx, jfloat ty, jfloat tz,
+    jfloat rx, jfloat ry, jfloat rz, jfloat sx, jfloat sy, jfloat sz) {
+  return Get(handle)->SetBoneTransform(static_cast<int>(armatureIndex), static_cast<int>(boneIndex),
+                                       {hx, hy, hz}, {tx, ty, tz}, {rx, ry, rz}, {sx, sy, sz})
+             ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setCurrentFrame(
+    JNIEnv*, jobject, jlong handle, jint frame) {
+  return Get(handle)->SetCurrentFrame(static_cast<int>(frame)) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectText(
     JNIEnv* env, jobject, jlong handle, jint objectIndex, jstring text, jfloat size) {
   return Get(handle)->SetObjectText(static_cast<int>(objectIndex), ToStd(env, text), size) ? JNI_TRUE : JNI_FALSE;

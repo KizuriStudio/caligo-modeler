@@ -471,12 +471,17 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     WriteString(out, object.name);
     WriteString(out, object.textValue);
     WritePod(out, object.textSize);
+    WritePod(out, object.armatureBinding);
     const uint8_t isText = object.isText ? 1 : 0;
     WritePod(out, isText);
     const uint8_t isArmature = object.isArmature ? 1 : 0;
     WritePod(out, isArmature);
     const uint8_t poseMode = object.armature.poseMode ? 1 : 0;
     WritePod(out, poseMode);
+    WritePod(out, object.armature.currentFrame);
+    WritePod(out, object.armature.frameStart);
+    WritePod(out, object.armature.frameEnd);
+    WritePod(out, object.armature.fps);
     const uint32_t boneCount = static_cast<uint32_t>(object.armature.bones.size());
     WritePod(out, boneCount);
     for (const Bone& bone : object.armature.bones) {
@@ -488,6 +493,18 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
       WritePod(out, bone.parent);
       const uint8_t connected = bone.connected ? 1 : 0;
       WritePod(out, connected);
+    }
+    const uint32_t animationCount = static_cast<uint32_t>(object.armature.animation.size());
+    WritePod(out, animationCount);
+    for (const auto& keys : object.armature.animation) {
+      const uint32_t keyCount = static_cast<uint32_t>(keys.size());
+      WritePod(out, keyCount);
+      for (const BoneKeyframe& key : keys) {
+        WritePod(out, key.frame);
+        WritePod(out, key.rotation.x); WritePod(out, key.rotation.y); WritePod(out, key.rotation.z);
+        WritePod(out, key.position.x); WritePod(out, key.position.y); WritePod(out, key.position.z);
+        WritePod(out, key.scale.x); WritePod(out, key.scale.y); WritePod(out, key.scale.z);
+      }
     }
     const uint8_t isCurve = object.isCurve ? 1 : 0;
     WritePod(out, isCurve);
@@ -722,9 +739,13 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       uint8_t poseMode = 0;
       uint8_t isCurve = 0;
       uint8_t curveClosed = 0;
-      if (!ReadString(in, object.textValue) || !ReadPod(in, object.textSize) || !ReadPod(in, isText)) return false;
+      if (!ReadString(in, object.textValue) || !ReadPod(in, object.textSize) ||
+          (version >= 10 && !ReadPod(in, object.armatureBinding)) || !ReadPod(in, isText)) return false;
       uint32_t boneCount = 0;
-      if (version >= 10 && (!ReadPod(in, isArmature) || !ReadPod(in, poseMode) || !ReadPod(in, boneCount))) return false;
+      if (version >= 10 && (!ReadPod(in, isArmature) || !ReadPod(in, poseMode) ||
+                            !ReadPod(in, object.armature.currentFrame) || !ReadPod(in, object.armature.frameStart) ||
+                            !ReadPod(in, object.armature.frameEnd) || !ReadPod(in, object.armature.fps) ||
+                            !ReadPod(in, boneCount))) return false;
       object.isText = isText != 0;
       object.isArmature = isArmature != 0;
       object.armature.poseMode = poseMode != 0;
@@ -739,6 +760,20 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
               !ReadPod(in, bone.scale.x) || !ReadPod(in, bone.scale.y) || !ReadPod(in, bone.scale.z) ||
               !ReadPod(in, bone.parent) || !ReadPod(in, connected)) return false;
           bone.connected = connected != 0;
+        }
+        uint32_t animationCount = 0;
+        if (!ReadPod(in, animationCount) || animationCount > 10000) return false;
+        object.armature.animation.resize(animationCount);
+        for (auto& keys : object.armature.animation) {
+          uint32_t keyCount = 0;
+          if (!ReadPod(in, keyCount) || keyCount > 100000) return false;
+          keys.resize(keyCount);
+          for (BoneKeyframe& key : keys) {
+            if (!ReadPod(in, key.frame) || !ReadPod(in, key.rotation.x) || !ReadPod(in, key.rotation.y) ||
+                !ReadPod(in, key.rotation.z) || !ReadPod(in, key.position.x) || !ReadPod(in, key.position.y) ||
+                !ReadPod(in, key.position.z) || !ReadPod(in, key.scale.x) || !ReadPod(in, key.scale.y) ||
+                !ReadPod(in, key.scale.z)) return false;
+          }
         }
       }
       if (!ReadPod(in, isCurve) || !ReadPod(in, curveClosed) || !ReadPod(in, object.curve.renderResolution) ||

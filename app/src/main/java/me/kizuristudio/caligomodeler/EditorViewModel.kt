@@ -3080,6 +3080,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (NativeBridge.setArmaturePoseMode(handle, scene.active, !active.poseMode)) refresh()
     }
 
+    fun selectBone(boneIndex: Int) {
+        if (NativeBridge.selectBone(handle, boneIndex)) refresh()
+    }
+
+    fun bindActiveToArmature(armatureIndex: Int) {
+        if (NativeBridge.bindObjectToArmature(handle, scene.active, armatureIndex)) refresh()
+    }
+
+    fun bindActiveToFirstArmature() {
+        val armatureIndex = scene.objects.indexOfFirst { it.isArmature }
+        if (armatureIndex >= 0) bindActiveToArmature(armatureIndex)
+        else showMessage("Adicione uma armadura primeiro")
+    }
+
+    fun insertBoneKeyframe(boneIndex: Int, frame: Int) {
+        if (NativeBridge.insertBoneKeyframe(handle, scene.active, boneIndex, frame)) refresh()
+    }
+
+    fun setActiveBoneRotation(boneIndex: Int, rotation: FloatArray) {
+        val active = scene.objects.getOrNull(scene.active) ?: return
+        if (NativeBridge.setBoneTransform(
+                handle, scene.active, boneIndex,
+                0f, 0f, 0f, 0f, 1f, 0f,
+                rotation.getOrElse(0) { 0f }, rotation.getOrElse(1) { 0f }, rotation.getOrElse(2) { 0f },
+                1f, 1f, 1f
+            )) refresh()
+    }
+
+    fun setCurrentFrame(frame: Int) {
+        if (NativeBridge.setCurrentFrame(handle, frame)) refresh()
+    }
+
     fun setActiveText(text: String, size: Float = scene.objects.getOrNull(scene.active)?.textSize ?: 1f) {
         if (NativeBridge.setObjectText(handle, scene.active, text, size)) refresh()
     }

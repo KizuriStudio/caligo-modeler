@@ -51,6 +51,15 @@ object NativeBridge {
     external fun addPrimitive(handle: Long, type: Int): Int
     external fun addBone(handle: Long, armatureIndex: Int, parentIndex: Int, name: String): Int
     external fun setArmaturePoseMode(handle: Long, armatureIndex: Int, enabled: Boolean): Boolean
+    external fun selectBone(handle: Long, boneIndex: Int): Boolean
+    external fun bindObjectToArmature(handle: Long, objectIndex: Int, armatureIndex: Int): Boolean
+    external fun insertBoneKeyframe(handle: Long, armatureIndex: Int, boneIndex: Int, frame: Int): Boolean
+    external fun setBoneTransform(
+        handle: Long, armatureIndex: Int, boneIndex: Int,
+        hx: Float, hy: Float, hz: Float, tx: Float, ty: Float, tz: Float,
+        rx: Float, ry: Float, rz: Float, sx: Float, sy: Float, sz: Float
+    ): Boolean
+    external fun setCurrentFrame(handle: Long, frame: Int): Boolean
     external fun setObjectText(handle: Long, objectIndex: Int, text: String, size: Float): Boolean
     external fun deleteSelection(handle: Long): Boolean
     external fun duplicateSelection(handle: Long): Boolean

@@ -10,6 +10,62 @@
 
 namespace caligo {
 
+namespace {
+BoneKeyframe BonePoseAt(const Bone& bone, const Armature& armature, size_t boneIndex, int frame) {
+  BoneKeyframe base;
+  base.rotation = bone.rotation;
+  base.position = bone.head;
+  base.scale = bone.scale;
+  if (boneIndex >= armature.animation.size() || armature.animation[boneIndex].empty()) return base;
+  const auto& keys = armature.animation[boneIndex];
+  if (frame <= keys.front().frame) return keys.front();
+  if (frame >= keys.back().frame) return keys.back();
+  for (size_t i = 1; i < keys.size(); ++i) {
+    if (frame <= keys[i].frame) {
+      const BoneKeyframe& a = keys[i - 1];
+      const BoneKeyframe& b = keys[i];
+      const float t = static_cast<float>(frame - a.frame) / static_cast<float>(b.frame - a.frame);
+      BoneKeyframe result;
+      result.frame = frame;
+      result.rotation = Lerp(a.rotation, b.rotation, t);
+      result.position = Lerp(a.position, b.position, t);
+      result.scale = Lerp(a.scale, b.scale, t);
+      return result;
+    }
+  }
+  return base;
+}
+}
+
+Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame) {
+  Mesh out = mesh;
+  if (!armature.isArmature || armature.armature.bones.empty() || mesh.vertexGroups.empty()) return out;
+  std::vector<Vec3> result(mesh.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
+  std::vector<float> totals(mesh.positions.size(), 0.0f);
+  for (size_t bi = 0; bi < armature.armature.bones.size() && bi < mesh.vertexGroups.size(); ++bi) {
+    const Bone& bone = armature.armature.bones[bi];
+    const BoneKeyframe pose = BonePoseAt(bone, armature.armature, bi, frame);
+    const Vec3 euler = pose.rotation;
+    const Quat q = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x * kPi / 180.0f);
+    const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y * kPi / 180.0f);
+    const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, euler.z * kPi / 180.0f);
+    const Quat rotation = QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, q)));
+    const auto& weights = mesh.vertexGroups[bi].weights;
+    for (size_t vi = 0; vi < mesh.positions.size() && vi < weights.size(); ++vi) {
+      const float w = Clamp(weights[vi], 0.0f, 1.0f);
+      if (w <= 0.0f) continue;
+      const Vec3 local = (mesh.positions[vi] - bone.head) * pose.scale;
+      const Vec3 transformed = pose.position + QuatRotate(rotation, local);
+      result[vi] += transformed * w;
+      totals[vi] += w;
+    }
+  }
+  for (size_t vi = 0; vi < out.positions.size(); ++vi) {
+    if (totals[vi] > 1.0e-5f) out.positions[vi] = result[vi] / totals[vi];
+  }
+  return out;
+}
+
 Mesh MirrorMesh(const Mesh& input, int axisMask, bool clip) {
   Mesh current = input;
   for (int axis = 0; axis < 3; ++axis) {
@@ -1599,6 +1655,10 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
     return EvaluateCurve(object.curve, resolution);
   }
   Mesh mesh = object.mesh;
+  if (scene && object.armatureBinding >= 0 && object.armatureBinding < static_cast<int>(scene->size())) {
+    const Object& armature = (*scene)[static_cast<size_t>(object.armatureBinding)];
+    if (armature.isArmature && armature.armature.poseMode) mesh = DeformMeshWithArmature(mesh, armature, armature.armature.currentFrame);
+  }
   auto toSelfLocal = [&](const Object& other, Mesh operand) {
     const auto safeScale = [](const Vec3& sc) {
       return Vec3{std::fabs(sc.x) > 1.0e-6f ? sc.x : 1.0f, std::fabs(sc.y) > 1.0e-6f ? sc.y : 1.0f,

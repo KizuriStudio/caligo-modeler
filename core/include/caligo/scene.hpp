@@ -175,9 +175,21 @@ struct Bone {
   bool connected = false;
 };
 
+struct BoneKeyframe {
+  int frame = 1;
+  Vec3 rotation{0.0f, 0.0f, 0.0f};
+  Vec3 position{0.0f, 0.0f, 0.0f};
+  Vec3 scale{1.0f, 1.0f, 1.0f};
+};
+
 struct Armature {
   std::vector<Bone> bones;
+  std::vector<std::vector<BoneKeyframe>> animation;
   bool poseMode = false;
+  int currentFrame = 1;
+  int frameStart = 1;
+  int frameEnd = 120;
+  float fps = 24.0f;
 };
 
 struct Object {
@@ -206,6 +218,7 @@ struct Object {
   float textSize = 1.0f;
   bool isArmature = false;
   Armature armature;
+  int armatureBinding = -1;
   std::vector<Modifier> modifiers;
 
   bool HasEnabledModifiers() const {
@@ -266,6 +279,7 @@ struct DocumentState {
   std::vector<Object> objects;
   int active = -1;
   SelectionMode mode = SelectionMode::Object;
+  int selectedBone = -1;
   Selection sel;
   std::vector<Light> lights;
   int activeLight = -1;
@@ -307,6 +321,7 @@ std::vector<Light> DefaultLights();
 // exports and other offline renders; the viewport uses the viewport levels.
 Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene = nullptr, int depth = 0,
                     bool render = false);
+Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame);
 Mesh SolidifyMesh(const Mesh& mesh, float thickness);
 Mesh TriangulateMesh(const Mesh& mesh);
 Mesh MirrorMesh(const Mesh& mesh, int axisMask, bool clip = false);
@@ -413,6 +428,7 @@ class Document {
 
   Object* ActiveObject();
   const Object* ActiveObject() const;
+  const Mesh* EvaluatedMesh(int index) const;
   bool ActiveVisible() const;
 
   void PushUndo(const DocumentState& before, const std::string& label);
@@ -487,6 +503,12 @@ class Document {
   bool SetBoneTransform(int armatureIndex, int boneIndex, const Vec3& head, const Vec3& tail,
                         const Vec3& rotationDeg, const Vec3& scale);
   bool SetArmaturePoseMode(int armatureIndex, bool enabled);
+  bool SelectBone(int boneIndex);
+  bool PickBone(float screenX, float screenY, float thresholdPx, int* outBone) const;
+  bool SetCurrentFrame(int frame);
+  bool InsertBoneKeyframe(int armatureIndex, int boneIndex, int frame);
+  bool SetArmatureFrameRange(int armatureIndex, int start, int end, float fps);
+  bool BindObjectToArmature(int objectIndex, int armatureIndex);
   int AddCollection(const std::string& name);
   bool SetCollectionVisible(int index, bool visible);
   bool RenameCollection(int index, const std::string& newName);
@@ -603,7 +625,6 @@ class Document {
   int BakeTexture(int kind, int size, const std::string& imageName, int samples = 24);
 
   // Evaluated mesh cache.
-  const Mesh* EvaluatedMesh(int index) const;
   void InvalidateEvaluation();
 
   // Explicit memory budget (0 disables the check and lets the allocator set the limit).
