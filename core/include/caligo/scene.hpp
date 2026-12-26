@@ -165,6 +165,21 @@ struct Curve {
   int viewportResolution = 6;  // v�rtices por segmento no viewport.
 };
 
+struct Bone {
+  std::string name;
+  Vec3 head{0.0f, 0.0f, 0.0f};
+  Vec3 tail{0.0f, 1.0f, 0.0f};
+  Vec3 rotation{0.0f, 0.0f, 0.0f};
+  Vec3 scale{1.0f, 1.0f, 1.0f};
+  int parent = -1;
+  bool connected = false;
+};
+
+struct Armature {
+  std::vector<Bone> bones;
+  bool poseMode = false;
+};
+
 struct Object {
   std::string name;
   Mesh mesh;
@@ -189,6 +204,8 @@ struct Object {
   // Texto do objeto de texto 3D. Vazio para objetos normais.
   std::string textValue;
   float textSize = 1.0f;
+  bool isArmature = false;
+  Armature armature;
   std::vector<Modifier> modifiers;
 
   bool HasEnabledModifiers() const {
@@ -281,7 +298,7 @@ struct TransformSession {
   DocumentState base;
 };
 
-enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8, BezierCurve = 9, Text = 10 };
+enum class PrimitiveType : int { Box = 0, Sphere = 1, Cylinder = 2, Cone = 3, Torus = 4, Plane = 5, Circle = 6, Grid = 7, Icosphere = 8, BezierCurve = 9, Text = 10, Armature = 11 };
 enum class ExportFormat : int { Obj = 0, Stl = 1, Glb = 2 };
 
 std::vector<Light> DefaultLights();
@@ -466,6 +483,10 @@ class Document {
   bool SetObjectParent(int childIndex, int parentIndex);
   // Atualiza o texto e o tamanho de um objeto de texto 3D.
   bool SetObjectText(int objectIndex, const std::string& text, float size);
+  int AddBone(int armatureIndex, int parentIndex, const std::string& name);
+  bool SetBoneTransform(int armatureIndex, int boneIndex, const Vec3& head, const Vec3& tail,
+                        const Vec3& rotationDeg, const Vec3& scale);
+  bool SetArmaturePoseMode(int armatureIndex, bool enabled);
   int AddCollection(const std::string& name);
   bool SetCollectionVisible(int index, bool visible);
   bool RenameCollection(int index, const std::string& newName);

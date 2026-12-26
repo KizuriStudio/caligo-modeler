@@ -476,6 +476,41 @@ void TestCurvesAndTextPhase8() {
   std::remove(path.c_str());
 }
 
+void TestArmaturePhase9Foundation() {
+  Document doc;
+  doc.viewportWidth = 800.0f;
+  doc.viewportHeight = 600.0f;
+  const int armatureIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::Armature));
+  Check(armatureIndex >= 0, "add armature");
+  const Object& armature = doc.state.objects[static_cast<size_t>(armatureIndex)];
+  Check(armature.isArmature && armature.armature.bones.size() == 1, "armature has root bone");
+  Check(armature.armature.bones[0].name == "Osso", "root bone has name");
+  const int childIndex = doc.AddBone(armatureIndex, 0, "Braco");
+  Check(childIndex == 1, "extrude child bone");
+  Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[1].parent == 0,
+        "child bone keeps parent");
+  Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[1].connected,
+        "child bone is connected");
+  Check(doc.SetArmaturePoseMode(armatureIndex, true), "enter pose mode");
+  Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.poseMode, "pose mode stored");
+  doc.BuildLines();
+  Check(doc.lineVertices.size() == 4 * 7, "armature bones are visible as lines");
+  doc.FrameSelection();
+  Check(doc.camera.distance > 0.0f, "armature can be framed");
+  const std::string path = "/tmp/caligo_modeler_armature_roundtrip.caligo";
+  Check(doc.SaveProject(path), "save armature project");
+  Document loaded;
+  Check(loaded.LoadProject(path), "load armature project");
+  const Object& loadedArmature = loaded.state.objects[static_cast<size_t>(armatureIndex)];
+  Check(loadedArmature.isArmature && loadedArmature.armature.bones.size() == 2,
+        "armature bones roundtrip");
+  Check(loadedArmature.armature.poseMode && loadedArmature.armature.bones[1].parent == 0,
+        "armature pose and hierarchy roundtrip");
+  Check(loaded.SceneJson().find("\"isArmature\":true") != std::string::npos,
+        "armature appears in scene json");
+  std::remove(path.c_str());
+}
+
 void TestCameraAndFrames() {
   Document doc;
   doc.viewportWidth = 800.0f;
@@ -4943,6 +4978,7 @@ int main() {
   TestImportHierarchy();
   TestRenderDataAndJson();
   TestCurvesAndTextPhase8();
+  TestArmaturePhase9Foundation();
   TestCameraAndFrames();
   TestAdvancedInteraction();
   TestModelingToolsAndStack();

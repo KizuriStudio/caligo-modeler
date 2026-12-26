@@ -549,7 +549,18 @@ void Document::FrameAll() {
     if (!ObjectIsVisible(oi)) continue;
     const Object& object = state.objects[static_cast<size_t>(oi)];
     const Mesh* evalPtr = EvaluatedMesh(oi);
-    if (!evalPtr && !object.isCurve) continue;
+    if (!evalPtr && !object.isCurve && !object.isArmature) continue;
+    if (object.isArmature) {
+      for (const Bone& bone : object.armature.bones) {
+        const Vec3 points[] = {bone.head, bone.tail};
+        for (const Vec3& p : points) {
+          const Vec3 wp = WorldPoint(object, p);
+          if (!any) { mn = wp; mx = wp; any = true; }
+          else { mn = MinVec(mn, wp); mx = MaxVec(mx, wp); }
+        }
+      }
+      continue;
+    }
     Mesh curveEval;
     const Mesh& eval = object.isCurve ? (curveEval = EvaluateCurve(object.curve, object.curve.viewportResolution), curveEval)
                                       : *evalPtr;
@@ -1301,6 +1312,20 @@ int Document::AddPrimitive(int type) {
       PushUndo(before, "Adicionar " + state.objects.back().name);
       return state.active;
     }
+    case PrimitiveType::Armature: {
+      baseName = "Armadura";
+      Object object;
+      object.name = UniqueName(state.objects, baseName);
+      object.isArmature = true;
+      object.armature.bones.push_back(Bone{"Osso", {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+                                           {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, -1, false});
+      const DocumentState before = state;
+      state.objects.push_back(std::move(object));
+      state.active = static_cast<int>(state.objects.size()) - 1;
+      state.sel.Resize(state.objects.back().mesh);
+      PushUndo(before, "Adicionar " + state.objects.back().name);
+      return state.active;
+    }
   }
   const DocumentState before = state;
   Object object;
@@ -1786,6 +1811,52 @@ bool Document::SetObjectText(int objectIndex, const std::string& text, float siz
   SyncMeshAttributes(obj.mesh);
   state.sel.Resize(obj.mesh);
   PushUndo(before, "Editar texto");
+  return true;
+}
+
+int Document::AddBone(int armatureIndex, int parentIndex, const std::string& name) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return -1;
+  Object& armature = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!armature.isArmature) return -1;
+  if (parentIndex < -1 || parentIndex >= static_cast<int>(armature.armature.bones.size())) return -1;
+  const DocumentState before = state;
+  Bone bone;
+  bone.name = name.empty() ? "Osso" : name;
+  bone.parent = parentIndex;
+  if (parentIndex >= 0) {
+    const Bone& parent = armature.armature.bones[static_cast<size_t>(parentIndex)];
+    bone.head = parent.tail;
+    bone.tail = parent.tail + Vec3{0.0f, 1.0f, 0.0f};
+    bone.connected = true;
+  }
+  armature.armature.bones.push_back(std::move(bone));
+  state.active = armatureIndex;
+  PushUndo(before, "Adicionar osso");
+  return static_cast<int>(armature.armature.bones.size()) - 1;
+}
+
+bool Document::SetBoneTransform(int armatureIndex, int boneIndex, const Vec3& head, const Vec3& tail,
+                                const Vec3& rotationDeg, const Vec3& scale) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return false;
+  Object& armature = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!armature.isArmature || boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) return false;
+  const DocumentState before = state;
+  Bone& bone = armature.armature.bones[static_cast<size_t>(boneIndex)];
+  bone.head = head;
+  bone.tail = tail;
+  bone.rotation = rotationDeg;
+  bone.scale = scale;
+  PushUndo(before, "Transformar osso");
+  return true;
+}
+
+bool Document::SetArmaturePoseMode(int armatureIndex, bool enabled) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return false;
+  Object& armature = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!armature.isArmature || armature.armature.poseMode == enabled) return false;
+  const DocumentState before = state;
+  armature.armature.poseMode = enabled;
+  PushUndo(before, enabled ? "Entrar no modo Pose" : "Sair do modo Pose");
   return true;
 }
 
@@ -5740,6 +5811,15 @@ void Document::BuildLines() {
     }
     return;
   }
+  if (obj->isArmature) {
+    const float boneColor[4] = {0.25f, 0.75f, 1.0f, 1.0f};
+    for (const Bone& bone : obj->armature.bones) {
+      if (!budgetAllows(14)) return;
+      pushWorld(WorldPoint(*obj, bone.head), boneColor);
+      pushWorld(WorldPoint(*obj, bone.tail), boneColor);
+    }
+    return;
+  }
   if (obj->isText) {
     const Mesh* evalPtr = EvaluatedMesh(state.active);
     if (!evalPtr) return;
@@ -6197,6 +6277,18 @@ std::string Document::SceneJson() const {
     out << "\"text\":\"" << JsonEscape(o.textValue) << "\",";
     out << "\"textSize\":" << FormatFloat(o.textSize) << ",";
     out << "\"isText\":" << (o.isText ? "true" : "false") << ",";
+    out << "\"isArmature\":" << (o.isArmature ? "true" : "false") << ",";
+    out << "\"poseMode\":" << (o.armature.poseMode ? "true" : "false") << ",";
+    out << "\"bones\":[";
+    for (size_t bi = 0; bi < o.armature.bones.size(); ++bi) {
+      if (bi > 0) out << ",";
+      const Bone& bone = o.armature.bones[bi];
+      out << "{\"name\":\"" << JsonEscape(bone.name) << "\",\"parent\":" << bone.parent
+          << ",\"head\":[" << FormatFloat(bone.head.x) << "," << FormatFloat(bone.head.y) << "," << FormatFloat(bone.head.z)
+          << "],\"tail\":[" << FormatFloat(bone.tail.x) << "," << FormatFloat(bone.tail.y) << "," << FormatFloat(bone.tail.z)
+          << "],\"connected\":" << (bone.connected ? "true" : "false") << "}";
+    }
+    out << "],";
     out << "\"materials\":[";
     for (int mi = 0; mi < o.MaterialCount(); ++mi) {
       const Material& mat = o.MaterialSlot(mi);

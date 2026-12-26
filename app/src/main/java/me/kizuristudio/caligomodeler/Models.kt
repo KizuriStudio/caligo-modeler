@@ -13,6 +13,8 @@ const val MODE_OBJECT = 0
 const val MODE_VERTEX = 1
 const val MODE_EDGE = 2
 const val MODE_FACE = 3
+const val MODE_ARMATURE = 4
+const val MODE_POSE = 5
 
 const val SCULPT_DRAW = 0
 const val SCULPT_INFLATE = 1
@@ -66,6 +68,9 @@ const val PRIMITIVE_PLANE = 5
 const val PRIMITIVE_CIRCLE = 6
 const val PRIMITIVE_GRID = 7
 const val PRIMITIVE_ICOSPHERE = 8
+const val PRIMITIVE_BEZIER = 9
+const val PRIMITIVE_TEXT = 10
+const val PRIMITIVE_ARMATURE = 11
 
 const val EXPORT_OBJ = 0
 const val EXPORT_STL = 1
@@ -89,7 +94,7 @@ val PAINT_BLEND_NAMES = listOf(
 )
 val BAKE_KIND_NAMES = listOf("Cor", "Normal", "Oclusão", "Luz")
 val AXIS_NAMES = listOf("Livre", "X", "Y", "Z")
-val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera", "Curva Bézier", "Texto")
+val PRIMITIVE_NAMES = listOf("Cubo", "Esfera", "Cilindro", "Cone", "Toro", "Plano", "Círculo", "Grade", "Icossfera", "Curva Bézier", "Texto", "Armadura")
 val MODIFIER_NAMES = listOf("Espelho", "Array", "Subdivisão", "Solidificar", "Triangular", "Bisel", "Booleano", "Deformar simples", "Moldar em forma", "Deslocar", "Fundir", "Suavizar", "Parafuso", "Arame", "Decimar", "Encolher no alvo", "Gaiola", "Curva", "Pele", "Multirresolução", "Remesh")
 val LIGHT_TYPE_NAMES = listOf("Ponto", "Sol", "Spot", "Luz de \u00e1rea")
 val PIVOT_MODE_NAMES = mapOf(
@@ -212,6 +217,9 @@ data class ObjectUi(
     val uvIslands: Int = 0,
     val isCurve: Boolean = false,
     val isText: Boolean = false,
+    val isArmature: Boolean = false,
+    val poseMode: Boolean = false,
+    val boneCount: Int = 0,
     val textValue: String = "",
     val textSize: Float = 1f,
     val materials: List<MaterialUi> = emptyList()
@@ -570,6 +578,9 @@ fun parseSceneJson(json: String): SceneUi {
                         uvIslands = o.optInt("uvIslands", 0),
                         isCurve = o.optBoolean("isCurve", false),
                         isText = o.optBoolean("isText", false),
+                        isArmature = o.optBoolean("isArmature", false),
+                        poseMode = o.optBoolean("poseMode", false),
+                        boneCount = o.optJSONArray("bones")?.length() ?: 0,
                         textValue = o.optString("text", ""),
                         textSize = o.optDouble("textSize", 1.0).toFloat(),
                         materials = materials

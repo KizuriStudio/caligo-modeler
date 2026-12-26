@@ -251,6 +251,16 @@ JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addPrimit
   return Get(handle)->AddPrimitive(type);
 }
 
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addBone(
+    JNIEnv* env, jobject, jlong handle, jint armatureIndex, jint parentIndex, jstring name) {
+  return Get(handle)->AddBone(static_cast<int>(armatureIndex), static_cast<int>(parentIndex), ToStd(env, name));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setArmaturePoseMode(
+    JNIEnv*, jobject, jlong handle, jint armatureIndex, jboolean enabled) {
+  return Get(handle)->SetArmaturePoseMode(static_cast<int>(armatureIndex), enabled == JNI_TRUE) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectText(
     JNIEnv* env, jobject, jlong handle, jint objectIndex, jstring text, jfloat size) {
   return Get(handle)->SetObjectText(static_cast<int>(objectIndex), ToStd(env, text), size) ? JNI_TRUE : JNI_FALSE;

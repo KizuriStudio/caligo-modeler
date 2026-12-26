@@ -49,6 +49,8 @@ object NativeBridge {
     external fun selectEdgeRing(handle: Long): Boolean
 
     external fun addPrimitive(handle: Long, type: Int): Int
+    external fun addBone(handle: Long, armatureIndex: Int, parentIndex: Int, name: String): Int
+    external fun setArmaturePoseMode(handle: Long, armatureIndex: Int, enabled: Boolean): Boolean
     external fun setObjectText(handle: Long, objectIndex: Int, text: String, size: Float): Boolean
     external fun deleteSelection(handle: Long): Boolean
     external fun duplicateSelection(handle: Long): Boolean

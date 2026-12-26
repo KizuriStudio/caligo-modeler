@@ -217,9 +217,9 @@ Critério de aceite: renderizar uma cena com três luzes de área, HDRI, materia
 
 Critério de aceite: criar um logotipo em texto 3D com bisel e uma tubulação seguindo curvas e convertê-los em malha para continuar o trabalho.
 
-### Fase 9: Armadura, rigging e animação
+### Fase 9: Armadura, rigging e animação — fundação iniciada na 1.9.0-dev
 
-- Modo Armadura com criação e edição de ossos, cadeia, extrusão de ossos, osso raiz e conexão.
+- Modo Armadura inicial com armadura persistente, osso raiz, criação de ossos filhos, cadeia conectada, visualização no viewport e modo Pose inicial.
 - Grupos de vértice e pesos automáticos, pintura de peso e normalização.
 - Modo Pose com rotação, translação, escala e limites de osso.
 - Restrições básicas: cópia de rotação, olhar para, limite e seguir caminho.

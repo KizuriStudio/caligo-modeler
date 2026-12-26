@@ -20,7 +20,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 9;
+constexpr uint32_t kProjectVersion = 10;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -473,6 +473,22 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
     WritePod(out, object.textSize);
     const uint8_t isText = object.isText ? 1 : 0;
     WritePod(out, isText);
+    const uint8_t isArmature = object.isArmature ? 1 : 0;
+    WritePod(out, isArmature);
+    const uint8_t poseMode = object.armature.poseMode ? 1 : 0;
+    WritePod(out, poseMode);
+    const uint32_t boneCount = static_cast<uint32_t>(object.armature.bones.size());
+    WritePod(out, boneCount);
+    for (const Bone& bone : object.armature.bones) {
+      WriteString(out, bone.name);
+      WritePod(out, bone.head.x); WritePod(out, bone.head.y); WritePod(out, bone.head.z);
+      WritePod(out, bone.tail.x); WritePod(out, bone.tail.y); WritePod(out, bone.tail.z);
+      WritePod(out, bone.rotation.x); WritePod(out, bone.rotation.y); WritePod(out, bone.rotation.z);
+      WritePod(out, bone.scale.x); WritePod(out, bone.scale.y); WritePod(out, bone.scale.z);
+      WritePod(out, bone.parent);
+      const uint8_t connected = bone.connected ? 1 : 0;
+      WritePod(out, connected);
+    }
     const uint8_t isCurve = object.isCurve ? 1 : 0;
     WritePod(out, isCurve);
     const uint8_t curveClosed = object.curve.closed ? 1 : 0;
@@ -702,14 +718,32 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
     if (!ReadString(in, object.name)) return false;
     if (version >= 9) {
       uint8_t isText = 0;
+      uint8_t isArmature = 0;
+      uint8_t poseMode = 0;
       uint8_t isCurve = 0;
       uint8_t curveClosed = 0;
-      if (!ReadString(in, object.textValue) || !ReadPod(in, object.textSize) || !ReadPod(in, isText) ||
-          !ReadPod(in, isCurve) ||
-          !ReadPod(in, curveClosed) || !ReadPod(in, object.curve.renderResolution) ||
+      if (!ReadString(in, object.textValue) || !ReadPod(in, object.textSize) || !ReadPod(in, isText)) return false;
+      uint32_t boneCount = 0;
+      if (version >= 10 && (!ReadPod(in, isArmature) || !ReadPod(in, poseMode) || !ReadPod(in, boneCount))) return false;
+      object.isText = isText != 0;
+      object.isArmature = isArmature != 0;
+      object.armature.poseMode = poseMode != 0;
+      if (version >= 10) {
+        if (boneCount > 10000) return false;
+        object.armature.bones.resize(boneCount);
+        for (Bone& bone : object.armature.bones) {
+          uint8_t connected = 0;
+          if (!ReadString(in, bone.name) || !ReadPod(in, bone.head.x) || !ReadPod(in, bone.head.y) || !ReadPod(in, bone.head.z) ||
+              !ReadPod(in, bone.tail.x) || !ReadPod(in, bone.tail.y) || !ReadPod(in, bone.tail.z) ||
+              !ReadPod(in, bone.rotation.x) || !ReadPod(in, bone.rotation.y) || !ReadPod(in, bone.rotation.z) ||
+              !ReadPod(in, bone.scale.x) || !ReadPod(in, bone.scale.y) || !ReadPod(in, bone.scale.z) ||
+              !ReadPod(in, bone.parent) || !ReadPod(in, connected)) return false;
+          bone.connected = connected != 0;
+        }
+      }
+      if (!ReadPod(in, isCurve) || !ReadPod(in, curveClosed) || !ReadPod(in, object.curve.renderResolution) ||
           !ReadPod(in, object.curve.viewportResolution)) return false;
       object.isCurve = isCurve != 0;
-      object.isText = isText != 0;
       object.curve.closed = curveClosed != 0;
       uint32_t pointCount = 0;
       if (!ReadPod(in, pointCount) || pointCount > 100000) return false;

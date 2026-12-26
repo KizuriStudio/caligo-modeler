@@ -1608,6 +1608,12 @@ private fun MenuBar(
                 MenuAction("Alternar sombreamento", enabled = hasObject, onClick = { close(); vm.cycleShading() })
                 MenuAction("Aplicar modificadores", enabled = hasObject, onClick = { close(); vm.applyModifiers() })
                 MenuAction("Converter curva em malha", enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isCurve == true, onClick = { close(); vm.convertCurveToMesh() })
+                MenuAction("Adicionar osso", enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isArmature == true, onClick = { close(); vm.addBone() })
+                MenuAction(
+                    if (vm.scene.objects.getOrNull(vm.scene.active)?.poseMode == true) "Sair do modo Pose" else "Entrar no modo Pose",
+                    enabled = hasObject && vm.scene.objects.getOrNull(vm.scene.active)?.isArmature == true,
+                    onClick = { close(); vm.toggleArmaturePose() }
+                )
                 MenuAction("Adicionar Espelho", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_MIRROR) })
                 MenuAction("Adicionar Array", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_ARRAY) })
                 MenuAction("Adicionar Subdivisão", enabled = hasObject, onClick = { close(); vm.addModifier(MODIFIER_SUBDIVISION) })

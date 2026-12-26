@@ -3065,6 +3065,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         showMessage("${PRIMITIVE_NAMES.getOrElse(type) { "Primitiva" }} adicionado")
     }
 
+    fun addBone(parentIndex: Int = -1, name: String = "Osso") {
+        val index = NativeBridge.addBone(handle, scene.active, parentIndex, name)
+        if (index >= 0) {
+            refresh()
+            showMessage("Osso adicionado")
+        } else {
+            showMessage("Selecione uma armadura primeiro")
+        }
+    }
+
+    fun toggleArmaturePose() {
+        val active = scene.objects.getOrNull(scene.active) ?: return
+        if (NativeBridge.setArmaturePoseMode(handle, scene.active, !active.poseMode)) refresh()
+    }
+
     fun setActiveText(text: String, size: Float = scene.objects.getOrNull(scene.active)?.textSize ?: 1f) {
         if (NativeBridge.setObjectText(handle, scene.active, text, size)) refresh()
     }
