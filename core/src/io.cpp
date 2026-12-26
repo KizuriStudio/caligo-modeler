@@ -2409,6 +2409,7 @@ bool ResolveAccessor(const GltfContext& ctx, int accessorIndex, int wantComponen
 }
 
 float ReadAccessorFloat(const AccessorView& view, int i, int c) {
+  if (i < 0 || i >= view.count || c < 0 || c >= view.components) return 0.0f;
   return static_cast<float>(ReadComponent(view.Element(i) + c * view.compSize, view.componentType, view.normalized));
 }
 
@@ -2768,7 +2769,7 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
       }
       auto& weights = merged.vertexGroups[static_cast<size_t>(target)].weights;
       weights.resize(merged.positions.size(), 0.0f);
-      for (size_t i = 0; i < source.weights.size(); ++i) {
+      for (size_t i = 0; i < source.weights.size() && i < part.positions.size(); ++i) {
         const size_t dst = static_cast<size_t>(baseVertex) + i;
         if (dst < weights.size()) weights[dst] = source.weights[i];
       }
@@ -3140,7 +3141,7 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     for (size_t si = 0; si < skins->array.size(); ++si) {
       const JValue& skin = skins->array[si];
       const JValue* joints = skin.Get("joints");
-      if (!joints || joints->kind != JValue::Kind::Array || joints->array.empty()) continue;
+      if (!joints || joints->kind != JValue::Kind::Array || joints->array.empty() || joints->array.size() > 4096) continue;
       Object armature;
       armature.name = UniqueObjectName(doc.state.objects, skin.Get("name") ? skin.Get("name")->Str() : "Armature");
       armature.isArmature = true;
@@ -3177,15 +3178,22 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       doc.state.objects.push_back(std::move(armature));
       for (size_t ni = 0; ni < importNodes.size(); ++ni) {
         if (importNodes[ni].skinIndex != static_cast<int>(si)) continue;
-        Object& meshObject = doc.state.objects[static_cast<size_t>(nodeBase + ni)];
+        const int meshObjectIndex = nodeBase + static_cast<int>(ni);
+        if (meshObjectIndex < 0 || meshObjectIndex >= static_cast<int>(doc.state.objects.size())) continue;
+        Object& meshObject = doc.state.objects[static_cast<size_t>(meshObjectIndex)];
         meshObject.armatureBinding = armatureIndex;
         std::vector<VertexGroup> ordered( doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size());
         for (size_t bi = 0; bi < ordered.size(); ++bi) ordered[bi].name = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[bi].name;
         for (VertexGroup& group : meshObject.mesh.vertexGroups) {
           const std::string prefix = "__gltf_joint_";
           if (group.name.rfind(prefix, 0) != 0) continue;
-          const int joint = std::stoi(group.name.substr(prefix.size()));
-          if (joint >= 0 && joint < static_cast<int>(ordered.size())) ordered[static_cast<size_t>(joint)].weights = std::move(group.weights);
+          const std::string jointText = group.name.substr(prefix.size());
+          if (jointText.empty() || jointText.find_first_not_of("0123456789") != std::string::npos) continue;
+          const int joint = std::atoi(jointText.c_str());
+          if (joint >= 0 && joint < static_cast<int>(ordered.size()) &&
+              group.weights.size() == meshObject.mesh.positions.size()) {
+            ordered[static_cast<size_t>(joint)].weights = std::move(group.weights);
+          }
         }
         meshObject.mesh.vertexGroups = std::move(ordered);
       }
