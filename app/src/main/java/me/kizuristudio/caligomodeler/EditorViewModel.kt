@@ -1118,7 +1118,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun choosePaintDomain(domain: Int) {
         paintDomain = domain.coerceIn(0, 2)
         if (paintMode) NativeBridge.setPaintDomain(handle, paintDomain)
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        publish()
     }
 
     fun changePaintRadiusDp(value: Float) {
@@ -1936,17 +1937,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectAll() {
         NativeBridge.selectAll(handle)
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish()
     }
 
     fun clearSelection() {
         NativeBridge.clearSelection(handle)
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish()
     }
 
     fun invertSelection() {
         NativeBridge.invertSelection(handle)
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish()
     }
 
     fun cycleSelectionOp() {
@@ -1961,7 +1968,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectLinked() {
         NativeBridge.selectLinked(handle)
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish()
     }
 
     fun selectMore() {
@@ -1975,12 +1984,20 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectEdgeLoop() {
-        if (NativeBridge.selectEdgeLoop(handle)) refresh()
+        if (NativeBridge.selectEdgeLoop(handle)) {
+            refreshSceneOnly(updateUv = false)
+            rebuildOverlays()
+            publish()
+        }
         else showMessage("Selecione uma aresta no modo Aresta")
     }
 
     fun selectEdgeRing() {
-        if (NativeBridge.selectEdgeRing(handle)) refresh()
+        if (NativeBridge.selectEdgeRing(handle)) {
+            refreshSceneOnly(updateUv = false)
+            rebuildOverlays()
+            publish()
+        }
         else showMessage("Selecione uma aresta no modo Aresta")
     }
 
@@ -2502,7 +2519,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectSimilar(criterion: Int, threshold: Float): Boolean {
-        return report(
+        return reportSelection(
             NativeBridge.selectSimilar(handle, criterion, threshold),
             "Seleção similar aplicada",
             "Selecione um elemento de referência"
@@ -2510,7 +2527,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectBoundary(): Boolean {
-        return report(
+        return reportSelection(
             NativeBridge.selectBoundary(handle),
             "Contorno selecionado",
             "A malha não tem bordas abertas"
@@ -2518,7 +2535,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectNonManifold(): Boolean {
-        return report(
+        return reportSelection(
             NativeBridge.selectNonManifold(handle),
             "Arestas não manifold selecionadas",
             "Nenhuma aresta não manifold encontrada"
@@ -2527,7 +2544,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectBySides(sides: Int): Boolean {
         val safe = sides.coerceIn(3, 12)
-        return report(
+        return reportSelection(
             NativeBridge.selectBySides(handle, safe),
             "Faces com $safe lados selecionadas",
             "Nenhuma face com esse número de lados"
@@ -2535,7 +2552,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun selectShortestPath(): Boolean {
-        return report(
+        return reportSelection(
             NativeBridge.selectShortestPath(handle),
             "Caminho mais curto selecionado",
             "Selecione dois pontos de partida e chegada"
@@ -2561,19 +2578,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         NativeBridge.dragTransform(handle, dx, dy)
         liveTransform = formatLiveTransform(dragKind, dragAxis, NativeBridge.getTransformValue(handle))
         if (scene.mode == MODE_OBJECT && !sculptMode && !paintMode) {
-            // Object transforms live in the per-object model matrix, so the surface
-            // buffer stays untouched while dragging. Rebuild only the cheap overlays.
-            val activeFaces = scene.objects.getOrNull(scene.active)?.faces ?: 0
-            if (activeFaces <= 20000 || activeFaces > 200000) {
-                rebuildOverlays()
-            } else {
-                // Medium meshes skip rebuilding the wire during the drag; the surface
-                // follows the per-object matrix and the wire returns on release.
-                lines = EMPTY_BUFFER
-                points = EMPTY_BUFFER
-                overlayLines = EMPTY_BUFFER
-                overlayVersion++
-            }
+            // The model matrix moves the already-uploaded surface and overlays.
+            // Rebuilding wires on every touch sample made transforms stall on large meshes.
             rebuildView()
         } else {
             rebuildGeometry()
@@ -2695,7 +2701,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun report(ok: Boolean, okMessage: String, failMessage: String): Boolean {
         if (ok) {
-            refresh()
+            refreshGeometryOnly()
+            showMessage(okMessage)
+        } else {
+            showMessage(failMessage)
+        }
+        return ok
+    }
+
+    private fun reportSelection(ok: Boolean, okMessage: String, failMessage: String): Boolean {
+        if (ok) {
+            refreshSceneOnly(updateUv = false)
+            rebuildOverlays()
+            publish()
             showMessage(okMessage)
         } else {
             showMessage(failMessage)
@@ -2937,13 +2955,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
         val next = (active.shading + 1) % 3
         NativeBridge.setObjectShading(handle, next)
-        refresh()
+        refreshGeometryOnly()
         showMessage("Sombreamento: " + listOf("Plano", "Automático (40°)", "Suave")[next])
     }
 
     fun setShading(mode: Int) {
         NativeBridge.setObjectShading(handle, mode)
-        refresh()
+        refreshGeometryOnly()
     }
 
     fun mergeSelection(): Boolean {
@@ -3026,7 +3044,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun addLight(type: Int) {
         val index = NativeBridge.addLight(handle, type)
         if (index >= 0) {
-            refresh()
+            refreshStateOnly()
+            rebuildOverlays()
+            rebuildView()
             showMessage("${LIGHT_TYPE_NAMES.getOrElse(type) { "Luz" }} adicionada")
         }
     }
@@ -3040,7 +3060,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteLight(index: Int) {
         if (NativeBridge.deleteLight(handle, index)) {
-            refresh()
+            refreshStateOnly()
+            rebuildOverlays()
+            rebuildView()
             showMessage("Luz removida")
         }
     }
@@ -3077,7 +3099,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetLights() {
         NativeBridge.resetLights(handle)
-        refresh()
+        refreshStateOnly()
+        rebuildOverlays()
+        rebuildView()
         showMessage("Luzes restauradas")
     }
 
