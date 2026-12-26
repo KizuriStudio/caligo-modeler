@@ -1,6 +1,7 @@
 #include "caligo/scene.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace caligo {
@@ -278,7 +279,11 @@ Mesh MakeText(const std::string& text, float size) {
       cursorX += 0.6f * size;
       continue;
     }
-    const StrokeChar* fc = FindChar(ch);
+    // The built-in stroke alphabet is stored in uppercase. Text input is
+    // commonly lowercase, so normalize ASCII letters before lookup instead of
+    // silently producing an empty-looking object.
+    const char lookup = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    const StrokeChar* fc = FindChar(lookup);
     if (!fc) {
       cursorX += 0.6f * size;
       continue;

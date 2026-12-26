@@ -453,6 +453,9 @@ void TestCurvesAndTextPhase8() {
   const Object& text = doc.state.objects[static_cast<size_t>(textIndex)];
   Check(text.textValue == "Caligo" && Near(text.textSize, 2.0f), "text properties update");
   Check(text.mesh.VertexCount() > 0 && text.mesh.FaceCount() > 0, "text geometry rebuilds");
+  Check(doc.SetObjectText(textIndex, "caligo 123", 2.0f), "lowercase 3d text remains editable");
+  Check(doc.state.objects[static_cast<size_t>(textIndex)].mesh.VertexCount() > 0,
+        "lowercase and numeric text generates geometry");
   doc.SelectObject(textIndex);
   doc.BuildSurface();
   Check(doc.surfaceIndices.size() == surfaceWithCurve, "text does not create invalid surface triangles");
