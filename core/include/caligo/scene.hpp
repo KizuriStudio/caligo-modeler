@@ -173,6 +173,11 @@ struct Bone {
   Vec3 scale{1.0f, 1.0f, 1.0f};
   int parent = -1;
   bool connected = false;
+  // Runtime skinning data for glTF/Blender-compatible imports. These fields
+  // are intentionally not part of the old project-file format yet.
+  Mat4 bindMatrix = Mat4Identity();
+  Mat4 inverseBindMatrix = Mat4Identity();
+  bool hasSkinMatrices = false;
 };
 
 struct BoneKeyframe {

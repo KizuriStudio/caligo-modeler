@@ -45,6 +45,19 @@ Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame)
   for (size_t bi = 0; bi < armature.armature.bones.size() && bi < mesh.vertexGroups.size(); ++bi) {
     const Bone& bone = armature.armature.bones[bi];
     const BoneKeyframe pose = BonePoseAt(bone, armature.armature, bi, frame);
+    if (bone.hasSkinMatrices && frame == armature.armature.frameStart &&
+        bi < armature.armature.animation.size() && armature.armature.animation[bi].empty()) {
+      const Mat4 skin = Mat4Multiply(bone.bindMatrix, bone.inverseBindMatrix);
+      const auto& weights = mesh.vertexGroups[bi].weights;
+      for (size_t vi = 0; vi < mesh.positions.size() && vi < weights.size(); ++vi) {
+        const float w = Clamp(weights[vi], 0.0f, 1.0f);
+        if (w <= 0.0f) continue;
+        const Vec4 p = Mat4MulVec4(skin, {mesh.positions[vi].x, mesh.positions[vi].y, mesh.positions[vi].z, 1.0f});
+        result[vi] += Vec3{p.x, p.y, p.z} * w;
+        totals[vi] += w;
+      }
+      continue;
+    }
     const Vec3 euler = pose.rotation;
     const Quat q = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x * kPi / 180.0f);
     const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y * kPi / 180.0f);

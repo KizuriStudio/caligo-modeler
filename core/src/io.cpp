@@ -3167,6 +3167,11 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       armature.armature.frameEnd = 1;
       std::unordered_map<int, int> boneByNode;
       std::vector<int> boneForJointSlot(joints->array.size(), -1);
+      AccessorView inverseBindView;
+      const int inverseBindAccessor = skin.Get("inverseBindMatrices") ? skin.Get("inverseBindMatrices")->Int(-1) : -1;
+      const bool hasInverseBinds = inverseBindAccessor >= 0 &&
+                                   ResolveAccessor(ctx, inverseBindAccessor, 16, &inverseBindView) &&
+                                   inverseBindView.count >= static_cast<int>(joints->array.size());
       for (size_t ji = 0; ji < joints->array.size(); ++ji) {
         const int nodeIndex = joints->array[ji].Int(-1);
         if (nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) continue;
@@ -3184,6 +3189,15 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         const Vec3 head = matrixPosition(nodeWorld(nodeIndex));
         bone.head = head;
         bone.tail = head + Vec3{0.0f, 0.1f, 0.0f};
+        bone.bindMatrix = nodeWorld(nodeIndex);
+        if (hasInverseBinds) {
+          for (int c = 0; c < 4; ++c) {
+            for (int r = 0; r < 4; ++r) {
+              bone.inverseBindMatrix.m[c * 4 + r] = ReadAccessorFloat(inverseBindView, static_cast<int>(ji), c * 4 + r);
+            }
+          }
+          bone.hasSkinMatrices = true;
+        }
         armature.armature.bones.push_back(std::move(bone));
       }
       for (size_t ji = 0; ji < joints->array.size(); ++ji) {
