@@ -2690,11 +2690,15 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
         auto found = groupByJoint.find(jointIndex);
         if (found == groupByJoint.end()) {
           group.name = "__gltf_joint_" + std::to_string(jointIndex);
-          groupByJoint.emplace(jointIndex, out.vertexGroups.size());
+          const size_t groupIndex = out.vertexGroups.size();
           out.vertexGroups.push_back(std::move(group));
+          groupByJoint.emplace(jointIndex, groupIndex);
           found = groupByJoint.find(jointIndex);
         }
-        out.vertexGroups[found->second].weights[static_cast<size_t>(vertex)] +=
+        if (found == groupByJoint.end() || found->second >= out.vertexGroups.size()) continue;
+        const size_t groupIndex = found->second;
+        if (groupIndex >= out.vertexGroups.size() || static_cast<size_t>(vertex) >= out.vertexGroups[groupIndex].weights.size()) continue;
+        out.vertexGroups[groupIndex].weights[static_cast<size_t>(vertex)] +=
             Clamp(ReadAccessorFloat(weightsView, vertex, joint), 0.0f, 1.0f);
       }
     }
