@@ -353,14 +353,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         overlayVersion++
     }
 
-    private fun rebuildView() {
+    private fun rebuildView(refreshMatrices: Boolean = true) {
         viewM = NativeBridge.getViewMatrix(handle)
         projM = NativeBridge.getProjectionMatrix(handle)
         pivotA = NativeBridge.getPivot(handle)
         val info = NativeBridge.getCameraInfo(handle)
         cameraDistance = info[3]
         if (info.size > 4) ortho = info[4] > 0.5f
-        publish()
+        publish(refreshMatrices)
     }
 
     private fun refreshObjectMatrices() {
@@ -371,8 +371,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun publish() {
-        refreshObjectMatrices()
+    private fun publish(refreshMatrices: Boolean = true) {
+        if (refreshMatrices) refreshObjectMatrices()
         framePacket = RenderPacket(
             geometryVersion = geometryVersion,
             sculptVersion = sculptVersion,
@@ -477,8 +477,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun refresh() {
         rebuildGeometry()
-        rebuildView()
         refreshSceneOnly()
+        rebuildView(refreshMatrices = false)
     }
 
     // Property edits must not rebuild mesh buffers. Most of the editor state is
@@ -607,17 +607,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun orbit(dx: Float, dy: Float) {
         NativeBridge.orbit(handle, dx, dy)
         viewLabel = "Livre"
-        rebuildView()
+        rebuildView(refreshMatrices = false)
     }
 
     fun pan(dx: Float, dy: Float) {
         NativeBridge.pan(handle, dx, dy)
-        rebuildView()
+        rebuildView(refreshMatrices = false)
     }
 
     fun zoom(factor: Float) {
         NativeBridge.zoom(handle, factor)
-        rebuildView()
+        rebuildView(refreshMatrices = false)
     }
 
     fun setPreset(preset: Int) {
@@ -631,7 +631,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             6 -> "Base"
             else -> "Perspectiva"
         }
-        rebuildView()
+        rebuildView(refreshMatrices = false)
     }
 
     fun snapView(axis: Int, sign: Int) {
@@ -641,12 +641,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             1 -> if (sign >= 0) "Topo" else "Base"
             else -> if (sign >= 0) "Frente" else "Costas"
         }
-        rebuildView()
+        rebuildView(refreshMatrices = false)
     }
 
     fun applyOrtho(value: Boolean) {
         NativeBridge.setOrtho(handle, value)
-        rebuildView()
+        rebuildView(refreshMatrices = false)
     }
 
     fun toggleOrtho() {
