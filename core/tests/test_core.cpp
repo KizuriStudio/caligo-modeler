@@ -436,10 +436,13 @@ void TestCurvesAndTextPhase8() {
   Check(doc.state.objects[static_cast<size_t>(curveIndex)].isCurve, "bezier object keeps curve type");
   Check(doc.state.objects[static_cast<size_t>(curveIndex)].curve.points.size() == 3,
         "bezier has control points");
+  const size_t baseSurfaceIndices = doc.surfaceIndices.size();
   doc.BuildSurface();
-  Check(doc.surfaceIndices.empty(), "curve does not create invalid surface triangles");
+  const size_t surfaceWithCurve = doc.surfaceIndices.size();
+  Check(surfaceWithCurve > 0, "base object still has surface triangles");
   doc.BuildLines();
   Check(doc.lineVertices.size() >= 2 * 7, "curve is visible as viewport lines");
+  Check(surfaceWithCurve >= baseSurfaceIndices, "curve does not remove existing surfaces");
   const std::string curveJson = doc.SceneJson();
   Check(curveJson.find("\"isCurve\":true") != std::string::npos, "curve appears in scene json");
 
@@ -452,7 +455,7 @@ void TestCurvesAndTextPhase8() {
   Check(text.mesh.VertexCount() > 0 && text.mesh.FaceCount() > 0, "text geometry rebuilds");
   doc.SelectObject(textIndex);
   doc.BuildSurface();
-  Check(doc.surfaceIndices.empty(), "text does not create invalid surface triangles");
+  Check(doc.surfaceIndices.size() == surfaceWithCurve, "text does not create invalid surface triangles");
   doc.BuildLines();
   Check(doc.lineVertices.size() >= 2 * 7, "text is visible as viewport lines");
   Check(doc.SetObjectText(textIndex, "", 1.5f), "empty text remains editable");

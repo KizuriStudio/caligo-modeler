@@ -5725,18 +5725,18 @@ void Document::BuildLines() {
     return extra <= memoryBudget && current <= memoryBudget - extra;
   };
   if (obj->isCurve) {
-    const Mesh* evalPtr = EvaluatedMesh(state.active);
-    if (!evalPtr || evalPtr->positions.size() < 2) return;
+    const Mesh evaluated = EvaluateCurve(obj->curve, obj->curve.viewportResolution);
+    if (evaluated.positions.size() < 2) return;
     const float curveColor[4] = {1.0f, 0.45f, 0.12f, 1.0f};
-    const size_t segmentCount = evalPtr->positions.size() - 1;
+    const size_t segmentCount = evaluated.positions.size() - 1;
     if (!budgetAllows(segmentCount * 14)) return;
     for (size_t i = 0; i < segmentCount; ++i) {
-      pushWorld(WorldPoint(*obj, evalPtr->positions[i]), curveColor);
-      pushWorld(WorldPoint(*obj, evalPtr->positions[i + 1]), curveColor);
+      pushWorld(WorldPoint(*obj, evaluated.positions[i]), curveColor);
+      pushWorld(WorldPoint(*obj, evaluated.positions[i + 1]), curveColor);
     }
     if (obj->curve.closed) {
-      pushWorld(WorldPoint(*obj, evalPtr->positions.back()), curveColor);
-      pushWorld(WorldPoint(*obj, evalPtr->positions.front()), curveColor);
+      pushWorld(WorldPoint(*obj, evaluated.positions.back()), curveColor);
+      pushWorld(WorldPoint(*obj, evaluated.positions.front()), curveColor);
     }
     return;
   }
