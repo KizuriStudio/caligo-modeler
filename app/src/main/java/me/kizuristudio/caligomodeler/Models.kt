@@ -211,6 +211,9 @@ data class ObjectUi(
     val uvSeams: Int = 0,
     val uvIslands: Int = 0,
     val isCurve: Boolean = false,
+    val isText: Boolean = false,
+    val textValue: String = "",
+    val textSize: Float = 1f,
     val materials: List<MaterialUi> = emptyList()
 )
 
@@ -566,6 +569,9 @@ fun parseSceneJson(json: String): SceneUi {
                         uvSeams = o.optInt("uvSeams", 0),
                         uvIslands = o.optInt("uvIslands", 0),
                         isCurve = o.optBoolean("isCurve", false),
+                        isText = o.optBoolean("isText", false),
+                        textValue = o.optString("text", ""),
+                        textSize = o.optDouble("textSize", 1.0).toFloat(),
                         materials = materials
                     )
                 )

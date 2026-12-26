@@ -51,6 +51,7 @@ Layout de área de trabalho em modo paisagem, com tema escuro neutro:
 - Importação sem limites artificiais de vértices, triângulos ou faces: o limite é a memória do aparelho. O aplicativo reserva um orçamento com base na RAM total e, se a operação passar disso, explica o motivo em português, mantém a cena atual e não fecha.
 - Leitura de GLB e GLTF com streaming de blocos direto do disco e leitura direta de acessores, reduzindo cópias na memória; limite de buffers e JSON validado antes de alocar.
 - Renderização de malhas densas com superfície indexada e vértices suavizados compartilhados; em malhas muito densas, linhas de wireframe, silhuetas e pontos são limitados à seleção para manter a navegação fluida.
+- Fase 8 em desenvolvimento (1.9.0-dev): curvas Bézier e texto 3D editável aparecem como linhas no viewport, texto e curvas são preservados ao salvar/reabrir, curvas podem ser convertidas em malha e o modo Arame fica disponível na barra de visualização.
 - Buffers de renderização entregues em ByteBuffers diretos entre o núcleo C++ e o OpenGL, sem cópias intermediárias em arrays Java.
 - Autosave protegido: pausado quando a cena se aproxima do orçamento de memória do aparelho e durante importações; autosaves que passam da metade do orçamento ou estão corrompidos são descartados para o aplicativo nunca travar na tela inicial. Pilha de desfazer limitada em quantidade e memória.
 - Avisos de erro de importação, leitura e gravação em português no núcleo C++, sem encerrar o aplicativo por falta de memória.

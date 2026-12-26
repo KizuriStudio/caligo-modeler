@@ -428,6 +428,7 @@ fun LabeledSlider(
     display: (Float) -> String,
     onValueChange: (Float) -> Unit,
     onCommit: () -> Unit,
+    onLiveChange: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Row(
@@ -444,7 +445,10 @@ fun LabeledSlider(
         KzSlider(
             value = value,
             valueRange = valueRange,
-            onValueChange = onValueChange,
+            onValueChange = {
+                onValueChange(it)
+                onLiveChange?.invoke(it)
+            },
             onValueChangeFinished = onCommit,
             modifier = Modifier.weight(1f)
         )

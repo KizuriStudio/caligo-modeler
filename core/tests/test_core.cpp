@@ -426,6 +426,53 @@ void TestRenderDataAndJson() {
   Check(json.find("\"name\":\"Cubo\"") != std::string::npos, "scene json cube name");
 }
 
+void TestCurvesAndTextPhase8() {
+  Document doc;
+  doc.viewportWidth = 800.0f;
+  doc.viewportHeight = 600.0f;
+
+  const int curveIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::BezierCurve));
+  Check(curveIndex >= 0, "add bezier curve");
+  Check(doc.state.objects[static_cast<size_t>(curveIndex)].isCurve, "bezier object keeps curve type");
+  Check(doc.state.objects[static_cast<size_t>(curveIndex)].curve.points.size() == 3,
+        "bezier has control points");
+  doc.BuildSurface();
+  Check(doc.surfaceIndices.empty(), "curve does not create invalid surface triangles");
+  doc.BuildLines();
+  Check(doc.lineVertices.size() >= 2 * 7, "curve is visible as viewport lines");
+  const std::string curveJson = doc.SceneJson();
+  Check(curveJson.find("\"isCurve\":true") != std::string::npos, "curve appears in scene json");
+
+  const int textIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::Text));
+  Check(textIndex >= 0, "add 3d text");
+  Check(doc.state.objects[static_cast<size_t>(textIndex)].isText, "text object keeps text type");
+  Check(doc.SetObjectText(textIndex, "Caligo", 2.0f), "edit 3d text");
+  const Object& text = doc.state.objects[static_cast<size_t>(textIndex)];
+  Check(text.textValue == "Caligo" && Near(text.textSize, 2.0f), "text properties update");
+  Check(text.mesh.VertexCount() > 0 && text.mesh.FaceCount() > 0, "text geometry rebuilds");
+  doc.SelectObject(textIndex);
+  doc.BuildSurface();
+  Check(doc.surfaceIndices.empty(), "text does not create invalid surface triangles");
+  doc.BuildLines();
+  Check(doc.lineVertices.size() >= 2 * 7, "text is visible as viewport lines");
+  Check(doc.SetObjectText(textIndex, "", 1.5f), "empty text remains editable");
+  Check(doc.state.objects[static_cast<size_t>(textIndex)].isText, "empty text keeps text type");
+
+  const std::string path = "/tmp/caligo_modeler_phase8_roundtrip.caligo";
+  Check(doc.SaveProject(path), "save curve and text project");
+  Document loaded;
+  Check(loaded.LoadProject(path), "load curve and text project");
+  Check(loaded.state.objects.size() == doc.state.objects.size(), "curve and text object count roundtrip");
+  const Object& loadedCurve = loaded.state.objects[static_cast<size_t>(curveIndex)];
+  const Object& loadedText = loaded.state.objects[static_cast<size_t>(textIndex)];
+  Check(loadedCurve.isCurve && loadedCurve.curve.points.size() == 3, "curve points roundtrip");
+  Check(loadedText.isText && loadedText.textValue.empty() && Near(loadedText.textSize, 1.5f),
+        "text properties roundtrip");
+  const std::string loadedJson = loaded.SceneJson();
+  Check(loadedJson.find("\"isText\":true") != std::string::npos, "text appears in scene json");
+  std::remove(path.c_str());
+}
+
 void TestCameraAndFrames() {
   Document doc;
   doc.viewportWidth = 800.0f;
@@ -4892,6 +4939,7 @@ int main() {
   TestIO();
   TestImportHierarchy();
   TestRenderDataAndJson();
+  TestCurvesAndTextPhase8();
   TestCameraAndFrames();
   TestAdvancedInteraction();
   TestModelingToolsAndStack();

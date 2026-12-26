@@ -549,8 +549,10 @@ void Document::FrameAll() {
     if (!ObjectIsVisible(oi)) continue;
     const Object& object = state.objects[static_cast<size_t>(oi)];
     const Mesh* evalPtr = EvaluatedMesh(oi);
-    if (!evalPtr) continue;
-    const Mesh& eval = *evalPtr;
+    if (!evalPtr && !object.isCurve) continue;
+    Mesh curveEval;
+    const Mesh& eval = object.isCurve ? (curveEval = EvaluateCurve(object.curve, object.curve.viewportResolution), curveEval)
+                                      : *evalPtr;
     for (const Vec3& p : eval.positions) {
       const Vec3 wp = WorldPoint(object, p);
       if (!any) {
@@ -589,7 +591,8 @@ void Document::FrameSelection() {
       if (index < 0 || index >= static_cast<int>(state.objects.size()) || seen[static_cast<size_t>(index)]) continue;
       seen[static_cast<size_t>(index)] = true;
       const Object& current = state.objects[static_cast<size_t>(index)];
-      const Mesh eval = EvaluateObject(current, &state.objects);
+      const Mesh eval = current.isCurve ? EvaluateCurve(current.curve, current.curve.viewportResolution)
+                                        : EvaluateObject(current, &state.objects);
       for (const Vec3& p : eval.positions) {
         const Vec3 wp = WorldPoint(current, p);
         if (!any) {
@@ -1284,10 +1287,12 @@ int Document::AddPrimitive(int type) {
     }
     case PrimitiveType::Text: {
       baseName = "Texto";
-      Mesh mesh = MakeText("Texto", 1.0f);
       Object object;
       object.name = UniqueName(state.objects, baseName);
-      object.mesh = std::move(mesh);
+      object.textValue = "Texto";
+      object.isText = true;
+      object.textSize = 1.0f;
+      object.mesh = MakeText(object.textValue, object.textSize);
       object.position = {0.0f, 0.0f, 0.0f};
       const DocumentState before = state;
       state.objects.push_back(std::move(object));
@@ -1767,6 +1772,20 @@ bool Document::SetModifierEnabled(int index, bool enabled) {
   const DocumentState before = state;
   obj->modifiers[index].enabled = enabled;
   PushUndo(before, "Modificador");
+  return true;
+}
+
+bool Document::SetObjectText(int objectIndex, const std::string& text, float size) {
+  if (objectIndex < 0 || objectIndex >= static_cast<int>(state.objects.size())) return false;
+  Object& obj = state.objects[static_cast<size_t>(objectIndex)];
+  if (!obj.isText) return false;
+  const DocumentState before = state;
+  obj.textValue = text;
+  obj.textSize = Clamp(size, 0.1f, 10.0f);
+  obj.mesh = MakeText(obj.textValue, obj.textSize);
+  SyncMeshAttributes(obj.mesh);
+  state.sel.Resize(obj.mesh);
+  PushUndo(before, "Editar texto");
   return true;
 }
 
@@ -5414,6 +5433,7 @@ void Document::BuildSurface() {
   size_t totalTris = 0;
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     if (!ObjectIsVisible(oi)) continue;
+    if (state.objects[static_cast<size_t>(oi)].isCurve || state.objects[static_cast<size_t>(oi)].isText) continue;
     const Mesh* eval = EvaluatedMesh(oi);
     if (!eval) continue;
     for (const Face& face : eval->faces) {
@@ -5425,6 +5445,7 @@ void Document::BuildSurface() {
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& object = state.objects[static_cast<size_t>(oi)];
     if (!ObjectIsVisible(oi)) continue;
+    if (object.isCurve || object.isText) continue;
     const Mesh* evalPtr = EvaluatedMesh(oi);
     if (!evalPtr) continue;
     const Mesh& eval = *evalPtr;
@@ -5703,6 +5724,41 @@ void Document::BuildLines() {
     const size_t extra = extraFloats * sizeof(float);
     return extra <= memoryBudget && current <= memoryBudget - extra;
   };
+  if (obj->isCurve) {
+    const Mesh* evalPtr = EvaluatedMesh(state.active);
+    if (!evalPtr || evalPtr->positions.size() < 2) return;
+    const float curveColor[4] = {1.0f, 0.45f, 0.12f, 1.0f};
+    const size_t segmentCount = evalPtr->positions.size() - 1;
+    if (!budgetAllows(segmentCount * 14)) return;
+    for (size_t i = 0; i < segmentCount; ++i) {
+      pushWorld(WorldPoint(*obj, evalPtr->positions[i]), curveColor);
+      pushWorld(WorldPoint(*obj, evalPtr->positions[i + 1]), curveColor);
+    }
+    if (obj->curve.closed) {
+      pushWorld(WorldPoint(*obj, evalPtr->positions.back()), curveColor);
+      pushWorld(WorldPoint(*obj, evalPtr->positions.front()), curveColor);
+    }
+    return;
+  }
+  if (obj->isText) {
+    const Mesh* evalPtr = EvaluatedMesh(state.active);
+    if (!evalPtr) return;
+    const float textColor[4] = {1.0f, 0.45f, 0.12f, 1.0f};
+    size_t lineCount = 0;
+    for (const Face& face : evalPtr->faces) {
+      if (face.v.size() >= 2) ++lineCount;
+    }
+    if (!budgetAllows(lineCount * 14)) return;
+    for (const Face& face : evalPtr->faces) {
+      if (face.v.size() < 2) continue;
+      const int a = face.v[0];
+      const int b = face.v[1];
+      if (a < 0 || b < 0 || a >= evalPtr->VertexCount() || b >= evalPtr->VertexCount()) continue;
+      pushWorld(WorldPoint(*obj, evalPtr->positions[static_cast<size_t>(a)]), textColor);
+      pushWorld(WorldPoint(*obj, evalPtr->positions[static_cast<size_t>(b)]), textColor);
+    }
+    return;
+  }
   const int meshFaces = obj->mesh.FaceCount();
   const int meshVerts = obj->mesh.VertexCount();
   // Viewport wire LOD: above this face count the viewport skips the full wire
@@ -6138,6 +6194,9 @@ std::string Document::SceneJson() const {
                 : 0)
         << ",";
     out << "\"isCurve\":" << (o.isCurve ? "true" : "false") << ",";
+    out << "\"text\":\"" << JsonEscape(o.textValue) << "\",";
+    out << "\"textSize\":" << FormatFloat(o.textSize) << ",";
+    out << "\"isText\":" << (o.isText ? "true" : "false") << ",";
     out << "\"materials\":[";
     for (int mi = 0; mi < o.MaterialCount(); ++mi) {
       const Material& mat = o.MaterialSlot(mi);

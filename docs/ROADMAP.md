@@ -204,13 +204,13 @@ Correções na 1.7.0-dev (código 27): colapso e expansão do Outliner corrigido
 
 Critério de aceite: renderizar uma cena com três luzes de área, HDRI, materiais PBR e profundidade de campo em resolução 4K.
 
-### Fase 8: Curvas, texto e superfícies
+### Fase 8: Curvas, texto e superfícies — em implementação na 1.9.0-dev
 
-- Objetos de curva Bézier e NURBS com pontos de controle, alças, fechamento e resolução.
+- Objetos de curva Bézier com pontos de controle, alças, fechamento e resolução, visualização no viewport e persistência.
 - Edição de curva em modo próprio: vértice, alça, segmento e extrusão.
 - Curvas como caminho de modificador Curve e como perfil de bisel.
-- Texto 3D com fontes do sistema, extrusão, chanfro, alinhamento e espaçamento.
-- Conversão de curva, texto e superfície em malha.
+- Texto 3D por traços editável e redimensionável, com reconstrução imediata da geometria e persistência.
+- Conversão de curva em malha e modo Arame visível na barra do viewport.
 - Superfícies NURBS básicas e conversão para malha.
 - Metaballs como alternativa para formas orgânicas de bloqueio.
 - Operações de junção e corte adaptadas para curvas.

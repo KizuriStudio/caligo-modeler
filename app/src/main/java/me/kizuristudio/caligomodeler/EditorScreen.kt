@@ -2491,7 +2491,7 @@ private fun NavControls(vm: EditorViewModel, modifier: Modifier = Modifier) {
 
 @Composable
 private fun ViewModeSwitch(vm: EditorViewModel) {
-    val names = listOf("Sólido", "Material", "Render")
+    val names = listOf("Sólido", "Material", "Render", "Arame")
     Row(
         modifier = Modifier
             .height(24.dp)
@@ -2502,7 +2502,7 @@ private fun ViewModeSwitch(vm: EditorViewModel) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        for (mode in 0..2) {
+        for (mode in 0..3) {
             HeaderToggle(
                 text = names[mode],
                 active = vm.viewMode == mode,

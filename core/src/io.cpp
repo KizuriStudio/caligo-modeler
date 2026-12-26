@@ -20,7 +20,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 8;
+constexpr uint32_t kProjectVersion = 9;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -469,6 +469,25 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
   WritePod(out, objectCount);
   for (const Object& object : doc.state.objects) {
     WriteString(out, object.name);
+    WriteString(out, object.textValue);
+    WritePod(out, object.textSize);
+    const uint8_t isText = object.isText ? 1 : 0;
+    WritePod(out, isText);
+    const uint8_t isCurve = object.isCurve ? 1 : 0;
+    WritePod(out, isCurve);
+    const uint8_t curveClosed = object.curve.closed ? 1 : 0;
+    WritePod(out, curveClosed);
+    WritePod(out, object.curve.renderResolution);
+    WritePod(out, object.curve.viewportResolution);
+    const uint32_t curvePointCount = static_cast<uint32_t>(object.curve.points.size());
+    WritePod(out, curvePointCount);
+    for (const CurvePoint& point : object.curve.points) {
+      WritePod(out, point.position.x); WritePod(out, point.position.y); WritePod(out, point.position.z);
+      WritePod(out, point.handleLeft.x); WritePod(out, point.handleLeft.y); WritePod(out, point.handleLeft.z);
+      WritePod(out, point.handleRight.x); WritePod(out, point.handleRight.y); WritePod(out, point.handleRight.z);
+      const uint8_t freeHandles = point.handleFree ? 1 : 0;
+      WritePod(out, freeHandles);
+    }
     WritePod(out, object.position.x);
     WritePod(out, object.position.y);
     WritePod(out, object.position.z);
@@ -681,6 +700,29 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
   for (uint32_t oi = 0; oi < objectCount; ++oi) {
     Object object;
     if (!ReadString(in, object.name)) return false;
+    if (version >= 9) {
+      uint8_t isText = 0;
+      uint8_t isCurve = 0;
+      uint8_t curveClosed = 0;
+      if (!ReadString(in, object.textValue) || !ReadPod(in, object.textSize) || !ReadPod(in, isText) ||
+          !ReadPod(in, isCurve) ||
+          !ReadPod(in, curveClosed) || !ReadPod(in, object.curve.renderResolution) ||
+          !ReadPod(in, object.curve.viewportResolution)) return false;
+      object.isCurve = isCurve != 0;
+      object.isText = isText != 0;
+      object.curve.closed = curveClosed != 0;
+      uint32_t pointCount = 0;
+      if (!ReadPod(in, pointCount) || pointCount > 100000) return false;
+      object.curve.points.resize(pointCount);
+      for (CurvePoint& point : object.curve.points) {
+        uint8_t freeHandles = 0;
+        if (!ReadPod(in, point.position.x) || !ReadPod(in, point.position.y) || !ReadPod(in, point.position.z) ||
+            !ReadPod(in, point.handleLeft.x) || !ReadPod(in, point.handleLeft.y) || !ReadPod(in, point.handleLeft.z) ||
+            !ReadPod(in, point.handleRight.x) || !ReadPod(in, point.handleRight.y) || !ReadPod(in, point.handleRight.z) ||
+            !ReadPod(in, freeHandles)) return false;
+        point.handleFree = freeHandles != 0;
+      }
+    }
     if (!ReadPod(in, object.position.x) || !ReadPod(in, object.position.y) || !ReadPod(in, object.position.z)) return false;
     if (!ReadPod(in, object.rotation.x) || !ReadPod(in, object.rotation.y) || !ReadPod(in, object.rotation.z) ||
         !ReadPod(in, object.rotation.w))

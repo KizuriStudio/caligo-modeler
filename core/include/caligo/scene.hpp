@@ -185,6 +185,10 @@ struct Object {
   // Quando false, mesh cont�m a malha poligonal.
   bool isCurve = false;
   Curve curve;
+  bool isText = false;
+  // Texto do objeto de texto 3D. Vazio para objetos normais.
+  std::string textValue;
+  float textSize = 1.0f;
   std::vector<Modifier> modifiers;
 
   bool HasEnabledModifiers() const {
@@ -460,6 +464,8 @@ class Document {
 
   // Hierarchy, collections and materials.
   bool SetObjectParent(int childIndex, int parentIndex);
+  // Atualiza o texto e o tamanho de um objeto de texto 3D.
+  bool SetObjectText(int objectIndex, const std::string& text, float size);
   int AddCollection(const std::string& name);
   bool SetCollectionVisible(int index, bool visible);
   bool RenameCollection(int index, const std::string& newName);

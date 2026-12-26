@@ -251,6 +251,11 @@ JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_addPrimit
   return Get(handle)->AddPrimitive(type);
 }
 
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setObjectText(
+    JNIEnv* env, jobject, jlong handle, jint objectIndex, jstring text, jfloat size) {
+  return Get(handle)->SetObjectText(static_cast<int>(objectIndex), ToStd(env, text), size) ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_deleteSelection(JNIEnv*, jobject, jlong handle) {
   return Get(handle)->DeleteSelection() ? JNI_TRUE : JNI_FALSE;
 }

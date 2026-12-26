@@ -1559,7 +1559,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun chooseViewMode(mode: Int) {
-        val next = mode.coerceIn(0, 2)
+        val next = mode.coerceIn(0, 3)
         if (viewMode == next) return
         viewMode = next
         publish()
@@ -3063,6 +3063,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         NativeBridge.addPrimitive(handle, type)
         refresh()
         showMessage("${PRIMITIVE_NAMES.getOrElse(type) { "Primitiva" }} adicionado")
+    }
+
+    fun setActiveText(text: String, size: Float = scene.objects.getOrNull(scene.active)?.textSize ?: 1f) {
+        if (NativeBridge.setObjectText(handle, scene.active, text, size)) refresh()
     }
 
     fun selectObject(index: Int) {

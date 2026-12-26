@@ -1671,6 +1671,49 @@ private fun ObjectProperties(vm: EditorViewModel) {
         }
     }
 
+    if (active.isText) {
+        Spacer(Modifier.height(10.dp))
+        FieldLabel("Texto 3D")
+        Spacer(Modifier.height(3.dp))
+        var textValue by remember(active.textValue) { mutableStateOf(active.textValue) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            KzTextField(
+                value = textValue,
+                onValueChange = { textValue = it.take(256) },
+                modifier = Modifier.weight(1f)
+            )
+            if (textValue != active.textValue) {
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    kind = KIconKind.Check,
+                    onClick = { vm.setActiveText(textValue) },
+                    boxSize = 24,
+                    iconSize = 13,
+                    background = Kz.Blue,
+                    tint = Kz.Paper,
+                    label = "Aplicar texto"
+                )
+            }
+        }
+        Text(
+            text = "Edite o conteúdo e aplique para reconstruir os traços.",
+            style = MaterialTheme.typography.labelSmall,
+            color = Kz.Muted,
+            modifier = Modifier.padding(top = 3.dp)
+        )
+        Spacer(Modifier.height(5.dp))
+        var textSize by remember(active.textSize) { mutableFloatStateOf(active.textSize) }
+        LabeledSlider(
+            label = "Tamanho",
+            value = textSize,
+            valueRange = 0.1f..10.0f,
+            display = { formatDecimal(it, 1) },
+            onValueChange = { textSize = it },
+            onLiveChange = { vm.setActiveText(active.textValue, it) },
+            onCommit = { vm.setActiveText(active.textValue, textSize) }
+        )
+    }
+
     Spacer(Modifier.height(10.dp))
     FieldLabel("Transformação")
     Spacer(Modifier.height(4.dp))
@@ -1844,6 +1887,7 @@ private fun ObjectProperties(vm: EditorViewModel) {
         valueRange = 0f..1f,
         display = { formatDecimal(it, 2) },
         onValueChange = { rough = it },
+        onLiveChange = { vm.setMaterial(it, metal) },
         onCommit = { vm.setMaterial(rough, metal) }
     )
     LabeledSlider(
@@ -1852,6 +1896,7 @@ private fun ObjectProperties(vm: EditorViewModel) {
         valueRange = 0f..1f,
         display = { formatDecimal(it, 2) },
         onValueChange = { metal = it },
+        onLiveChange = { vm.setMaterial(rough, it) },
         onCommit = { vm.setMaterial(rough, metal) }
     )
 
@@ -1945,6 +1990,7 @@ private fun ObjectProperties(vm: EditorViewModel) {
             valueRange = 0f..1f,
             display = { formatDecimal(it, 2) },
             onValueChange = { slotRough = it },
+            onLiveChange = { vm.setMaterialSlotRoughness(active.matSlot, it) },
             onCommit = { vm.setMaterialSlotRoughness(active.matSlot, slotRough) }
         )
         LabeledSlider(
@@ -1953,6 +1999,7 @@ private fun ObjectProperties(vm: EditorViewModel) {
             valueRange = 0f..1f,
             display = { formatDecimal(it, 2) },
             onValueChange = { slotMetal = it },
+            onLiveChange = { vm.setMaterialSlotMetalness(active.matSlot, it) },
             onCommit = { vm.setMaterialSlotMetalness(active.matSlot, slotMetal) }
         )
         Spacer(Modifier.height(4.dp))
