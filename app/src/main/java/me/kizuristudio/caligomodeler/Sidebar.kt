@@ -3,6 +3,7 @@ package me.kizuristudio.caligomodeler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Slider
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
@@ -3351,7 +3352,7 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                 )
                 Slider(
                     value = light.areaSizeX,
-                    onValueChange = { vm.setLightAreaSize(index, it, light.areaSizeY) },
+                    onValueChange = { value -> vm.setLightAreaSize(index, value, light.areaSizeY) },
                     valueRange = 0.1f..5f,
                     modifier = Modifier.weight(1f)
                 )
@@ -3374,7 +3375,7 @@ private fun LightEditor(vm: EditorViewModel, index: Int, light: LightUi) {
                 )
                 Slider(
                     value = light.areaSizeY,
-                    onValueChange = { vm.setLightAreaSize(index, light.areaSizeX, it) },
+                    onValueChange = { value -> vm.setLightAreaSize(index, light.areaSizeX, value) },
                     valueRange = 0.1f..5f,
                     modifier = Modifier.weight(1f)
                 )
