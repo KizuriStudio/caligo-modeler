@@ -17,7 +17,7 @@ Quem já sabe modelar no Blender deve conseguir abrir o Caligo Modeler, encontra
 
 O aplicativo não vai copiar interface nem código do Blender. As ferramentas terão nomes e fluxos familiares a quem vem do Blender, mas serão desenhadas para toque, mouse e teclado em tela de tablet, com atalhos equivalentes.
 
-## Estado atual (base 1.7.0-dev, código 26)
+## Estado atual (base 1.7.0-dev, código 27)
 
 ### O que já existe
 
@@ -184,7 +184,9 @@ Status: concluída na versão 1.7.0-dev (código 26), sobre a primeira parte da 
 
 Critério de aceite: aplicar madeira procedural, pintar detalhes à mão em um casco, usar normal map e exportar o GLB com texturas embutidas.
 
-Status: concluída na versão 1.7.0-dev (código 26), em três partes: mapas de cor base, normal, MR e oclusão por slot com forças de normal e oclusão, importação de imagens do aparelho com cópia para o projeto em formato RGBA cru, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render, modo Pintura com ferramentas Pincel, Borracha, Conta-gotas, Preenchimento, Filtro e Projeção, pintura em textura e em cor de vértice por canto ou compartilhada, camadas de pintura com opacidade, oito modos de mistura, visibilidade, reordenação, renomeação e máscara com inversão e força, prévia ao vivo, bake de cor, normal tangente, oclusão por raios e luz das luzes da cena em 256, 512, 1024 ou 2048 pixels, projeto v8 com imagens, campos completos dos slots, forças, mapeamento, nós, links e camadas de pintura, leitura retrocompatível de v1 a v7, exportação GLB com múltiplos materiais, UVs, cores por canto, PNG embutido, emissivo, opacidade, oclusão, normal e MR, e testes de regressão no host.
+Status: concluída na versão 1.7.0-dev (código 27), em três partes: mapas de cor base, normal, MR e oclusão por slot com forças de normal e oclusão, importação de imagens do aparelho com cópia para o projeto em formato RGBA cru, sete texturas procedurais, mapeamento UV, caixa, esfera, cilindro e objeto com escala, deslocamento e rotação, editor de materiais por nós com dez tipos e compilação de mapas de cor, MR, oclusão e normal, modos de visualização Sólido, Material e Render, modo Pintura com ferramentas Pincel, Borracha, Conta-gotas, Preenchimento, Filtro e Projeção, pintura em textura e em cor de vértice por canto ou compartilhada, camadas de pintura com opacidade, oito modos de mistura, visibilidade, reordenação, renomeação e máscara com inversão e força, prévia ao vivo, bake de cor, normal tangente, oclusão por raios e luz das luzes da cena em 256, 512, 1024 ou 2048 pixels, projeto v8 com imagens, campos completos dos slots, forças, mapeamento, nós, links e camadas de pintura, leitura retrocompatível de v1 a v7, exportação GLB com múltiplos materiais, UVs, cores por canto, PNG embutido, emissivo, opacidade, oclusão, normal e MR, e testes de regressão no host.
+
+Correções na 1.7.0-dev (código 27): colapso e expansão do Outliner corrigidos (filhos de nó colapsado não aparecem mais no nível 0), hierarquia preservada ao deletar objeto pai (filhos mantêm o pai avô e o transform mundial, não mudam de tamanho), propriedades de material e textura carregam corretamente após importação GLB/GLTF, cores do viewport estáveis em qualquer ângulo de câmera (luzes padrão reduzidas, ambiente e tomemapping ajustados), suporte a extensões glTF: KHR_texture_transform, KHR_materials_unlit, KHR_materials_pbrSpecularGlossiness e KHR_lights_punctual.
 
 ### Fase 7: Viewport, câmera e renderização
 

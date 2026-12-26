@@ -323,7 +323,6 @@ void main() {
     color += rim * vec3(0.07) * (uViewMode == 2 ? 1.35 : 1.0);
   }
   color += vEmissive;
-  color = color / (color + vec3(0.5));
   color = pow(max(color, 0.0), vec3(1.0 / 2.2));
   fragColor = vec4(color, clamp(vColor.a * texAlpha, 0.0, 1.0));
 }
