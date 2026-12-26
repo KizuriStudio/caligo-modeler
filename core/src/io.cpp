@@ -2667,6 +2667,35 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
     if (!hasColor) out.cornerColor.clear();
     SyncMeshAttributes(out);
   }
+  // Keep glTF skin influences as temporary vertex groups. The group names are
+  // joint indices and are resolved against the skin when the node is imported.
+  const JValue* jointsNode = attrs->Get("JOINTS_0");
+  const JValue* weightsNode = attrs->Get("WEIGHTS_0");
+  AccessorView jointsView;
+  AccessorView weightsView;
+  const bool hasSkin = jointsNode && weightsNode &&
+                       ResolveAccessor(ctx, jointsNode->Int(-1), 4, &jointsView) &&
+                       ResolveAccessor(ctx, weightsNode->Int(-1), 4, &weightsView) &&
+                       jointsView.count == posView.count && weightsView.count == posView.count;
+  if (hasSkin) {
+    std::unordered_map<int, size_t> groupByJoint;
+    for (int joint = 0; joint < 4; ++joint) {
+      VertexGroup group;
+      group.weights.assign(out.positions.size(), 0.0f);
+      for (int vertex = 0; vertex < posView.count; ++vertex) {
+        const int jointIndex = static_cast<int>(ReadAccessorFloat(jointsView, vertex, joint));
+        auto found = groupByJoint.find(jointIndex);
+        if (found == groupByJoint.end()) {
+          group.name = "__gltf_joint_" + std::to_string(jointIndex);
+          groupByJoint.emplace(jointIndex, out.vertexGroups.size());
+          out.vertexGroups.push_back(std::move(group));
+          found = groupByJoint.find(jointIndex);
+        }
+        out.vertexGroups[found->second].weights[static_cast<size_t>(vertex)] +=
+            Clamp(ReadAccessorFloat(weightsView, vertex, joint), 0.0f, 1.0f);
+      }
+    }
+  }
   // Welding is only worth its temporary memory on small meshes; glTF meshes are already indexed.
   if (out.positions.size() <= 100000) {
     WeldVertices(out, 1.0e-5f);
@@ -2676,10 +2705,12 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
 }
 
 struct ImportNode {
+  int nodeIndex = -1;
   int parent = -1;
   std::string name;
   Mat4 local = Mat4Identity();
   int meshIndex = -1;
+  int skinIndex = -1;
 };
 
 void CollectGltfNode(const GltfContext& ctx, int nodeIndex, int parent, int depth,
@@ -2689,10 +2720,12 @@ void CollectGltfNode(const GltfContext& ctx, int nodeIndex, int parent, int dept
   if (!nodes || nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) return;
   const JValue& node = nodes->array[static_cast<size_t>(nodeIndex)];
   ImportNode entry;
+  entry.nodeIndex = nodeIndex;
   entry.parent = parent;
   entry.local = NodeLocalMatrix(node);
   if (const JValue* nm = node.Get("name")) entry.name = nm->Str();
   if (const JValue* meshNode = node.Get("mesh")) entry.meshIndex = meshNode->Int(-1);
+  if (const JValue* skinNode = node.Get("skin")) entry.skinIndex = skinNode->Int(-1);
   const int self = static_cast<int>(out.size());
   if (entry.name.empty()) entry.name = "N\u00f3 " + std::to_string(self + 1);
   out.push_back(std::move(entry));
@@ -2717,6 +2750,30 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
   bool anyUV = false;
   bool anyColor = false;
   size_t cornerCount = 0;
+  auto mergeVertexGroups = [&](const Mesh& part, int baseVertex) {
+    for (const VertexGroup& source : part.vertexGroups) {
+      int target = -1;
+      for (size_t i = 0; i < merged.vertexGroups.size(); ++i) {
+        if (merged.vertexGroups[i].name == source.name) {
+          target = static_cast<int>(i);
+          break;
+        }
+      }
+      if (target < 0) {
+        VertexGroup group;
+        group.name = source.name;
+        group.weights.assign(merged.positions.size(), 0.0f);
+        merged.vertexGroups.push_back(std::move(group));
+        target = static_cast<int>(merged.vertexGroups.size()) - 1;
+      }
+      auto& weights = merged.vertexGroups[static_cast<size_t>(target)].weights;
+      weights.resize(merged.positions.size(), 0.0f);
+      for (size_t i = 0; i < source.weights.size(); ++i) {
+        const size_t dst = static_cast<size_t>(baseVertex) + i;
+        if (dst < weights.size()) weights[dst] = source.weights[i];
+      }
+    }
+  };
   auto ensureCornerLayers = [&](size_t oldCorners, bool partHasUV, bool partHasColor, const Mesh& part) {
     if (partHasUV && !anyUV) {
       anyUV = true;
@@ -2768,6 +2825,7 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
     ensureCornerLayers(oldCorners, partHasUV, partHasColor, part);
     const int baseVertex = static_cast<int>(merged.positions.size());
     merged.positions.insert(merged.positions.end(), part.positions.begin(), part.positions.end());
+    mergeVertexGroups(part, baseVertex);
     for (Face face : part.faces) {
       for (int& v : face.v) v += baseVertex;
       merged.faces.push_back(std::move(face));
@@ -3039,6 +3097,150 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   }
   std::vector<Object*> added;
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
+
+  // Import skins as real Caligo armatures. The mesh importer kept JOINTS_0 and
+  // WEIGHTS_0 as temporary groups named by joint index; here those groups are
+  // renamed and ordered to match the armature bones used by the evaluator.
+  if (const JValue* skins = ctx.root.Get("skins"); skins && skins->kind == JValue::Kind::Array &&
+      nodes && nodes->kind == JValue::Kind::Array) {
+    auto nodeWorld = [&](int nodeIndex) {
+      Mat4 result = Mat4Identity();
+      std::vector<int> chain;
+      int current = nodeIndex;
+      while (current >= 0 && current < static_cast<int>(nodes->array.size()) && chain.size() < 128) {
+        chain.push_back(current);
+        int parent = -1;
+        for (int candidate = 0; candidate < static_cast<int>(nodes->array.size()); ++candidate) {
+          const JValue* children = nodes->array[static_cast<size_t>(candidate)].Get("children");
+          if (!children || children->kind != JValue::Kind::Array) continue;
+          for (const JValue& child : children->array) {
+            if (child.Int(-1) == current) { parent = candidate; break; }
+          }
+          if (parent >= 0) break;
+        }
+        current = parent;
+      }
+      for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        result = Mat4Multiply(result, NodeLocalMatrix(nodes->array[static_cast<size_t>(*it)]));
+      }
+      return result;
+    };
+    auto matrixPosition = [](const Mat4& m) { return Vec3{m.m[12], m.m[13], m.m[14]}; };
+    auto quatToEuler = [](const Quat& q) {
+      const Quat n = QuatNormalize(q);
+      const float sinr = 2.0f * (n.w * n.x + n.y * n.z);
+      const float cosr = 1.0f - 2.0f * (n.x * n.x + n.y * n.y);
+      const float sinp = 2.0f * (n.w * n.y - n.z * n.x);
+      const float siny = 2.0f * (n.w * n.z + n.x * n.y);
+      const float cosy = 1.0f - 2.0f * (n.y * n.y + n.z * n.z);
+      return Vec3{std::atan2(sinr, cosr) * 180.0f / kPi,
+                  std::asin(Clamp(sinp, -1.0f, 1.0f)) * 180.0f / kPi,
+                  std::atan2(siny, cosy) * 180.0f / kPi};
+    };
+    for (size_t si = 0; si < skins->array.size(); ++si) {
+      const JValue& skin = skins->array[si];
+      const JValue* joints = skin.Get("joints");
+      if (!joints || joints->kind != JValue::Kind::Array || joints->array.empty()) continue;
+      Object armature;
+      armature.name = UniqueObjectName(doc.state.objects, skin.Get("name") ? skin.Get("name")->Str() : "Armature");
+      armature.isArmature = true;
+      armature.armature.frameEnd = 1;
+      std::unordered_map<int, int> boneByNode;
+      for (size_t ji = 0; ji < joints->array.size(); ++ji) {
+        const int nodeIndex = joints->array[ji].Int(-1);
+        if (nodeIndex < 0 || nodeIndex >= static_cast<int>(nodes->array.size())) continue;
+        boneByNode[nodeIndex] = static_cast<int>(armature.armature.bones.size());
+        Bone bone;
+        const JValue& node = nodes->array[static_cast<size_t>(nodeIndex)];
+        bone.name = node.Get("name") ? node.Get("name")->Str() : "Bone " + std::to_string(ji + 1);
+        const Vec3 head = matrixPosition(nodeWorld(nodeIndex));
+        bone.head = head;
+        bone.tail = head + Vec3{0.0f, 0.1f, 0.0f};
+        armature.armature.bones.push_back(std::move(bone));
+      }
+      for (size_t ji = 0; ji < joints->array.size() && ji < armature.armature.bones.size(); ++ji) {
+        const int nodeIndex = joints->array[ji].Int(-1);
+        int parentNode = -1;
+        for (int candidate = 0; candidate < static_cast<int>(nodes->array.size()); ++candidate) {
+          const JValue* children = nodes->array[static_cast<size_t>(candidate)].Get("children");
+          if (!children || children->kind != JValue::Kind::Array) continue;
+          for (const JValue& child : children->array) if (child.Int(-1) == nodeIndex) parentNode = candidate;
+        }
+        auto parent = boneByNode.find(parentNode);
+        if (parent != boneByNode.end()) {
+          armature.armature.bones[ji].parent = parent->second;
+          armature.armature.bones[parent->second].tail = armature.armature.bones[ji].head;
+        }
+      }
+      armature.armature.animation.resize(armature.armature.bones.size());
+      const int armatureIndex = static_cast<int>(doc.state.objects.size());
+      doc.state.objects.push_back(std::move(armature));
+      for (size_t ni = 0; ni < importNodes.size(); ++ni) {
+        if (importNodes[ni].skinIndex != static_cast<int>(si)) continue;
+        Object& meshObject = doc.state.objects[static_cast<size_t>(nodeBase + ni)];
+        meshObject.armatureBinding = armatureIndex;
+        std::vector<VertexGroup> ordered( doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size());
+        for (size_t bi = 0; bi < ordered.size(); ++bi) ordered[bi].name = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[bi].name;
+        for (VertexGroup& group : meshObject.mesh.vertexGroups) {
+          const std::string prefix = "__gltf_joint_";
+          if (group.name.rfind(prefix, 0) != 0) continue;
+          const int joint = std::stoi(group.name.substr(prefix.size()));
+          if (joint >= 0 && joint < static_cast<int>(ordered.size())) ordered[static_cast<size_t>(joint)].weights = std::move(group.weights);
+        }
+        meshObject.mesh.vertexGroups = std::move(ordered);
+      }
+      if (const JValue* animations = ctx.root.Get("animations"); animations && animations->kind == JValue::Kind::Array) {
+        for (const JValue& animation : animations->array) {
+          const JValue* samplers = animation.Get("samplers");
+          const JValue* channels = animation.Get("channels");
+          if (!samplers || !channels || samplers->kind != JValue::Kind::Array || channels->kind != JValue::Kind::Array) continue;
+          for (const JValue& channel : channels->array) {
+            const JValue* target = channel.Get("target");
+            const JValue* samplerNode = channel.Get("sampler");
+            if (!target || !samplerNode) continue;
+            const int targetNode = target->Get("node") ? target->Get("node")->Int(-1) : -1;
+            auto boneIt = boneByNode.find(targetNode);
+            if (boneIt == boneByNode.end()) continue;
+            const int samplerIndex = samplerNode->Int(-1);
+            if (samplerIndex < 0 || samplerIndex >= static_cast<int>(samplers->array.size())) continue;
+            const JValue& sampler = samplers->array[static_cast<size_t>(samplerIndex)];
+            AccessorView input, output;
+            if (!ResolveAccessor(ctx, sampler.Get("input") ? sampler.Get("input")->Int(-1) : -1, 1, &input) ||
+                !ResolveAccessor(ctx, sampler.Get("output") ? sampler.Get("output")->Int(-1) : -1, 0, &output)) continue;
+            const std::string pathName = target->Get("path") ? target->Get("path")->Str() : "";
+            auto& armatureData = doc.state.objects[static_cast<size_t>(armatureIndex)].armature;
+            auto& keys = armatureData.animation[static_cast<size_t>(boneIt->second)];
+            for (int keyIndex = 0; keyIndex < input.count && keyIndex < output.count; ++keyIndex) {
+              const float time = ReadAccessorFloat(input, keyIndex, 0);
+              BoneKeyframe key;
+              key.frame = std::max(1, static_cast<int>(std::lround(time * 24.0f)) + 1);
+              const Bone& bone = armatureData.bones[static_cast<size_t>(boneIt->second)];
+              key.rotation = bone.rotation;
+              key.position = bone.head;
+              key.scale = bone.scale;
+              auto existing = std::find_if(keys.begin(), keys.end(), [&](const BoneKeyframe& candidate) {
+                return candidate.frame == key.frame;
+              });
+              if (existing != keys.end()) key = *existing;
+              if (pathName == "translation" && output.components >= 3) key.position = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
+              else if (pathName == "scale" && output.components >= 3) key.scale = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
+              else if (pathName == "rotation" && output.components >= 4) key.rotation = quatToEuler({ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2), ReadAccessorFloat(output, keyIndex, 3)});
+              else continue;
+              if (existing != keys.end()) *existing = key;
+              else keys.push_back(key);
+              armatureData.frameEnd = std::max(armatureData.frameEnd, key.frame);
+            }
+          }
+        }
+      }
+    }
+  }
+  // Armature insertion can reallocate the scene vector, so rebuild pointers
+  // before normalization instead of retaining invalid addresses.
+  added.clear();
+  for (size_t i = firstNew; i < doc.state.objects.size(); ++i) {
+    if (!doc.state.objects[i].isArmature) added.push_back(&doc.state.objects[i]);
+  }
   NormalizeImportedObjects(added, doc.state.objects);
 
   // KHR_lights_punctual: importar luzes definidas na extensão.
