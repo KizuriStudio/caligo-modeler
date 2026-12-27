@@ -2226,9 +2226,6 @@ private fun Viewport(vm: EditorViewModel, onMarquee: (MarqueeRect?) -> Unit) {
                     false
                 }
         )
-        LaunchedEffect(packet) {
-            glView?.requestRender()
-        }
     }
 }
 

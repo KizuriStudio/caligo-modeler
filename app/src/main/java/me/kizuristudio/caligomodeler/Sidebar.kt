@@ -1774,7 +1774,6 @@ private fun ObjectProperties(vm: EditorViewModel) {
             valueRange = 0.1f..10.0f,
             display = { formatDecimal(it, 1) },
             onValueChange = { textSize = it },
-            onLiveChange = { vm.setActiveText(active.textValue, it) },
             onCommit = { vm.setActiveText(active.textValue, textSize) }
         )
     }

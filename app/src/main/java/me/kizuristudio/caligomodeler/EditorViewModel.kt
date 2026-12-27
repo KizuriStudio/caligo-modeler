@@ -219,6 +219,10 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingPaintDirty = false
     private var pendingPaintX = 0f
     private var pendingPaintY = 0f
+    private var cameraFrameScheduled = false
+    private var pendingCameraWork = false
+    private var transformFrameScheduled = false
+    private var pendingTransformVisual = false
     private var memoryBudget = 0L
     private var savedRevision = 0
     private val autosaveHandler = Handler(Looper.getMainLooper())
@@ -488,6 +492,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         publish()
     }
 
+    private fun refreshOverlayOnly() {
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish(refreshMatrices = false)
+    }
+
     private fun refreshGeometryOnly() {
         rebuildGeometry()
         refreshSceneOnly()
@@ -607,17 +617,46 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun orbit(dx: Float, dy: Float) {
         NativeBridge.orbit(handle, dx, dy)
         viewLabel = "Livre"
-        rebuildView(refreshMatrices = false)
+        scheduleCameraPublish()
     }
 
     fun pan(dx: Float, dy: Float) {
         NativeBridge.pan(handle, dx, dy)
-        rebuildView(refreshMatrices = false)
+        scheduleCameraPublish()
     }
 
     fun zoom(factor: Float) {
         NativeBridge.zoom(handle, factor)
-        rebuildView(refreshMatrices = false)
+        scheduleCameraPublish()
+    }
+
+    private fun scheduleCameraPublish() {
+        pendingCameraWork = true
+        if (cameraFrameScheduled) return
+        cameraFrameScheduled = true
+        Choreographer.getInstance().postFrameCallback {
+            cameraFrameScheduled = false
+            if (!pendingCameraWork) return@postFrameCallback
+            pendingCameraWork = false
+            rebuildView(refreshMatrices = false)
+        }
+    }
+
+    private fun scheduleTransformPublish() {
+        pendingTransformVisual = true
+        if (transformFrameScheduled) return
+        transformFrameScheduled = true
+        Choreographer.getInstance().postFrameCallback {
+            transformFrameScheduled = false
+            if (!pendingTransformVisual) return@postFrameCallback
+            pendingTransformVisual = false
+            if (scene.mode == MODE_OBJECT && !sculptMode && !paintMode) {
+                rebuildView()
+            } else {
+                rebuildGeometry()
+                rebuildView()
+            }
+        }
     }
 
     fun setPreset(preset: Int) {
@@ -1097,7 +1136,6 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             knifeArmed = false
         }
         refresh()
-        publish()
         showMessage(if (on) "Pintura: arraste na malha e use o painel Pintura" else "Modo Pintura desligado")
     }
 
@@ -1644,7 +1682,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setCollectionVisible(index: Int, visible: Boolean) {
-        if (NativeBridge.setCollectionVisible(handle, index, visible)) refresh()
+        if (NativeBridge.setCollectionVisible(handle, index, visible)) refreshGeometryOnly()
     }
 
     fun setActiveObjectCollection(index: Int) {
@@ -1665,7 +1703,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleEdgeSeam() {
         if (NativeBridge.setSelectedEdgesMark(handle, 1, true)) {
-            refresh()
+            refreshOverlayOnly()
             showMessage("Costura aplicada às arestas selecionadas")
         } else {
             showMessage("Selecione arestas no modo Aresta")
@@ -1674,7 +1712,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleEdgeSharp() {
         if (NativeBridge.setSelectedEdgesMark(handle, 2, true)) {
-            refresh()
+            refreshOverlayOnly()
             showMessage("Aresta marcada como viva")
         } else {
             showMessage("Selecione arestas no modo Aresta")
@@ -1682,15 +1720,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun setEdgeCrease(crease: Float) {
-        if (NativeBridge.setSelectedEdgesCrease(handle, crease)) refresh()
+        if (NativeBridge.setSelectedEdgesCrease(handle, crease)) refreshOverlayOnly()
     }
 
     fun setEdgeBevelWeight(weight: Float) {
-        if (NativeBridge.setSelectedEdgesBevelWeight(handle, weight)) refresh()
+        if (NativeBridge.setSelectedEdgesBevelWeight(handle, weight)) refreshOverlayOnly()
     }
 
     fun clearEdgeMarks() {
-        if (NativeBridge.clearSelectedEdgeMarks(handle)) refresh()
+        if (NativeBridge.clearSelectedEdgeMarks(handle)) refreshOverlayOnly()
     }
 
     fun addVertexGroup() {
@@ -2019,12 +2057,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         NativeBridge.pick(handle, x, y, selectionOp, thresholdPx())
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish()
     }
 
     fun boxSelect(x0: Float, y0: Float, x1: Float, y1: Float) {
         NativeBridge.boxSelect(handle, x0, y0, x1, y1, selectionOp)
-        refresh()
+        refreshSceneOnly(updateUv = false)
+        rebuildOverlays()
+        publish()
     }
 
     // ---- Projection and gizmo hit test ------------------------------------
@@ -2577,10 +2619,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (scene.mode == MODE_OBJECT && !sculptMode && !paintMode) {
             // The model matrix moves the already-uploaded surface and overlays.
             // Rebuilding wires on every touch sample made transforms stall on large meshes.
-            rebuildView()
+            scheduleTransformPublish()
         } else {
-            rebuildGeometry()
-            rebuildView()
+            scheduleTransformPublish()
         }
     }
 
