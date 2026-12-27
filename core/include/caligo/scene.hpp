@@ -332,7 +332,9 @@ std::vector<Light> DefaultLights();
 // exports and other offline renders; the viewport uses the viewport levels.
 Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene = nullptr, int depth = 0,
                     bool render = false);
-Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame);
+Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame,
+                            const Mat4& meshWorld = Mat4Identity(),
+                            const Mat4& armatureWorld = Mat4Identity());
 Mesh SolidifyMesh(const Mesh& mesh, float thickness);
 Mesh TriangulateMesh(const Mesh& mesh);
 Mesh MirrorMesh(const Mesh& mesh, int axisMask, bool clip = false);

@@ -11,6 +11,26 @@
 namespace caligo {
 
 namespace {
+bool InvertAffine(const Mat4& m, Mat4* out) {
+  const Vec3 c0{m.m[0], m.m[1], m.m[2]};
+  const Vec3 c1{m.m[4], m.m[5], m.m[6]};
+  const Vec3 c2{m.m[8], m.m[9], m.m[10]};
+  const float det = Dot(c0, Cross(c1, c2));
+  if (std::fabs(det) < 1.0e-14f) return false;
+  const float invDet = 1.0f / det;
+  const Vec3 r0 = Cross(c1, c2) * invDet;
+  const Vec3 r1 = Cross(c2, c0) * invDet;
+  const Vec3 r2 = Cross(c0, c1) * invDet;
+  const Vec3 t{m.m[12], m.m[13], m.m[14]};
+  Mat4 r;
+  r.m[0] = r0.x; r.m[4] = r0.y; r.m[8] = r0.z; r.m[12] = -Dot(r0, t);
+  r.m[1] = r1.x; r.m[5] = r1.y; r.m[9] = r1.z; r.m[13] = -Dot(r1, t);
+  r.m[2] = r2.x; r.m[6] = r2.y; r.m[10] = r2.z; r.m[14] = -Dot(r2, t);
+  r.m[3] = r.m[7] = r.m[11] = 0.0f; r.m[15] = 1.0f;
+  if (out) *out = r;
+  return true;
+}
+
 Quat EulerQuaternion(const Vec3& euler) {
   const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x * kPi / 180.0f);
   const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y * kPi / 180.0f);
@@ -56,26 +76,41 @@ Mat4 PoseMatrix(const Armature& armature, size_t index, int frame, std::vector<M
   const Bone& bone = armature.bones[index];
   const BoneKeyframe pose = BonePoseAt(bone, armature, index, frame);
   const Mat4 local = Mat4FromTRS(pose.position, pose.rotationQuat, pose.scale);
-  cache[index] = bone.parent >= 0
-      ? Mat4Multiply(PoseMatrix(armature, static_cast<size_t>(bone.parent), frame, cache, ready), local)
-      : local;
+  if (bone.parent >= 0) {
+    cache[index] = Mat4Multiply(PoseMatrix(armature, static_cast<size_t>(bone.parent), frame, cache, ready), local);
+  } else if (bone.hasSkinMatrices) {
+    // glTF joint nodes may be below non-joint nodes. Keep those fixed ancestors
+    // while replacing only the animated joint's local transform.
+    Mat4 external = Mat4Identity();
+    Mat4 inverseLocal = Mat4Identity();
+    if (InvertAffine(bone.localBindMatrix, &inverseLocal)) {
+      external = Mat4Multiply(bone.bindMatrix, inverseLocal);
+    }
+    cache[index] = Mat4Multiply(external, local);
+  } else {
+    cache[index] = local;
+  }
   ready[index] = true;
   return cache[index];
 }
 }
 
-Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame) {
+Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame,
+                            const Mat4& meshWorld, const Mat4& armatureWorld) {
   Mesh out = mesh;
   if (!armature.isArmature || armature.armature.bones.empty() || mesh.vertexGroups.empty()) return out;
   std::vector<Vec3> result(mesh.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
   std::vector<float> totals(mesh.positions.size(), 0.0f);
   std::vector<Mat4> poseMatrices(armature.armature.bones.size());
   std::vector<bool> poseReady(armature.armature.bones.size(), false);
+  Mat4 inverseMeshWorld = Mat4Identity();
+  if (!InvertAffine(meshWorld, &inverseMeshWorld)) return out;
   for (size_t bi = 0; bi < armature.armature.bones.size() && bi < mesh.vertexGroups.size(); ++bi) {
     const Bone& bone = armature.armature.bones[bi];
     const Mat4 poseMatrix = PoseMatrix(armature.armature, bi, frame, poseMatrices, poseReady);
     if (bone.hasSkinMatrices) {
-      const Mat4 skin = Mat4Multiply(poseMatrix, bone.inverseBindMatrix);
+      const Mat4 skin = Mat4Multiply(
+          inverseMeshWorld, Mat4Multiply(armatureWorld, Mat4Multiply(poseMatrix, bone.inverseBindMatrix)));
       const auto& weights = mesh.vertexGroups[bi].weights;
       for (size_t vi = 0; vi < mesh.positions.size() && vi < weights.size(); ++vi) {
         const float w = Clamp(weights[vi], 0.0f, 1.0f);
@@ -1693,7 +1728,12 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
   Mesh mesh = object.mesh;
   if (scene && object.armatureBinding >= 0 && object.armatureBinding < static_cast<int>(scene->size())) {
     const Object& armature = (*scene)[static_cast<size_t>(object.armatureBinding)];
-    if (armature.isArmature && armature.armature.poseMode) mesh = DeformMeshWithArmature(mesh, armature, armature.armature.currentFrame);
+    if (armature.isArmature) {
+      const Mat4 meshWorld = ObjectWorldMatrix(object, *scene);
+      const Mat4 armatureWorld = ObjectWorldMatrix(armature, *scene);
+      mesh = DeformMeshWithArmature(mesh, armature, armature.armature.currentFrame,
+                                    meshWorld, armatureWorld);
+    }
   }
   auto toSelfLocal = [&](const Object& other, Mesh operand) {
     const auto safeScale = [](const Vec3& sc) {

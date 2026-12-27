@@ -1889,6 +1889,13 @@ bool Document::SetBoneTransform(int armatureIndex, int boneIndex, const Vec3& he
   bone.tail = tail;
   bone.rotation = rotationDeg;
   bone.scale = scale;
+  if (bone.hasSkinMatrices) {
+    const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, rotationDeg.x * kPi / 180.0f);
+    const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, rotationDeg.y * kPi / 180.0f);
+    const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, rotationDeg.z * kPi / 180.0f);
+    bone.localRotation = QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, qx)));
+    bone.localScale = scale;
+  }
   PushUndo(before, "Transformar osso");
   return true;
 }
@@ -2514,7 +2521,7 @@ const Mesh* Document::EvaluatedMesh(int index) const {
   if (!obj.HasEnabledModifiers() && obj.armatureBinding < 0) return &obj.mesh;
   if (obj.armatureBinding >= 0 && obj.armatureBinding < static_cast<int>(state.objects.size())) {
     const Object& armature = state.objects[static_cast<size_t>(obj.armatureBinding)];
-    if (armature.isArmature && armature.armature.poseMode) {
+    if (armature.isArmature) {
       if (evalCache.size() < state.objects.size()) evalCache.resize(state.objects.size());
       EvalCacheEntry& entry = evalCache[static_cast<size_t>(index)];
       entry.mesh = EvaluateObject(obj, &state.objects);
