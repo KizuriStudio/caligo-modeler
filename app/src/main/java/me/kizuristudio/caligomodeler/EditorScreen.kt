@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -2345,6 +2346,7 @@ private fun ToolOptions(
     Row(
         modifier = Modifier
             .height(26.dp)
+            .horizontalScroll(rememberScrollState())
             .clip(FlatShape)
             .background(Kz.Panel.copy(alpha = 0.92f))
             .border(1.dp, Kz.Border, FlatShape)
@@ -2382,6 +2384,26 @@ private fun ToolOptions(
             HeaderToggle("Remalhar", false, onClick = { vm.remeshSculpt() })
             HeaderToggle("Subdividir", false, onClick = { vm.subdivideSculpt() })
         } else {
+            if (vm.scene.mode == MODE_OBJECT) {
+                HeaderToggle("Adicionar cubo", false, onClick = { vm.addPrimitive(PRIMITIVE_BOX) })
+                HeaderToggle(
+                    "Duplicar",
+                    false,
+                    onClick = { vm.duplicateSelection() }
+                )
+            } else if (vm.scene.selected > 0) {
+                HeaderToggle(
+                    "Extrudar",
+                    false,
+                    onClick = { onOpenOp(ValueOp.EXTRUDE) }
+                )
+                if (vm.scene.mode == MODE_FACE) {
+                    HeaderToggle("Inserir", false, onClick = { onOpenOp(ValueOp.INSET) })
+                }
+                if (vm.scene.mode == MODE_FACE || vm.scene.mode == MODE_EDGE) {
+                    HeaderToggle("Bisel", false, onClick = { onOpenOp(ValueOp.BEVEL) })
+                }
+            }
             HeaderToggle("Cortar", vm.bisectArmed, onClick = { vm.toggleBisect() })
             if (vm.knifeArmed || vm.scene.knifeActive) {
                 if (vm.scene.knifeActive) {
