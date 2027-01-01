@@ -44,6 +44,7 @@ class ActionPanelTest {
         // Finish the real startup overlay using Compose's test clock, not a wall-clock sleep.
         compose.mainClock.advanceTimeBy(3_000)
         compose.waitForIdle()
+        compose.waitUntil(timeoutMillis = 20_000) { !vm.update.checking }
         compose.activity.runOnUiThread { vm.dismissSnackbar() }
     }
 
