@@ -1,4 +1,5 @@
 #include <cmath>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -453,12 +454,16 @@ void TestCurvesAndTextPhase8() {
   const Object& text = doc.state.objects[static_cast<size_t>(textIndex)];
   Check(text.textValue == "Caligo" && Near(text.textSize, 2.0f), "text properties update");
   Check(text.mesh.VertexCount() > 0 && text.mesh.FaceCount() > 0, "text geometry rebuilds");
+  const Aabb textBounds = MeshBounds(text.mesh);
+  Check(textBounds.valid && textBounds.max.z - textBounds.min.z > 0.02f,
+        "text geometry has nonzero 3d depth");
+  Check(IsClosedManifold(text.mesh), "text stroke solids are closed manifolds");
   Check(doc.SetObjectText(textIndex, "caligo 123", 2.0f), "lowercase 3d text remains editable");
   Check(doc.state.objects[static_cast<size_t>(textIndex)].mesh.VertexCount() > 0,
         "lowercase and numeric text generates geometry");
   doc.SelectObject(textIndex);
   doc.BuildSurface();
-  Check(doc.surfaceIndices.size() == surfaceWithCurve, "text does not create invalid surface triangles");
+  Check(doc.surfaceIndices.size() > surfaceWithCurve, "text creates solid surface triangles");
   doc.BuildLines();
   Check(doc.lineVertices.size() >= 2 * 7, "text is visible as viewport lines");
   Check(doc.SetObjectText(textIndex, "", 1.5f), "empty text remains editable");
@@ -501,7 +506,22 @@ void TestArmaturePhase9Foundation() {
   Check(doc.SetArmaturePoseMode(armatureIndex, true), "enter pose mode");
   Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.poseMode, "pose mode stored");
   doc.BuildLines();
-  Check(doc.lineVertices.size() >= 4 * 7, "armature bones are visible as shaped lines");
+  Check(doc.lineVertices.size() == 2 * 24 * 7, "armature bones draw connected outlines");
+  Check(doc.boneVertices.size() == 2 * 24 * 7, "armature bones have filled octahedral geometry");
+  const Bone& root = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[0];
+  const Vec3 rootAxis = root.tail - root.head;
+  const Vec3 rootDirection = Normalize(rootAxis);
+  Vec3 rootSide = Cross(rootDirection, {0.0f, 1.0f, 0.0f});
+  if (LengthSq(rootSide) < 1.0e-6f) rootSide = Cross(rootDirection, {1.0f, 0.0f, 0.0f});
+  rootSide = Normalize(rootSide) * (Length(rootAxis) * 0.09f);
+  const Vec3 shoulder = root.head + rootAxis * 0.28f + rootSide;
+  const Vec4 clip = Mat4MulVec4(Mat4Multiply(doc.ProjMatrix(), doc.ViewMatrix()),
+                                {shoulder.x, shoulder.y, shoulder.z, 1.0f});
+  const float pickX = (clip.x / clip.w * 0.5f + 0.5f) * doc.viewportWidth;
+  const float pickY = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * doc.viewportHeight;
+  int pickedBone = -1;
+  Check(doc.PickBone(pickX, pickY, 1.0f, &pickedBone) && pickedBone == 0,
+        "bone body hit-test matches rendered shoulder width");
   doc.FrameSelection();
   Check(doc.camera.distance > 0.0f, "armature can be framed");
   const std::string path = "/tmp/caligo_modeler_armature_roundtrip.caligo";
@@ -515,6 +535,9 @@ void TestArmaturePhase9Foundation() {
         "armature pose and hierarchy roundtrip");
   Check(loaded.SceneJson().find("\"isArmature\":true") != std::string::npos,
         "armature appears in scene json");
+  doc.SelectObject(0);
+  doc.BuildLines();
+  Check(doc.boneVertices.empty(), "non-armature active object clears bone geometry");
   std::remove(path.c_str());
 }
 
@@ -527,24 +550,49 @@ void TestArmatureWeightsAndAnimation() {
         "binding creates bone weight group");
   Check(doc.state.objects[static_cast<size_t>(meshIndex)].armatureBinding == armatureIndex,
         "binding is stored on mesh object");
+  const int secondMesh = doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+  doc.state.objects[static_cast<size_t>(secondMesh)].position = {3.0f, 0.0f, 0.0f};
+  Check(doc.BindObjectToArmature(secondMesh, armatureIndex), "bind second mesh independently");
+  const ArmatureBinding& firstBinding = doc.state.objects[static_cast<size_t>(meshIndex)].armatureBindingData;
+  const ArmatureBinding& secondBinding = doc.state.objects[static_cast<size_t>(secondMesh)].armatureBindingData;
+  Check(firstBinding.armatureIndex == armatureIndex && secondBinding.armatureIndex == armatureIndex &&
+            firstBinding.meshBindWorld.m[12] != secondBinding.meshBindWorld.m[12] &&
+            firstBinding.inverseBind[0].m[12] != secondBinding.inverseBind[0].m[12],
+        "two meshes bound to one rig retain independent bind matrices");
+  const int singularMesh = doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+  doc.state.objects[static_cast<size_t>(singularMesh)].scale.x = 0.0f;
+  Check(!doc.BindObjectToArmature(singularMesh, armatureIndex) &&
+            doc.state.objects[static_cast<size_t>(singularMesh)].armatureBinding < 0 &&
+            doc.state.objects[static_cast<size_t>(singularMesh)].mesh.vertexGroups.empty(),
+        "singular mesh bind fails without partial mutation");
+  MorphTarget smile;
+  smile.name = "Smile";
+  smile.positionDeltas.assign(doc.state.objects[static_cast<size_t>(meshIndex)].mesh.positions.size(), {0.0f, 0.25f, 0.0f});
+  smile.normalDeltas.assign(doc.state.objects[static_cast<size_t>(meshIndex)].mesh.positions.size(), {0.0f, 0.0f, 0.1f});
+  doc.state.objects[static_cast<size_t>(meshIndex)].mesh.morphTargets.push_back(smile);
+  doc.state.objects[static_cast<size_t>(meshIndex)].mesh.morphWeights = {0.35f};
   Check(doc.SetArmaturePoseMode(armatureIndex, true), "enable pose for deformation");
   const Vec3 before = EvaluateObject(doc.state.objects[static_cast<size_t>(meshIndex)], &doc.state.objects).positions[0];
   Check(doc.SetBoneTransform(armatureIndex, 0, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 45.0f}, {1.0f, 1.0f, 1.0f}),
         "pose bone transform");
   const Vec3 after = EvaluateObject(doc.state.objects[static_cast<size_t>(meshIndex)], &doc.state.objects).positions[0];
   Check(!Near(before.x, after.x) || !Near(before.y, after.y), "pose deforms bound mesh");
+  Check(doc.CreateArmatureAction(armatureIndex, "Action") == 0, "create action before keyframing");
   Check(doc.InsertBoneKeyframe(armatureIndex, 0, 1), "insert first bone keyframe");
   Check(doc.SetBoneTransform(armatureIndex, 0, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 90.0f}, {1.0f, 1.0f, 1.0f}),
         "change second pose");
   Check(doc.SetCurrentFrame(24) || doc.state.objects[static_cast<size_t>(armatureIndex)].armature.currentFrame == 24,
         "change animation frame");
   Check(doc.InsertBoneKeyframe(armatureIndex, 0, 24), "insert second bone keyframe");
-  Check(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.animation[0].size() == 2,
-        "animation stores two keyframes");
+  const AnimationAction& action = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.actions[0];
+  const auto rotationTrack = std::find_if(action.tracks.begin(), action.tracks.end(), [](const AnimationTrack& track) {
+    return track.path == AnimationPath::Rotation;
+  });
+  Check(rotationTrack != action.tracks.end() && rotationTrack->keys.size() == 2,
+        "action stores two rotation keyframes");
   Check(doc.EvaluatedMesh(meshIndex) != nullptr, "bound mesh has evaluated pose buffer");
-  const BoneKeyframe& first = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.animation[0][0];
-  const BoneKeyframe& second = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.animation[0][1];
-  Check(first.rotation.z < second.rotation.z, "keyframes preserve changing pose");
+  Check(rotationTrack != action.tracks.end() && rotationTrack->keys[0].quaternion.z < rotationTrack->keys[1].quaternion.z,
+        "keyframes preserve changing pose");
   Check(doc.SetCurrentFrame(12) || doc.state.objects[static_cast<size_t>(armatureIndex)].armature.currentFrame == 12,
         "seek between keyframes");
   const Vec3 mid = EvaluateObject(doc.state.objects[static_cast<size_t>(meshIndex)], &doc.state.objects).positions[0];
@@ -557,11 +605,57 @@ void TestArmatureWeightsAndAnimation() {
   const Object& loadedRig = loaded.state.objects[static_cast<size_t>(armatureIndex)];
   Check(loadedMesh.armatureBinding == armatureIndex && !loadedMesh.mesh.vertexGroups.empty(),
         "mesh binding and weights roundtrip");
-  Check(loadedRig.armature.animation.size() == 1 && loadedRig.armature.animation[0].size() == 2,
-        "animation keyframes roundtrip");
-  Check(loadedRig.armature.animation[0][0].hasQuaternion && loadedRig.armature.animation[0][1].hasQuaternion,
-        "animation quaternion roundtrip");
+  Check(loadedMesh.mesh.morphTargets.size() == 1 && loadedMesh.mesh.morphTargets[0].name == "Smile" &&
+        loadedMesh.mesh.morphTargets[0].positionDeltas.size() == loadedMesh.mesh.positions.size() &&
+        loadedMesh.mesh.morphTargets[0].normalDeltas.size() == loadedMesh.mesh.positions.size() &&
+        loadedMesh.mesh.morphWeights.size() == 1 &&
+        Near(loadedMesh.mesh.morphWeights[0], 0.35f), "morph targets and default weights roundtrip");
+  Check(loadedRig.armature.actions.size() == 1 && loadedRig.armature.actions[0].name == "Action",
+        "animation action roundtrip");
+  const auto loadedRotation = std::find_if(loadedRig.armature.actions[0].tracks.begin(), loadedRig.armature.actions[0].tracks.end(),
+      [](const AnimationTrack& track) { return track.path == AnimationPath::Rotation; });
+  Check(loadedRotation != loadedRig.armature.actions[0].tracks.end() && loadedRotation->keys.size() == 2,
+        "animation rotation keys roundtrip");
   std::remove(path.c_str());
+}
+
+void TestMorphActionEvaluation() {
+  Document doc;
+  const int armatureIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::Armature));
+  const int meshIndex = doc.AddPrimitive(static_cast<int>(PrimitiveType::Box));
+  Check(doc.BindObjectToArmature(meshIndex, armatureIndex), "bind mesh for morph action evaluation");
+  Object& mesh = doc.state.objects[static_cast<size_t>(meshIndex)];
+  MorphTarget target;
+  target.name = "Raise";
+  target.positionDeltas.assign(mesh.mesh.positions.size(), {0.0f, 2.0f, 0.0f});
+  mesh.mesh.morphTargets.push_back(std::move(target));
+  mesh.mesh.morphWeights = {0.0f};
+  Armature& armature = doc.state.objects[static_cast<size_t>(armatureIndex)].armature;
+  armature.frameEnd = 25;
+  armature.nodes.push_back(RigNode{"Mesh", -1, {}, {}, {1.0f, 1.0f, 1.0f}, -1, meshIndex});
+  Check(doc.CreateArmatureAction(armatureIndex, "Morph") == 0, "create morph action");
+  AnimationTrack weights{0, AnimationPath::Weights, AnimationInterpolation::Linear, {}};
+  AnimationKey start;
+  start.frame = 1;
+  start.weights = {0.0f};
+  AnimationKey end;
+  end.frame = 25;
+  end.weights = {1.0f};
+  weights.keys = {start, end};
+  armature.actions[0].tracks.push_back(weights);
+  Check(doc.CreateArmatureAction(armatureIndex, "Neutral") == 1, "create neutral action");
+
+  doc.state.objects[static_cast<size_t>(armatureIndex)].armature.currentFrame = 13;
+  Mesh posed = EvaluateObject(mesh, &doc.state.objects);
+  Check(Near(posed.positions[0].y, mesh.mesh.positions[0].y), "inactive morph channel restores base weight");
+  Check(doc.SetActiveArmatureAction(armatureIndex, 0), "select morph action");
+  doc.state.objects[static_cast<size_t>(armatureIndex)].armature.currentFrame = 13;
+  posed = EvaluateObject(mesh, &doc.state.objects);
+  Check(Near(posed.positions[0].y, mesh.mesh.positions[0].y + 1.0f), "morph action interpolates midpoint weight");
+  doc.state.objects[static_cast<size_t>(armatureIndex)].armature.actions[0].tracks[0].interpolation =
+      AnimationInterpolation::Step;
+  posed = EvaluateObject(mesh, &doc.state.objects);
+  Check(Near(posed.positions[0].y, mesh.mesh.positions[0].y), "step morph action holds previous weight");
 }
 
 void TestCameraAndFrames() {
@@ -970,6 +1064,11 @@ void TestGltfImport() {
     doc.SetObjectColor(0.8f, 0.25f, 0.1f);
     doc.SetObjectMaterial(0.3f, 0.7f);
     doc.state.objects[1].material.color = {0.2f, 0.5f, 0.9f};
+    MorphTarget blink;
+    blink.name = "Blink";
+    blink.positionDeltas.assign(doc.state.objects[0].mesh.positions.size(), {0.0f, 0.1f, 0.0f});
+    doc.state.objects[0].mesh.morphTargets.push_back(blink);
+    doc.state.objects[0].mesh.morphWeights = {0.4f};
     const std::string path = "/tmp/caligo_modeler_test_roundtrip.glb";
     Check(doc.ExportModel(path, 2), "export glb for import test");
     Document imported;
@@ -991,6 +1090,10 @@ void TestGltfImport() {
                 Near(imported.state.objects[baseCount + 1].material.metalness, 0.7f, 1.0e-2f),
             "glb import keeps roughness and metalness");
       Check(imported.state.objects[baseCount + 2].material.color.z > 0.85f, "glb import second object color");
+      Check(imported.state.objects[baseCount + 1].mesh.morphTargets.size() == 1 &&
+                imported.state.objects[baseCount + 1].mesh.morphTargets[0].name == "Blink" &&
+                Near(imported.state.objects[baseCount + 1].mesh.morphWeights[0], 0.4f),
+            "glb morph target and default weight roundtrip");
       const WorldBounds bounds = ComputeWorldBounds(imported, baseCount);
       const Vec3 size = bounds.mx - bounds.mn;
       const float maxDim = std::max(size.x, std::max(size.y, size.z));
@@ -1015,19 +1118,24 @@ void TestGltfImport() {
       bytes.insert(bytes.end(), b, b + 2);
     };
     pushU16(0); pushU16(1); pushU16(2);
+    bytes.push_back(0); bytes.push_back(0);
+    for (int i = 0; i < 9; ++i) pushFloat(i % 3 == 1 ? 0.5f : 0.0f);
     const std::string b64 = Base64Encode(bytes.data(), bytes.size());
     const std::string gltf =
         "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,1]}],"
         "\"nodes\":[{\"name\":\"A\",\"mesh\":0},{\"name\":\"B\",\"mesh\":0,\"translation\":[2,0,0]}],"
-        "\"meshes\":[{\"name\":\"Tri\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,"
+        "\"meshes\":[{\"name\":\"Tri\",\"weights\":[0.25],\"extras\":{\"targetNames\":[\"Raise\"]},"
+        "\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1,\"targets\":[{\"POSITION\":2}],"
         "\"material\":0}]}],"
         "\"materials\":[{\"name\":\"Vermelho\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.9,0.1,0.05,1],"
         "\"roughnessFactor\":0.4,\"metallicFactor\":0.2}}],"
         "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
-        "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+        "{\"bufferView\":1,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"},"
+        "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],"
         "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
-        "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6}],"
-        "\"buffers\":[{\"byteLength\":42,\"uri\":\"data:application/octet-stream;base64," +
+        "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":6},"
+        "{\"buffer\":0,\"byteOffset\":44,\"byteLength\":36}],"
+        "\"buffers\":[{\"byteLength\":80,\"uri\":\"data:application/octet-stream;base64," +
         b64 + "\"}]}";
     const std::string path = "/tmp/caligo_modeler_test_embedded.gltf";
     {
@@ -1048,6 +1156,11 @@ void TestGltfImport() {
       Check(imported.state.objects[baseCount + 1].mesh.FaceCount() == 1 &&
                 imported.state.objects[baseCount + 1].mesh.VertexCount() == 3,
             "gltf imported triangle");
+      Check(imported.state.objects[baseCount + 1].mesh.morphTargets.size() == 1 &&
+                imported.state.objects[baseCount + 1].mesh.morphTargets[0].name == "Raise" &&
+                imported.state.objects[baseCount + 1].mesh.morphTargets[0].positionDeltas.size() == 3 &&
+                Near(imported.state.objects[baseCount + 1].mesh.morphWeights[0], 0.25f),
+            "gltf morph target name, deltas and default weight imported");
       Check(imported.state.objects[baseCount + 1].material.color.x > 0.85f &&
                 imported.state.objects[baseCount + 1].material.color.y < 0.15f,
             "gltf import keeps base color linear");
@@ -1066,6 +1179,20 @@ void TestGltfImport() {
   {
     Document missing;
     Check(!missing.ImportModel("/tmp/caligo_modeler_missing.glb", 2), "missing glb fails cleanly");
+  }
+  for (const std::string& resource : {std::string("\"buffers\":[{\"byteLength\":1,\"uri\":\"../outside.bin\"}]"),
+                                      std::string("\"images\":[{\"uri\":\"/outside.png\"}]" )}) {
+    const std::string path = "/tmp/caligo_modeler_external_uri.gltf";
+    {
+      std::ofstream out(path, std::ios::binary);
+      out << "{\"asset\":{\"version\":\"2.0\"}," << resource << "}";
+    }
+    Document unchanged;
+    const size_t objectCount = unchanged.state.objects.size();
+    Check(!unchanged.ImportModel(path, 3), "external gltf resource uri rejected");
+    Check(unchanged.state.objects.size() == objectCount && unchanged.lastError.find("URI externa") != std::string::npos,
+          "external uri rejection preserves scene with actionable error");
+    std::remove(path.c_str());
   }
 }
 
@@ -2011,7 +2138,7 @@ void TestWriteString(std::ostream& out, const std::string& text) {
   out.write(text.data(), static_cast<std::streamsize>(len));
 }
 
-void WriteLegacyProject(const std::string& path, uint32_t version) {
+void WriteLegacyProject(const std::string& path, uint32_t version, bool legacyArmature = false) {
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   const char magic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
   out.write(magic, 8);
@@ -2021,6 +2148,59 @@ void WriteLegacyProject(const std::string& path, uint32_t version) {
   TestWritePod(out, objectCount);
   TestWriteString(out, "Tri");
   const float f = 0.0f;
+  if (version >= 9) {
+    TestWriteString(out, "");
+    TestWritePod(out, 1.0f);  // text size
+    if (version >= 10) TestWritePod(out, static_cast<int32_t>(-1));
+    TestWritePod(out, static_cast<uint8_t>(0));  // text
+    if (version >= 10) {
+      TestWritePod(out, static_cast<uint8_t>(legacyArmature ? 1 : 0));  // armature
+      TestWritePod(out, static_cast<uint8_t>(0));  // pose mode
+      TestWritePod(out, static_cast<int32_t>(1));  // current frame
+      TestWritePod(out, static_cast<int32_t>(1));  // frame start
+      TestWritePod(out, static_cast<int32_t>(120)); // frame end
+      TestWritePod(out, 24.0f);                    // FPS
+      const uint32_t boneCount = legacyArmature ? 1u : 0u;
+      TestWritePod(out, boneCount);
+      if (legacyArmature) {
+        TestWriteString(out, "LegacyRoot");
+        const float headTail[6] = {0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+        for (float value : headTail) TestWritePod(out, value);
+        const float rotationScale[6] = {10.0f, 20.0f, 30.0f, 1.0f, 1.0f, 1.0f};
+        for (float value : rotationScale) TestWritePod(out, value);
+        TestWritePod(out, static_cast<int32_t>(-1));
+        TestWritePod(out, static_cast<uint8_t>(0));
+        if (version >= 11) {
+          TestWritePod(out, static_cast<uint8_t>(1));  // skin matrices
+          for (int matrix = 0; matrix < 3; ++matrix) {
+            for (int i = 0; i < 16; ++i) TestWritePod(out, (i % 5) == 0 ? 1.0f : 0.0f);
+          }
+          TestWritePod(out, 0.0f); TestWritePod(out, 0.0f); TestWritePod(out, 0.0f);
+          TestWritePod(out, 0.0f); TestWritePod(out, 0.0f); TestWritePod(out, 0.0f); TestWritePod(out, 1.0f);
+          TestWritePod(out, 1.0f); TestWritePod(out, 1.0f); TestWritePod(out, 1.0f);
+        }
+      }
+      TestWritePod(out, static_cast<uint32_t>(legacyArmature ? 1 : 0)); // legacy animation track count
+      if (legacyArmature) {
+        TestWritePod(out, static_cast<uint32_t>(1)); // keys
+        TestWritePod(out, static_cast<int32_t>(7));
+        TestWritePod(out, 10.0f); TestWritePod(out, 20.0f); TestWritePod(out, 30.0f);
+        TestWritePod(out, 3.0f); TestWritePod(out, 4.0f); TestWritePod(out, 5.0f);
+        TestWritePod(out, 1.0f); TestWritePod(out, 1.0f); TestWritePod(out, 1.0f);
+        if (version >= 11) {
+          TestWritePod(out, static_cast<uint8_t>(1));
+          TestWritePod(out, 0.0f); TestWritePod(out, 0.0f); TestWritePod(out, 0.0f); TestWritePod(out, 1.0f);
+        }
+      }
+    }
+  }
+  if (version >= 9) {
+    TestWritePod(out, static_cast<uint8_t>(0)); // isCurve
+    TestWritePod(out, static_cast<uint8_t>(0)); // curveClosed
+    TestWritePod(out, static_cast<int32_t>(12));
+    TestWritePod(out, static_cast<int32_t>(6));
+    TestWritePod(out, static_cast<uint32_t>(0)); // curve points
+  }
   for (int i = 0; i < 3; ++i) TestWritePod(out, f);
   TestWritePod(out, f); TestWritePod(out, f); TestWritePod(out, f); TestWritePod(out, 1.0f);
   TestWritePod(out, 1.0f); TestWritePod(out, 1.0f); TestWritePod(out, 1.0f);
@@ -2702,8 +2882,8 @@ void TestPhase1Foundation() {
   }
 
   // Legacy v1, v2 and v3 files still load with safe defaults.
-  for (uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u}) {
-    const std::string path = "/tmp/caligo_modeler_legacy_v" + std::to_string(version) + ".caligo";
+  for (uint32_t version : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u}) {
+    const std::string path = "/tmp/opencode/caligo_modeler_legacy_v" + std::to_string(version) + ".caligo";
     WriteLegacyProject(path, version);
     Document legacy;
     legacy.viewportWidth = 800.0f;
@@ -2715,6 +2895,46 @@ void TestPhase1Foundation() {
     Check(legacy.state.objects[0].MaterialCount() == 1 && legacy.state.objects[0].parent == -1,
           "legacy defaults for new fields");
     Check(legacy.state.collections.size() == 1 && legacy.state.images.empty(), "legacy scene defaults");
+    const std::string migratedPath = path + ".v12";
+    Document migrated;
+    Check(legacy.SaveProject(migratedPath) && migrated.LoadProject(migratedPath), "legacy project saves and reopens as v12");
+    Check(migrated.state.objects.size() == 1 && migrated.state.objects[0].mesh.VertexCount() == 3 &&
+              migrated.state.objects[0].mesh.morphTargets.empty(), "v1-v11 migration keeps mesh and empty morph defaults");
+  }
+  for (uint32_t version : {10u, 11u}) {
+    const std::string path = "/tmp/opencode/caligo_modeler_legacy_rig_v" + std::to_string(version) + ".caligo";
+    WriteLegacyProject(path, version, true);
+    Document legacy;
+    const bool loaded = legacy.LoadProject(path);
+    Check(loaded, "legacy rig fixture loads");
+    if (!loaded || legacy.state.objects.empty()) continue;
+    const Object& armature = legacy.state.objects[0];
+    Check(armature.isArmature && armature.armature.bones.size() == 1 && armature.armature.actions.size() == 1,
+          "legacy rig migrates bones and animation to Action");
+    if (armature.armature.actions.size() == 1 && !armature.armature.actions[0].tracks.empty()) {
+      const AnimationTrack& translation = armature.armature.actions[0].tracks[0];
+      Check(translation.path == AnimationPath::Translation && translation.keys.size() == 1 &&
+                translation.keys[0].vector.x == 3.0f && translation.keys[0].vector.y == 4.0f &&
+                translation.keys[0].vector.z == 5.0f,
+            "legacy v10/v11 translation values preserved exactly");
+      Check(armature.armature.actions[0].frameStart == 1 && armature.armature.actions[0].frameEnd == 120 &&
+                armature.armature.actions[0].fps == 24.0f,
+            "legacy v10/v11 action metadata preserved");
+    }
+    if (version == 11) {
+      Check(armature.armature.bones[0].hasSkinMatrices && armature.armature.animation[0][0].hasQuaternion,
+            "legacy v11 skin matrices and valid quaternion preserved");
+    }
+    const std::string migratedPath = path + ".v12";
+    Document migrated;
+    Check(legacy.SaveProject(migratedPath) && migrated.LoadProject(migratedPath), "legacy rig saves and reopens as v12");
+    if (!migrated.state.objects.empty() && !migrated.state.objects[0].armature.actions.empty() &&
+        !migrated.state.objects[0].armature.actions[0].tracks.empty()) {
+      const AnimationTrack& translation = migrated.state.objects[0].armature.actions[0].tracks[0];
+      Check(translation.keys.size() == 1 && translation.keys[0].vector.x == 3.0f &&
+                translation.keys[0].vector.y == 4.0f && translation.keys[0].vector.z == 5.0f,
+            "v10/v11 translation survives v12 save/reopen exactly");
+    }
   }
 
   // Memory budget produces a readable error instead of a hard cap.
@@ -5020,6 +5240,154 @@ Check(shared.PaintEndStroke(true), "paint: shared vertex stroke commits");
   }
 }
 
+void TestGlbRiggedAnimationExport() {
+  Document doc;
+  Object meshObject;
+  meshObject.name = "SkinMesh";
+  meshObject.mesh.positions = {{-1.0f, 0.0f, -1.0f}, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, -1.0f}};
+  meshObject.mesh.faces = {Face{{0, 1, 2}}};
+  MorphTarget morph;
+  morph.name = "Lift";
+  morph.positionDeltas = {{0.0f, 0.0f, 0.0f}, {0.0f, 2.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+  morph.normalDeltas = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.25f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+  meshObject.mesh.morphTargets.push_back(morph);
+  meshObject.mesh.morphWeights = {0.0f};
+  meshObject.mesh.vertexGroups = {VertexGroup{"Root", {1.0f, 0.0f, 1.0f}}, VertexGroup{"Tip", {0.0f, 1.0f, 0.0f}}};
+  SyncMeshAttributes(meshObject.mesh);
+  doc.state.objects.clear();
+  doc.state.objects.push_back(std::move(meshObject));
+
+  Object armatureObject;
+  armatureObject.name = "Rig";
+  armatureObject.isArmature = true;
+  armatureObject.armature.bones = {Bone{}, Bone{}};
+  armatureObject.armature.bones[0].name = "Root";
+  armatureObject.armature.bones[0].nodeIndex = 0;
+  armatureObject.armature.bones[0].parent = -1;
+  armatureObject.armature.bones[0].tail = {0.0f, 1.0f, 0.0f};
+  armatureObject.armature.bones[1].name = "Tip";
+  armatureObject.armature.bones[1].nodeIndex = 1;
+  armatureObject.armature.bones[1].parent = -1;
+  armatureObject.armature.bones[1].head = {0.0f, 1.0f, 0.0f};
+  armatureObject.armature.bones[1].tail = {0.0f, 2.0f, 0.0f};
+  armatureObject.armature.nodes = {
+      RigNode{"Root", -1, {}, QuatIdentity(), {1.0f, 1.0f, 1.0f}, 0, -1},
+      RigNode{"Tip", -1, {}, QuatIdentity(), {1.0f, 1.0f, 1.0f}, 1, -1},
+      RigNode{"MorphMesh", -1, {}, QuatIdentity(), {1.0f, 1.0f, 1.0f}, -1, 0}};
+  doc.state.objects.push_back(std::move(armatureObject));
+  Object& boundMesh = doc.state.objects[0];
+  boundMesh.armatureBinding = 1;
+  boundMesh.armatureBindingData.armatureIndex = 1;
+  boundMesh.armatureBindingData.meshBindWorld = Mat4Identity();
+  boundMesh.armatureBindingData.skinJointOrder = {0, 1};
+  boundMesh.armatureBindingData.inverseBind = {Mat4Identity(), Mat4Identity()};
+
+  auto makeAction = [](const std::string& name, Quat endingRotation, bool withMorph) {
+    AnimationAction action;
+    action.name = name;
+    action.frameStart = 1;
+    action.frameEnd = 25;
+    action.fps = 24.0f;
+    AnimationTrack rotation{0, AnimationPath::Rotation, AnimationInterpolation::Linear, {}};
+    AnimationKey first;
+    first.frame = 1;
+    first.quaternion = QuatIdentity();
+    AnimationKey last;
+    last.frame = 25;
+    last.quaternion = endingRotation;
+    rotation.keys = {first, last};
+    action.tracks.push_back(std::move(rotation));
+    if (withMorph) {
+      AnimationTrack weights{2, AnimationPath::Weights, AnimationInterpolation::Linear, {}};
+      AnimationKey weightStart;
+      weightStart.frame = 1;
+      weightStart.weights = {0.0f};
+      AnimationKey weightEnd;
+      weightEnd.frame = 25;
+      weightEnd.weights = {1.0f};
+      weights.keys = {weightStart, weightEnd};
+      action.tracks.push_back(std::move(weights));
+    }
+    return action;
+  };
+  Armature& rig = doc.state.objects[1].armature;
+  rig.actions.push_back(makeAction("Walk", QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, 1.57079632679f), true));
+  rig.actions.push_back(makeAction("Idle", QuatIdentity(), false));
+  rig.activeAction = 0;
+
+  const std::string path = "/tmp/opencode/caligo_modeler_animation_roundtrip.glb";
+  Check(doc.ExportModel(path, static_cast<int>(ExportFormat::Glb)), "export skinned animation and morph fixture");
+  Document imported;
+  imported.viewportWidth = 800.0f;
+  imported.viewportHeight = 600.0f;
+  Check(imported.ImportModel(path, 2), "reimport skinned animation fixture");
+  const auto armature = std::find_if(imported.state.objects.begin(), imported.state.objects.end(),
+                                     [](const Object& object) { return object.isArmature; });
+  const auto importedMesh = std::find_if(imported.state.objects.begin(), imported.state.objects.end(),
+                                         [](const Object& object) { return !object.isArmature &&
+                                                                            object.armatureBindingData.armatureIndex >= 0; });
+  Check(armature != imported.state.objects.end(), "GLB roundtrip restores armature");
+  Check(importedMesh != imported.state.objects.end() && armature != imported.state.objects.end() &&
+            importedMesh->armatureBindingData.armatureIndex == static_cast<int>(armature - imported.state.objects.begin()) &&
+            importedMesh->armatureBindingData.skinJointOrder == std::vector<int>({0, 1}) &&
+            importedMesh->armatureBindingData.inverseBind.size() == 2,
+        "GLB import restores per-mesh joint order and inverse bind matrices");
+  Check(importedMesh != imported.state.objects.end() && importedMesh->mesh.morphTargets.size() == 1 &&
+            importedMesh->mesh.morphTargets[0].normalDeltas.size() == importedMesh->mesh.positions.size(),
+        "GLB roundtrip restores morph normal deltas");
+  {
+    std::ifstream input(path, std::ios::binary);
+    std::vector<char> bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    const std::string token = "\"path\":\"rotation\"";
+    const auto found = std::search(bytes.begin(), bytes.end(), token.begin(), token.end());
+    Check(found != bytes.end(), "GLB fixture exposes animation target path for negative test");
+    if (found != bytes.end()) {
+      std::copy_n("invalid_", 8, found + static_cast<std::ptrdiff_t>(token.find("rotation")));
+      const std::string badPath = path + ".bad";
+      std::ofstream output(badPath, std::ios::binary | std::ios::trunc);
+      output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+      output.close();
+      Document unchanged;
+      const size_t countBefore = unchanged.state.objects.size();
+      const int activeBefore = unchanged.state.active;
+      Check(!unchanged.ImportModel(badPath, 2) && unchanged.state.objects.size() == countBefore &&
+                unchanged.state.active == activeBefore && unchanged.lastError.find("não suportado") != std::string::npos,
+            "unsupported animation path rejects transactionally");
+      std::remove(badPath.c_str());
+    }
+  }
+  if (armature != imported.state.objects.end()) {
+    Check(armature->armature.bones.size() == 2 && armature->armature.actions.size() == 2,
+          "GLB roundtrip restores joints and all actions");
+    if (armature->armature.actions.size() == 2) {
+      Check(armature->armature.actions[0].name == "Walk" && armature->armature.actions[1].name == "Idle",
+            "GLB roundtrip action names and order");
+      Check(armature->armature.actions[0].frameStart == 1 && armature->armature.actions[0].frameEnd == 25 &&
+                Near(armature->armature.actions[0].fps, 24.0f), "GLB roundtrip action timing metadata");
+      Check(armature->armature.actions[0].tracks.size() == 2 &&
+                armature->armature.actions[0].tracks[0].keys.size() == 2 &&
+                armature->armature.actions[0].tracks[1].path == AnimationPath::Weights,
+            "GLB roundtrip TRS and morph tracks");
+    }
+  }
+  const std::string projectPath = "/tmp/opencode/caligo_modeler_animation_binding_v12.caligo";
+  Check(doc.SaveProject(projectPath), "save mesh-specific binding to caligo v12");
+  Document projectRoundtrip;
+  Check(projectRoundtrip.LoadProject(projectPath), "load mesh-specific binding from caligo v12");
+  if (!projectRoundtrip.state.objects.empty()) {
+    const ArmatureBinding& binding = projectRoundtrip.state.objects[0].armatureBindingData;
+    Check(binding.armatureIndex == 1 && binding.skinJointOrder == std::vector<int>({0, 1}) &&
+              binding.inverseBind.size() == 2 && Near(binding.inverseBind[0].m[0], 1.0f) &&
+              Near(binding.inverseBind[0].m[5], 1.0f) && Near(binding.inverseBind[0].m[10], 1.0f) &&
+              Near(binding.inverseBind[0].m[15], 1.0f),
+          "caligo v12 preserves mesh binding joint order and inverse binds");
+  }
+  std::remove(projectPath.c_str());
+  const char* output = std::getenv("CALIGO_TEST_GLTF_OUT");
+  if (output && *output) Check(doc.ExportModel(output, static_cast<int>(ExportFormat::Glb)), "write deterministic Blender fixture");
+  std::remove(path.c_str());
+}
+
 int main() {
   TestPrimitives();
   TestFaceOperations();
@@ -5033,6 +5401,8 @@ int main() {
   TestCurvesAndTextPhase8();
   TestArmaturePhase9Foundation();
   TestArmatureWeightsAndAnimation();
+  TestMorphActionEvaluation();
+  TestGlbRiggedAnimationExport();
   TestCameraAndFrames();
   TestAdvancedInteraction();
   TestModelingToolsAndStack();

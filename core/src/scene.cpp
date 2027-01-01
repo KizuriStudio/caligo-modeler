@@ -367,6 +367,11 @@ size_t Document::EstimateMemoryBytes(const DocumentState& st) {
     // keeps memory estimates cheap even on million triangle meshes.
     bytes += o.mesh.faces.size() * 24;
     bytes += o.mesh.mask.capacity() * sizeof(float);
+    bytes += o.mesh.morphWeights.capacity() * sizeof(float);
+    for (const MorphTarget& target : o.mesh.morphTargets) {
+      bytes += target.name.capacity() + target.positionDeltas.capacity() * sizeof(Vec3) +
+               target.normalDeltas.capacity() * sizeof(Vec3) + 32;
+    }
     bytes += o.mesh.cornerUV.capacity() * sizeof(Vec2);
     bytes += o.mesh.cornerColor.capacity() * sizeof(Vec4);
     bytes += o.mesh.cornerNormal.capacity() * sizeof(Vec3);
@@ -376,6 +381,18 @@ size_t Document::EstimateMemoryBytes(const DocumentState& st) {
     for (const UVLayer& layer : o.mesh.uvLayers) bytes += layer.uv.capacity() * sizeof(Vec2) + layer.name.capacity() + 32;
     bytes += o.modifiers.capacity() * sizeof(Modifier);
     bytes += o.extraMaterials.capacity() * sizeof(Material);
+    bytes += o.armatureBindingData.skinJointOrder.capacity() * sizeof(int) +
+             o.armatureBindingData.inverseBind.capacity() * sizeof(Mat4);
+    bytes += o.armature.nodes.capacity() * sizeof(RigNode);
+    for (const RigNode& node : o.armature.nodes) bytes += node.name.capacity() + 32;
+    bytes += o.armature.actions.capacity() * sizeof(AnimationAction);
+    for (const AnimationAction& action : o.armature.actions) {
+      bytes += action.name.capacity() + action.tracks.capacity() * sizeof(AnimationTrack);
+      for (const AnimationTrack& track : action.tracks) {
+        bytes += track.keys.capacity() * sizeof(AnimationKey);
+        for (const AnimationKey& key : track.keys) bytes += key.weights.capacity() * sizeof(float);
+      }
+    }
   }
   for (const ImageAsset& img : st.images) bytes += img.bytes.capacity() + img.name.capacity() + 48;
   bytes += st.collections.capacity() * sizeof(Collection);
@@ -932,7 +949,7 @@ bool Document::SelectBone(int boneIndex) {
 bool Document::PickBone(float screenX, float screenY, float thresholdPx, int* outBone) const {
   const Object* object = ActiveObject();
   if (!object || !object->isArmature || !outBone) return false;
-  float best = thresholdPx * thresholdPx;
+  float best = std::numeric_limits<float>::infinity();
   int hit = -1;
   for (int i = 0; i < static_cast<int>(object->armature.bones.size()); ++i) {
     const Bone& bone = object->armature.bones[static_cast<size_t>(i)];
@@ -946,7 +963,25 @@ bool Document::PickBone(float screenX, float screenY, float thresholdPx, int* ou
     const float px = hx + t * dx - screenX;
     const float py = hy + t * dy - screenY;
     const float distance = px * px + py * py;
-    if (distance <= best) { best = distance; hit = i; }
+    const Vec3 axis = bone.tail - bone.head;
+    const float length = Length(axis);
+    float radiusPx = 0.0f;
+    if (length > 1.0e-5f) {
+      const Vec3 direction = axis / length;
+      Vec3 side = Cross(direction, {0.0f, 1.0f, 0.0f});
+      if (LengthSq(side) < 1.0e-6f) side = Cross(direction, {1.0f, 0.0f, 0.0f});
+      side = Normalize(side) * (length * 0.09f);
+      const Vec3 other = Normalize(Cross(direction, side));
+      const Vec3 waist = bone.head + axis * 0.28f;
+      float cx = 0.0f, cy = 0.0f, sx = 0.0f, sy = 0.0f, ox = 0.0f, oy = 0.0f;
+      if (ProjectPoint(WorldPoint(*object, waist), &cx, &cy, nullptr) &&
+          ProjectPoint(WorldPoint(*object, waist + side), &sx, &sy, nullptr) &&
+          ProjectPoint(WorldPoint(*object, waist + other * (length * 0.09f)), &ox, &oy, nullptr)) {
+        radiusPx = std::max(std::hypot(sx - cx, sy - cy), std::hypot(ox - cx, oy - cy));
+      }
+    }
+    const float pickRadius = thresholdPx + radiusPx;
+    if (distance <= pickRadius * pickRadius && distance < best) { best = distance; hit = i; }
   }
   if (hit < 0) return false;
   *outBone = hit;
@@ -1872,6 +1907,13 @@ int Document::AddBone(int armatureIndex, int parentIndex, const std::string& nam
     bone.tail = parent.tail + Vec3{0.0f, 1.0f, 0.0f};
     bone.connected = true;
   }
+  bone.nodeIndex = static_cast<int>(armature.armature.nodes.size());
+  RigNode node;
+  node.name = bone.name;
+  node.parent = parentIndex >= 0 ? armature.armature.bones[static_cast<size_t>(parentIndex)].nodeIndex : -1;
+  node.jointIndex = static_cast<int>(armature.armature.bones.size());
+  node.translation = bone.head;
+  armature.armature.nodes.push_back(std::move(node));
   armature.armature.bones.push_back(std::move(bone));
   state.active = armatureIndex;
   PushUndo(before, "Adicionar osso");
@@ -1924,35 +1966,134 @@ bool Document::SetCurrentFrame(int frame) {
   return changed;
 }
 
+int Document::CreateArmatureAction(int armatureIndex, const std::string& name) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return -1;
+  Object& object = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!object.isArmature || object.armature.actions.size() >= 1024) return -1;
+  size_t first = 0, last = name.size();
+  while (first < last && static_cast<unsigned char>(name[first]) <= 0x20) ++first;
+  while (last > first && static_cast<unsigned char>(name[last - 1]) <= 0x20) --last;
+  const std::string clean = name.substr(first, last - first);
+  if (clean.empty()) return -1;
+  for (const AnimationAction& action : object.armature.actions) if (action.name == clean) return -1;
+  const DocumentState before = state;
+  AnimationAction action;
+  action.name = clean;
+  object.armature.actions.push_back(std::move(action));
+  object.armature.activeAction = static_cast<int>(object.armature.actions.size()) - 1;
+  object.armature.frameStart = 1;
+  object.armature.frameEnd = 120;
+  object.armature.fps = 24.0f;
+  object.armature.currentFrame = 1;
+  state.active = armatureIndex;
+  PushUndo(before, "Criar ação");
+  InvalidateEvaluation();
+  return object.armature.activeAction;
+}
+
+bool Document::SetActiveArmatureAction(int armatureIndex, int actionIndex) {
+  if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return false;
+  Object& object = state.objects[static_cast<size_t>(armatureIndex)];
+  if (!object.isArmature || actionIndex < 0 || actionIndex >= static_cast<int>(object.armature.actions.size())) return false;
+  if (object.armature.activeAction == actionIndex) return true;
+  const DocumentState before = state;
+  const AnimationAction& action = object.armature.actions[static_cast<size_t>(actionIndex)];
+  object.armature.activeAction = actionIndex;
+  object.armature.frameStart = action.frameStart;
+  object.armature.frameEnd = action.frameEnd;
+  object.armature.fps = action.fps;
+  object.armature.currentFrame = ClampInt(object.armature.currentFrame, action.frameStart, action.frameEnd);
+  state.active = armatureIndex;
+  PushUndo(before, "Selecionar ação");
+  InvalidateEvaluation();
+  return true;
+}
+
 bool Document::InsertBoneKeyframe(int armatureIndex, int boneIndex, int frame) {
   if (armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size())) return false;
   Object& armature = state.objects[static_cast<size_t>(armatureIndex)];
-  if (!armature.isArmature || boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) return false;
+  if (!armature.isArmature || armature.armature.activeAction < 0 ||
+      armature.armature.activeAction >= static_cast<int>(armature.armature.actions.size()) ||
+      boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) return false;
   const DocumentState before = state;
   const int at = ClampInt(frame, armature.armature.frameStart, armature.armature.frameEnd);
-  if (armature.armature.animation.size() < armature.armature.bones.size()) {
-    armature.armature.animation.resize(armature.armature.bones.size());
-  }
-  auto& keys = armature.armature.animation[static_cast<size_t>(boneIndex)];
   const Bone& bone = armature.armature.bones[static_cast<size_t>(boneIndex)];
-  BoneKeyframe key{at, bone.rotation, bone.head, bone.scale};
+  int nodeIndex = bone.nodeIndex;
+  if (nodeIndex < 0 || nodeIndex >= static_cast<int>(armature.armature.nodes.size())) {
+    nodeIndex = static_cast<int>(armature.armature.nodes.size());
+    RigNode node;
+    node.name = bone.name;
+    node.parent = bone.parent >= 0 ? armature.armature.bones[static_cast<size_t>(bone.parent)].nodeIndex : -1;
+    node.jointIndex = boneIndex;
+    node.translation = bone.head;
+    armature.armature.nodes.push_back(std::move(node));
+    armature.armature.bones[static_cast<size_t>(boneIndex)].nodeIndex = nodeIndex;
+  }
+
+  Vec3 translation = bone.head;
+  Quat rotation = QuatFromEulerDeg(bone.rotation.x, bone.rotation.y, bone.rotation.z);
+  Vec3 scale = bone.scale;
   if (bone.hasSkinMatrices) {
-    key.rotationQuat = bone.localRotation;
+    rotation = bone.localRotation;
+    scale = bone.localScale;
+    if (bone.parent >= 0 && bone.parent < static_cast<int>(armature.armature.bones.size())) {
+      const Bone& parent = armature.armature.bones[static_cast<size_t>(bone.parent)];
+      const Mat4 parentWorld = Mat4FromTRS(parent.head, parent.localRotation, parent.localScale);
+      Mat4 inverseParent;
+      if (!Mat4InvertAffine(parentWorld, &inverseParent)) return false;
+      const Vec4 local = Mat4MulVec4(inverseParent, {bone.head.x, bone.head.y, bone.head.z, 1.0f});
+      translation = {local.x, local.y, local.z};
+    }
   } else {
-    const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, bone.rotation.x * kPi / 180.0f);
-    const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, bone.rotation.y * kPi / 180.0f);
-    const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, bone.rotation.z * kPi / 180.0f);
-    key.rotationQuat = QuatNormalize(QuatMultiply(qz, QuatMultiply(qy, qx)));
+    const Vec3 axis = bone.tail - bone.head;
+    if (LengthSq(axis) < 1.0e-12f) return false;
+    const Vec3 direction = Normalize(axis);
+    const float dot = Clamp(direction.y, -1.0f, 1.0f);
+    Quat align;
+    if (dot < -0.999999f) align = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, kPi);
+    else {
+      const Vec3 cross = Cross({0.0f, 1.0f, 0.0f}, direction);
+      align = QuatNormalize({cross.x, cross.y, cross.z, 1.0f + dot});
+    }
+    rotation = QuatNormalize(QuatMultiply(align, rotation));
+    if (bone.parent >= 0 && bone.parent < static_cast<int>(armature.armature.bones.size())) {
+      const Bone& parent = armature.armature.bones[static_cast<size_t>(bone.parent)];
+      const Mat4 parentWorld = Mat4FromTRS(parent.head,
+          QuatMultiply(QuatFromEulerDeg(parent.rotation.x, parent.rotation.y, parent.rotation.z), QuatIdentity()), parent.scale);
+      Mat4 inverseParent;
+      if (!Mat4InvertAffine(parentWorld, &inverseParent)) return false;
+      const Vec4 local = Mat4MulVec4(inverseParent, {bone.head.x, bone.head.y, bone.head.z, 1.0f});
+      translation = {local.x, local.y, local.z};
+    }
   }
-  key.hasQuaternion = true;
-  bool replaced = false;
-  for (BoneKeyframe& existing : keys) {
-    if (existing.frame == at) { existing = key; replaced = true; break; }
-  }
-  if (!replaced) keys.push_back(key);
-  std::sort(keys.begin(), keys.end(), [](const BoneKeyframe& a, const BoneKeyframe& b) { return a.frame < b.frame; });
+  if (!std::isfinite(translation.x) || !std::isfinite(translation.y) || !std::isfinite(translation.z) ||
+      !std::isfinite(rotation.x) || !std::isfinite(rotation.y) || !std::isfinite(rotation.z) ||
+      !std::isfinite(rotation.w) || !std::isfinite(scale.x) || !std::isfinite(scale.y) || !std::isfinite(scale.z)) return false;
+  rotation = QuatNormalize(rotation);
+  AnimationAction& action = armature.armature.actions[static_cast<size_t>(armature.armature.activeAction)];
+  const auto upsert = [&](AnimationPath path, const Vec3& vector, const Quat& quaternion) {
+    auto track = std::find_if(action.tracks.begin(), action.tracks.end(), [&](const AnimationTrack& candidate) {
+      return candidate.nodeIndex == nodeIndex && candidate.path == path;
+    });
+    if (track == action.tracks.end()) {
+      action.tracks.push_back(AnimationTrack{nodeIndex, path, AnimationInterpolation::Linear, {}});
+      track = action.tracks.end() - 1;
+    }
+    auto key = std::find_if(track->keys.begin(), track->keys.end(), [&](const AnimationKey& candidate) { return candidate.frame == at; });
+    AnimationKey value;
+    value.frame = at;
+    value.vector = vector;
+    value.quaternion = quaternion;
+    if (key == track->keys.end()) track->keys.push_back(std::move(value));
+    else *key = std::move(value);
+    std::sort(track->keys.begin(), track->keys.end(), [](const AnimationKey& a, const AnimationKey& b) { return a.frame < b.frame; });
+  };
+  upsert(AnimationPath::Translation, translation, QuatIdentity());
+  upsert(AnimationPath::Rotation, {}, rotation);
+  upsert(AnimationPath::Scale, scale, QuatIdentity());
   armature.armature.currentFrame = at;
   PushUndo(before, "Inserir quadro-chave");
+  InvalidateEvaluation();
   return true;
 }
 
@@ -1965,6 +2106,12 @@ bool Document::SetArmatureFrameRange(int armatureIndex, int start, int end, floa
   armature.armature.frameEnd = end;
   armature.armature.fps = fps;
   armature.armature.currentFrame = ClampInt(armature.armature.currentFrame, start, end);
+  if (armature.armature.activeAction >= 0 && armature.armature.activeAction < static_cast<int>(armature.armature.actions.size())) {
+    AnimationAction& action = armature.armature.actions[static_cast<size_t>(armature.armature.activeAction)];
+    action.frameStart = start;
+    action.frameEnd = end;
+    action.fps = fps;
+  }
   PushUndo(before, "Configurar animação");
   return true;
 }
@@ -1972,17 +2119,98 @@ bool Document::SetArmatureFrameRange(int armatureIndex, int start, int end, floa
 bool Document::BindObjectToArmature(int objectIndex, int armatureIndex) {
   if (objectIndex < 0 || objectIndex >= static_cast<int>(state.objects.size()) ||
       armatureIndex < 0 || armatureIndex >= static_cast<int>(state.objects.size()) || objectIndex == armatureIndex) return false;
-  if (!state.objects[static_cast<size_t>(armatureIndex)].isArmature) return false;
-  const DocumentState before = state;
-  Object& object = state.objects[static_cast<size_t>(objectIndex)];
-  object.armatureBinding = armatureIndex;
-  const Armature& armature = state.objects[static_cast<size_t>(armatureIndex)].armature;
-  object.mesh.vertexGroups.clear();
+  const Object& armatureObject = state.objects[static_cast<size_t>(armatureIndex)];
+  const Object& object = state.objects[static_cast<size_t>(objectIndex)];
+  const Armature& armature = armatureObject.armature;
+  if (!armatureObject.isArmature || object.isArmature || armature.bones.empty()) return false;
+
+  const auto finiteVec = [](const Vec3& v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+  };
+  const auto finiteMatrix = [](const Mat4& m) {
+    for (float value : m.m) if (!std::isfinite(value)) return false;
+    return true;
+  };
+  const Mat4 meshBindWorld = ObjectWorldMatrix(object, state.objects);
+  const Mat4 armatureWorld = ObjectWorldMatrix(armatureObject, state.objects);
+  Mat4 inverseMeshWorld, inverseArmatureWorld;
+  if (!finiteMatrix(meshBindWorld) || !finiteMatrix(armatureWorld) ||
+      !Mat4InvertAffine(meshBindWorld, &inverseMeshWorld) ||
+      !Mat4InvertAffine(armatureWorld, &inverseArmatureWorld) ||
+      !finiteMatrix(inverseMeshWorld) || !finiteMatrix(inverseArmatureWorld)) return false;
+
+  ArmatureBinding binding;
+  binding.armatureIndex = armatureIndex;
+  binding.meshBindWorld = meshBindWorld;
+  binding.skinJointOrder.reserve(armature.bones.size());
+  binding.inverseBind.reserve(armature.bones.size());
+  std::vector<Mat4> worldBind(armature.bones.size());
+  std::vector<uint8_t> ready(armature.bones.size(), 0);
+  std::vector<size_t> chain;
+  for (size_t start = 0; start < armature.bones.size(); ++start) {
+    if (ready[start]) continue;
+    chain.clear();
+    size_t current = start;
+    while (!ready[current]) {
+      const Bone& bone = armature.bones[current];
+      if (bone.parent < -1 || bone.parent >= static_cast<int>(armature.bones.size()) ||
+          bone.parent == static_cast<int>(current) || !finiteVec(bone.head) || !finiteVec(bone.tail) ||
+          !finiteVec(bone.rotation) || !finiteVec(bone.scale) ||
+          LengthSq(bone.tail - bone.head) < 1.0e-12f ||
+          std::fabs(bone.scale.x) < 1.0e-12f || std::fabs(bone.scale.y) < 1.0e-12f ||
+          std::fabs(bone.scale.z) < 1.0e-12f) return false;
+      chain.push_back(current);
+      if (bone.parent < 0) break;
+      current = static_cast<size_t>(bone.parent);
+      if (std::find(chain.begin(), chain.end(), current) != chain.end()) return false;
+    }
+    while (!chain.empty()) {
+      const size_t index = chain.back();
+      chain.pop_back();
+      const Bone& bone = armature.bones[index];
+      const Vec3 direction = Normalize(bone.tail - bone.head);
+      const float dot = Clamp(direction.y, -1.0f, 1.0f);
+      Quat qAlign;
+      if (dot < -0.999999f) qAlign = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, kPi);
+      else {
+        const Vec3 cross = Cross({0.0f, 1.0f, 0.0f}, direction);
+        qAlign = QuatNormalize({cross.x, cross.y, cross.z, 1.0f + dot});
+      }
+      const Quat qx = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, bone.rotation.x * kPi / 180.0f);
+      const Quat qy = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, bone.rotation.y * kPi / 180.0f);
+      const Quat qz = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, bone.rotation.z * kPi / 180.0f);
+      const Quat rotation = QuatNormalize(QuatMultiply(qAlign, QuatMultiply(qz, QuatMultiply(qy, qx))));
+      const Mat4 desiredWorld = Mat4FromTRS(bone.head, rotation, bone.scale);
+      Mat4 localBind = desiredWorld;
+      if (bone.parent >= 0) {
+        Mat4 inverseParent;
+        if (!Mat4InvertAffine(worldBind[static_cast<size_t>(bone.parent)], &inverseParent)) return false;
+        localBind = Mat4Multiply(inverseParent, desiredWorld);
+      }
+      worldBind[index] = bone.parent >= 0
+                             ? Mat4Multiply(worldBind[static_cast<size_t>(bone.parent)], localBind)
+                             : localBind;
+      if (!finiteMatrix(worldBind[index])) return false;
+      ready[index] = 1;
+    }
+  }
+  for (size_t bi = 0; bi < armature.bones.size(); ++bi) {
+    const Mat4 jointWorldBind = Mat4Multiply(armatureWorld, worldBind[bi]);
+    Mat4 inverseJointWorldBind;
+    if (!finiteMatrix(jointWorldBind) || !Mat4InvertAffine(jointWorldBind, &inverseJointWorldBind)) return false;
+    const Mat4 inverseBind = Mat4Multiply(inverseJointWorldBind, meshBindWorld);
+    if (!finiteMatrix(inverseBind)) return false;
+    binding.skinJointOrder.push_back(static_cast<int>(bi));
+    binding.inverseBind.push_back(inverseBind);
+  }
+
+  std::vector<VertexGroup> groups;
+  groups.reserve(armature.bones.size());
   for (const Bone& bone : armature.bones) {
     VertexGroup group;
     group.name = bone.name;
     group.weights.assign(object.mesh.positions.size(), 0.0f);
-    object.mesh.vertexGroups.push_back(std::move(group));
+    groups.push_back(std::move(group));
   }
   for (size_t vi = 0; vi < object.mesh.positions.size(); ++vi) {
     int best = -1;
@@ -1993,9 +2221,16 @@ bool Document::BindObjectToArmature(int objectIndex, int armatureIndex) {
       const float distance = LengthSq(delta);
       if (distance < bestDistance) { bestDistance = distance; best = static_cast<int>(bi); }
     }
-    if (best >= 0) object.mesh.vertexGroups[static_cast<size_t>(best)].weights[vi] = 1.0f;
+    if (best >= 0) groups[static_cast<size_t>(best)].weights[vi] = 1.0f;
   }
+
+  const DocumentState before = state;
+  Object& boundObject = state.objects[static_cast<size_t>(objectIndex)];
+  boundObject.armatureBinding = armatureIndex;
+  boundObject.armatureBindingData = std::move(binding);
+  boundObject.mesh.vertexGroups = std::move(groups);
   PushUndo(before, "Vincular armadura");
+  InvalidateEvaluation();
   return true;
 }
 
@@ -2563,7 +2798,8 @@ bool Document::CheckMemoryBudget(size_t extraBytes, const char* what) {
   if (memoryBudget == 0) return true;
   const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
                         surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
-                        pointVertices.capacity() * sizeof(float);
+                        pointVertices.capacity() * sizeof(float) + overlayVertices.capacity() * sizeof(float) +
+                        boneVertices.capacity() * sizeof(float);
   if (extraBytes > SIZE_MAX - current || current + extraBytes > memoryBudget) {
     const unsigned long long mbBudget = static_cast<unsigned long long>(memoryBudget / (1024ull * 1024ull));
     lastError = std::string("Memória insuficiente para ") + (what ? what : "a operação") + " (or\u00e7amento de " +
@@ -5663,7 +5899,7 @@ void Document::BuildSurface() {
   size_t totalTris = 0;
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     if (!ObjectIsVisible(oi)) continue;
-    if (state.objects[static_cast<size_t>(oi)].isCurve || state.objects[static_cast<size_t>(oi)].isText) continue;
+    if (state.objects[static_cast<size_t>(oi)].isCurve) continue;
     const Mesh* eval = EvaluatedMesh(oi);
     if (!eval) continue;
     for (const Face& face : eval->faces) {
@@ -5675,7 +5911,7 @@ void Document::BuildSurface() {
   for (int oi = 0; oi < static_cast<int>(state.objects.size()); ++oi) {
     const Object& object = state.objects[static_cast<size_t>(oi)];
     if (!ObjectIsVisible(oi)) continue;
-    if (object.isCurve || object.isText) continue;
+    if (object.isCurve) continue;
     const Mesh* evalPtr = EvaluatedMesh(oi);
     if (!evalPtr) continue;
     const Mesh& eval = *evalPtr;
@@ -5932,6 +6168,7 @@ void Document::BuildSurface() {
 
 void Document::BuildLines() {
   lineVertices.clear();
+  boneVertices.clear();
   if (sculptMode) return;
   const Object* obj = ActiveObject();
   if (!obj || !ObjectIsVisible(state.active)) return;
@@ -5946,11 +6183,16 @@ void Document::BuildLines() {
     lineVertices.push_back(color[2]);
     lineVertices.push_back(color[3]);
   };
+  const auto pushLine = [&](const Vec3& from, const Vec3& to, const float color[4]) {
+    pushWorld(WorldPoint(*obj, from), color);
+    pushWorld(WorldPoint(*obj, to), color);
+  };
   auto budgetAllows = [&](size_t extraFloats) -> bool {
     if (memoryBudget == 0) return true;
     const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
                            surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
-                           pointVertices.capacity() * sizeof(float);
+                           pointVertices.capacity() * sizeof(float) + overlayVertices.capacity() * sizeof(float) +
+                           boneVertices.capacity() * sizeof(float);
     const size_t extra = extraFloats * sizeof(float);
     return extra <= memoryBudget && current <= memoryBudget - extra;
   };
@@ -5971,8 +6213,20 @@ void Document::BuildLines() {
     return;
   }
   if (obj->isArmature) {
-    const float boneColor[4] = {0.20f, 0.58f, 1.0f, 1.0f};
+    // Blender-like armature contrast: neutral bones, warm selected bone.
+    const float boneColor[4] = {0.82f, 0.84f, 0.88f, 1.0f};
     const float selectedColor[4] = {1.0f, 0.45f, 0.12f, 1.0f};
+    const Vec3 boneLightDirection = Normalize(Vec3{0.35f, 0.65f, 0.68f});
+    const auto pushBone = [&](const Vec3& p, const float color[4]) {
+      const Vec3 wp = WorldPoint(*obj, p);
+      boneVertices.insert(boneVertices.end(), {wp.x, wp.y, wp.z, color[0], color[1], color[2], color[3]});
+    };
+    const auto pushBoneTriangle = [&](const Vec3& a, const Vec3& b, const Vec3& c, const float color[4]) {
+      const Vec3 normal = Normalize(Cross(b - a, c - a));
+      const float shade = 0.62f + 0.38f * std::fabs(Dot(normal, boneLightDirection));
+      const float shaded[4] = {color[0] * shade, color[1] * shade, color[2] * shade, color[3]};
+      pushBone(a, shaded); pushBone(b, shaded); pushBone(c, shaded);
+    };
     for (size_t boneIndex = 0; boneIndex < obj->armature.bones.size(); ++boneIndex) {
       const Bone& bone = obj->armature.bones[boneIndex];
       const Vec3 axis = bone.tail - bone.head;
@@ -5982,39 +6236,22 @@ void Document::BuildLines() {
       Vec3 side = Cross(direction, {0.0f, 1.0f, 0.0f});
       if (LengthSq(side) < 1.0e-6f) side = Cross(direction, {1.0f, 0.0f, 0.0f});
       side = Normalize(side) * (length * 0.09f);
-      const Vec3 front = bone.head + axis * 0.22f;
-      const Vec3 back = bone.tail - axis * 0.18f;
-      const Vec3 a = front + side;
-      const Vec3 b = front - side;
-      const Vec3 c = back + side * 0.65f;
-      const Vec3 d = back - side * 0.65f;
+      const Vec3 other = Normalize(Cross(direction, side));
+      const Vec3 waist = bone.head + axis * 0.28f;
+      const Vec3 ring[4] = {waist + side, waist + other * (length * 0.09f),
+                            waist - side, waist - other * (length * 0.09f)};
       const float* color = static_cast<int>(boneIndex) == state.selectedBone ? selectedColor : boneColor;
-      if (!budgetAllows(8 * 14)) return;
-      const auto line = [&](const Vec3& from, const Vec3& to) {
-        pushWorld(WorldPoint(*obj, from), color);
-        pushWorld(WorldPoint(*obj, to), color);
-      };
-      line(bone.head, a); line(bone.head, b); line(a, c); line(b, d);
-      line(c, bone.tail); line(d, bone.tail); line(a, b); line(c, d);
-    }
-    return;
-  }
-  if (obj->isText) {
-    const Mesh* evalPtr = EvaluatedMesh(state.active);
-    if (!evalPtr) return;
-    const float textColor[4] = {1.0f, 0.45f, 0.12f, 1.0f};
-    size_t lineCount = 0;
-    for (const Face& face : evalPtr->faces) {
-      if (face.v.size() >= 2) ++lineCount;
-    }
-    if (!budgetAllows(lineCount * 14)) return;
-    for (const Face& face : evalPtr->faces) {
-      if (face.v.size() < 2) continue;
-      const int a = face.v[0];
-      const int b = face.v[1];
-      if (a < 0 || b < 0 || a >= evalPtr->VertexCount() || b >= evalPtr->VertexCount()) continue;
-      pushWorld(WorldPoint(*obj, evalPtr->positions[static_cast<size_t>(a)]), textColor);
-      pushWorld(WorldPoint(*obj, evalPtr->positions[static_cast<size_t>(b)]), textColor);
+      if (!budgetAllows(336)) return;
+      // Octahedral bone: four-sided shoulder ring, pointed head and tail.
+      // This is a closed 3D shape rather than a flat wireframe wedge.
+      for (int i = 0; i < 4; ++i) {
+        const int next = (i + 1) % 4;
+        pushBoneTriangle(bone.head, ring[i], ring[next], color);
+        pushBoneTriangle(ring[i], bone.tail, ring[next], color);
+        pushLine(bone.head, ring[i], color);
+        pushLine(ring[i], ring[next], color);
+        pushLine(ring[i], bone.tail, color);
+      }
     }
     return;
   }
@@ -6163,7 +6400,8 @@ void Document::BuildPoints() {
   if (memoryBudget > 0) {
     const size_t current = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
                            surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
-                           pointVertices.capacity() * sizeof(float);
+                           pointVertices.capacity() * sizeof(float) + overlayVertices.capacity() * sizeof(float) +
+                           boneVertices.capacity() * sizeof(float);
     const size_t extra = static_cast<size_t>(count) * 8 * sizeof(float);
     full = extra <= memoryBudget && current <= memoryBudget - extra;
   }
@@ -6464,6 +6702,8 @@ std::string Document::SceneJson() const {
     out << "\"frameStart\":" << o.armature.frameStart << ",";
     out << "\"frameEnd\":" << o.armature.frameEnd << ",";
     out << "\"fps\":" << FormatFloat(o.armature.fps) << ",";
+    out << "\"activeAction\":" << o.armature.activeAction << ",";
+    out << "\"actionCount\":" << o.armature.actions.size() << ",";
     out << "\"bones\":[";
     for (size_t bi = 0; bi < o.armature.bones.size(); ++bi) {
       if (bi > 0) out << ",";
@@ -6491,7 +6731,30 @@ std::string Document::SceneJson() const {
       }
       out << "]";
     }
-    out << "],";
+    out << "],\"actions\":[";
+    for (size_t ai = 0; ai < o.armature.actions.size(); ++ai) {
+      if (ai > 0) out << ",";
+      const AnimationAction& action = o.armature.actions[ai];
+      out << "{\"name\":\"" << JsonEscape(action.name) << "\",\"frameStart\":" << action.frameStart
+          << ",\"frameEnd\":" << action.frameEnd << ",\"fps\":" << FormatFloat(action.fps) << ",\"tracks\":[";
+      for (size_t ti = 0; ti < action.tracks.size(); ++ti) {
+        if (ti > 0) out << ",";
+        const AnimationTrack& track = action.tracks[ti];
+        const char* path = track.path == AnimationPath::Translation ? "translation" :
+                           track.path == AnimationPath::Rotation ? "rotation" :
+                           track.path == AnimationPath::Scale ? "scale" : "weights";
+        out << "{\"node\":" << track.nodeIndex << ",\"path\":\"" << path << "\",\"keys\":" << track.keys.size() << "}";
+      }
+      out << "]}";
+    }
+    out << "],\"nodes\":[";
+    for (size_t ni = 0; ni < o.armature.nodes.size(); ++ni) {
+      if (ni > 0) out << ",";
+      const RigNode& node = o.armature.nodes[ni];
+      out << "{\"name\":\"" << JsonEscape(node.name) << "\",\"parent\":" << node.parent
+          << ",\"joint\":" << node.jointIndex << ",\"object\":" << node.objectIndex << "}";
+    }
+    out << "],\"morphTargetCount\":" << o.mesh.morphTargets.size() << ",";
     out << "\"materials\":[";
     for (int mi = 0; mi < o.MaterialCount(); ++mi) {
       const Material& mat = o.MaterialSlot(mi);
@@ -6666,7 +6929,8 @@ std::string Document::SceneJson() const {
   }
   const size_t mem = EstimateStateBytes() + surfaceVertices.capacity() * sizeof(float) +
                      surfaceIndices.capacity() * sizeof(uint32_t) + lineVertices.capacity() * sizeof(float) +
-                     pointVertices.capacity() * sizeof(float);
+                     pointVertices.capacity() * sizeof(float) + overlayVertices.capacity() * sizeof(float) +
+                     boneVertices.capacity() * sizeof(float);
   out << "\"verts\":" << verts << ",\"edges\":" << edges << ",\"faces\":" << faces << ",\"tris\":" << tris
       << ",\"mem\":" << static_cast<unsigned long long>(mem);
   out << "}}";

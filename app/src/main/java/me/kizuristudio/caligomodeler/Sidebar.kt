@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -40,9 +41,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -1695,6 +1709,133 @@ private fun ObjectProperties(vm: EditorViewModel) {
                 height = 24
             )
         }
+        var actionMenu by remember { mutableStateOf(false) }
+        var creatingAction by remember(vm.scene.active, active.name) { mutableStateOf(false) }
+        var actionName by remember(vm.scene.active, active.name) { mutableStateOf("") }
+        var actionError by remember(vm.scene.active, active.name) { mutableStateOf("") }
+        val actionNameFocus = remember { FocusRequester() }
+        val submitAction = {
+            val name = actionName.trim { it.code <= 0x20 }
+            actionError = when {
+                name.isEmpty() -> "O nome não pode ficar vazio."
+                active.actions.any { it.name == name } -> "Já existe uma ação com esse nome nesta armadura."
+                else -> if (vm.createArmatureAction(name) >= 0) {
+                    creatingAction = false
+                    actionName = ""
+                    ""
+                } else "Não foi possível criar a ação."
+            }
+            if (actionError.isNotEmpty()) actionNameFocus.requestFocus()
+        }
+        LaunchedEffect(creatingAction) {
+            if (creatingAction) actionNameFocus.requestFocus()
+        }
+        Spacer(Modifier.height(8.dp))
+        FieldLabel("Ações")
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(modifier = Modifier.weight(1f)) {
+                val selectedAction = active.actions.getOrNull(active.activeAction)
+                FlatButton(
+                    text = selectedAction?.let { "${it.name} · ${it.frameStart}–${it.frameEnd} · ${it.fps} FPS" }
+                        ?: "Selecionar ação",
+                    onClick = { actionMenu = true },
+                    modifier = Modifier.fillMaxWidth().semantics {
+                        role = Role.Button
+                        contentDescription = selectedAction?.let { "Ação ativa ${it.name}, quadros ${it.frameStart} a ${it.frameEnd}, ${it.fps} quadros por segundo" }
+                            ?: "Selecionar ação"
+                        stateDescription = selectedAction?.name ?: "Nenhuma ação ativa"
+                    },
+                    enabled = active.actions.isNotEmpty(),
+                    height = 26
+                )
+                DropdownMenu(
+                    expanded = actionMenu,
+                    onDismissRequest = { actionMenu = false },
+                    modifier = Modifier.background(Kz.Panel)
+                ) {
+                    active.actions.forEachIndexed { index, action ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(action.name, color = Kz.Paper)
+                                    Text(
+                                        "${action.frameStart}–${action.frameEnd} · ${action.fps} FPS · ${action.tracks.size} canais · ${action.keyCount} chaves",
+                                        color = Kz.Muted,
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            },
+                            onClick = {
+                                actionMenu = false
+                                vm.selectArmatureAction(index)
+                            }
+                        )
+                    }
+                }
+            }
+            FlatButton(
+                text = if (creatingAction) "Cancelar" else "Criar ação",
+                onClick = {
+                    creatingAction = !creatingAction
+                    actionError = ""
+                },
+                enabled = active.actions.size < 120 || creatingAction,
+                height = 26,
+                modifier = Modifier.semantics { role = Role.Button }
+            )
+        }
+        if (active.actions.isEmpty()) {
+            Text("Sem ações. Crie uma para começar.", color = Kz.Muted, style = MaterialTheme.typography.labelSmall)
+        } else if (active.actions.getOrNull(active.activeAction)?.keyCount == 0) {
+            Text("Ação vazia", color = Kz.PaperDim, style = MaterialTheme.typography.labelSmall)
+        }
+        if (active.actions.size >= 120) {
+            Text("Limite de 120 ações atingido.", color = Kz.Muted, style = MaterialTheme.typography.labelSmall)
+        }
+        if (creatingAction) {
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                var nameFocused by remember { mutableStateOf(false) }
+                KzTextField(
+                    value = actionName,
+                    onValueChange = { actionName = it; actionError = "" },
+                    placeholder = "Nome da ação",
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(actionNameFocus)
+                        .onFocusChanged { nameFocused = it.isFocused }
+                        .onKeyEvent { event ->
+                            if (event.type == KeyEventType.KeyUp && event.key == Key.Enter) {
+                                submitAction()
+                                true
+                            } else false
+                        }
+                        .then(if (nameFocused) Modifier.border(1.dp, Kz.Ember, FlatShape) else Modifier)
+                        .semantics {
+                            contentDescription = "Nome da nova ação"
+                            if (actionError.isNotEmpty()) {
+                                liveRegion = LiveRegionMode.Assertive
+                                stateDescription = actionError
+                            }
+                        }
+                )
+                FlatButton(
+                    text = "Criar",
+                    onClick = submitAction,
+                    height = 26,
+                    modifier = Modifier.semantics { role = Role.Button }
+                )
+            }
+            if (actionError.isNotEmpty()) {
+                Text(
+                    actionError,
+                    color = Kz.Paper,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }
+                )
+            }
+        }
         val selectedBone = active.bones.getOrNull(vm.scene.selectedBone)
         if (selectedBone != null) {
             Spacer(Modifier.height(6.dp))
@@ -1732,7 +1873,13 @@ private fun ObjectProperties(vm: EditorViewModel) {
                 modifier = Modifier.weight(1f),
                 height = 24
             )
-            FlatButton(text = "Inserir chave", onClick = { vm.insertBoneKeyframe(0, active.currentFrame) }, modifier = Modifier.weight(1f), height = 24)
+            FlatButton(
+                text = "Inserir chave",
+                onClick = { vm.insertBoneKeyframe(vm.scene.selectedBone, active.currentFrame) },
+                modifier = Modifier.weight(1f),
+                enabled = active.activeAction in active.actions.indices && vm.scene.selectedBone in active.bones.indices,
+                height = 24
+            )
         }
     }
 

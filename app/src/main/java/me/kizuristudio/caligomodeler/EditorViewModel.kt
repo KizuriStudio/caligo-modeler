@@ -197,6 +197,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var lines: ByteBuffer = EMPTY_BUFFER
     private var points: ByteBuffer = EMPTY_BUFFER
     private var overlayLines: ByteBuffer = EMPTY_BUFFER
+    private var boneVertices: ByteBuffer = EMPTY_BUFFER
     private var startupMessage: String? = null
     private var importRunning = false
     private var exportRunning = false
@@ -308,13 +309,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: Throwable) {
             null
         }
-        if (buffers != null && buffers.size >= 6) {
+        if (buffers != null && buffers.size >= 7) {
             surfaceVerts = buffers[0] ?: EMPTY_BUFFER
             surfaceIndices = buffers[1] ?: EMPTY_BUFFER
             lines = buffers[2] ?: EMPTY_BUFFER
             points = buffers[3] ?: EMPTY_BUFFER
             overlayLines = buffers[4] ?: EMPTY_BUFFER
             surfaceGroups = buffers[5] ?: EMPTY_BUFFER
+            boneVertices = buffers[6] ?: EMPTY_BUFFER
         } else {
             surfaceVerts = EMPTY_BUFFER
             surfaceIndices = EMPTY_BUFFER
@@ -322,6 +324,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             lines = EMPTY_BUFFER
             points = EMPTY_BUFFER
             overlayLines = EMPTY_BUFFER
+            boneVertices = EMPTY_BUFFER
             showMessage("Memória insuficiente para exibir a cena inteira")
         }
         sculptMeta = EMPTY_BUFFER
@@ -345,14 +348,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } catch (e: Throwable) {
             null
         }
-        if (buffers != null && buffers.size >= 3) {
+        if (buffers != null && buffers.size >= 4) {
             lines = buffers[0] ?: EMPTY_BUFFER
             points = buffers[1] ?: EMPTY_BUFFER
             overlayLines = buffers[2] ?: EMPTY_BUFFER
+            boneVertices = buffers[3] ?: EMPTY_BUFFER
         } else {
             lines = EMPTY_BUFFER
             points = EMPTY_BUFFER
             overlayLines = EMPTY_BUFFER
+            boneVertices = EMPTY_BUFFER
         }
         overlayVersion++
     }
@@ -390,6 +395,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             lines = lines,
             points = points,
             overlay = overlayLines,
+            bones = boneVertices,
             imageVersion = imageVersion,
             imageCount = imageCount,
             imageBytesProvider = { idx ->
@@ -830,6 +836,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setMode(mode: Int) {
         if (scene.mode == mode && !sculptMode && !paintMode) return
+        val enteringMeshEdit = scene.mode == MODE_OBJECT && mode in MODE_VERTEX..MODE_FACE
         if (paintMode) {
             endPaint(true)
             NativeBridge.setPaintMode(handle, false)
@@ -847,6 +854,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (knifeArmed) NativeBridge.knifeCancel(handle)
         knifeArmed = false
         NativeBridge.setSelectionMode(handle, mode)
+        if (enteringMeshEdit) NativeBridge.selectAll(handle)
         refresh()
     }
 
@@ -3181,7 +3189,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun insertBoneKeyframe(boneIndex: Int, frame: Int) {
-        if (NativeBridge.insertBoneKeyframe(handle, scene.active, boneIndex, frame)) refresh()
+        if (NativeBridge.insertBoneKeyframe(handle, scene.active, boneIndex, frame)) {
+            refresh()
+            showMessage("Chave inserida no quadro $frame")
+        } else {
+            showMessage("Não foi possível inserir a chave neste quadro")
+        }
+    }
+
+    fun createArmatureAction(name: String): Int {
+        val action = NativeBridge.createArmatureAction(handle, scene.active, name)
+        if (action >= 0) {
+            stopAnimationPlayback()
+            refresh()
+            showMessage("Ação criada")
+        }
+        return action
+    }
+
+    fun selectArmatureAction(actionIndex: Int) {
+        if (NativeBridge.setActiveArmatureAction(handle, scene.active, actionIndex)) {
+            stopAnimationPlayback()
+            refresh()
+        }
     }
 
     fun setActiveBoneRotation(boneIndex: Int, rotation: FloatArray) {
@@ -3202,14 +3232,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (!NativeBridge.setCurrentFrame(handle, frame)) return
         // Native document access and Compose state stay on the main thread.
         rebuildGeometry()
-        val nextObjects = scene.objects.map { objectUi ->
-            if (objectUi.isArmature) objectUi.copy(currentFrame = frame) else objectUi
-        }
-        scene = scene.copy(objects = nextObjects)
+        refreshSceneOnly(updateUv = false)
         publish()
     }
 
     fun toggleAnimationPlayback() {
+        val armature = scene.objects.getOrNull(scene.active)?.takeIf { it.isArmature }
+            ?: scene.objects.firstOrNull { it.isArmature }
+        if (armature == null || armature.activeAction !in armature.actions.indices) return
         animationPlaying = !animationPlaying
     }
 
@@ -3218,7 +3248,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun advanceAnimationFrame() {
-        val armature = scene.objects.firstOrNull { it.isArmature } ?: return
+        val armature = scene.objects.getOrNull(scene.active)?.takeIf { it.isArmature }
+            ?: scene.objects.firstOrNull { it.isArmature } ?: return
+        if (armature.activeAction !in armature.actions.indices) return
         val next = if (armature.currentFrame >= armature.frameEnd) {
             armature.frameStart
         } else {

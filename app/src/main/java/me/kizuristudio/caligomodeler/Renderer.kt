@@ -108,6 +108,8 @@ class CaligoRenderer(
     private var gridVertexCount = 0
     private var gizmoVbo = 0
     private var overlayVbo = 0
+    private var boneVbo = 0
+    private var boneVertexCount = 0
     private var overlayVertexCount = 0
 
     private var uploadedGeometry = -1
@@ -450,7 +452,7 @@ void main() {
             uLightParams[i] = GLES30.glGetUniformLocation(surfaceProgram, "uLightParams[$i]")
         }
 
-        val ids = IntArray(7)
+        val ids = IntArray(8)
         GLES30.glGenBuffers(7, ids, 0)
         surfaceVbo = ids[0]
         surfaceIbo = ids[1]
@@ -459,10 +461,12 @@ void main() {
         gridVbo = ids[4]
         gizmoVbo = ids[5]
         overlayVbo = ids[6]
+        boneVbo = ids[7]
         surfaceIndexCount = 0
         lineVertexCount = 0
         pointVertexCount = 0
         overlayVertexCount = 0
+        boneVertexCount = 0
         gizmoCount = 0
         uploadedGeometry = -1
         uploadedSculptVersion = -1
@@ -559,6 +563,15 @@ void main() {
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, lineVbo)
             enableLineAttribs()
             GLES30.glDrawArrays(GLES30.GL_LINES, 0, lineVertexCount)
+        }
+
+        if (boneVertexCount > 0) {
+            GLES30.glDepthMask(false)
+            GLES30.glUseProgram(lineProgram)
+            GLES30.glUniformMatrix4fv(uLineViewProj, 1, false, viewProj, 0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, boneVbo)
+            enableLineAttribs()
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, boneVertexCount)
         }
 
         // Vertex dots.
@@ -834,6 +847,14 @@ void main() {
         } else {
             overlayVertexCount = 0
         }
+        val bones = packet.bones.duplicate()
+        if (bones.remaining() > 0) {
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, boneVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bones.remaining(), bones, GLES30.GL_DYNAMIC_DRAW)
+            boneVertexCount = bones.remaining() / (7 * 4)
+        } else {
+            boneVertexCount = 0
+        }
     }
 
     private fun applyLights(packet: RenderPacket) {
@@ -1076,6 +1097,7 @@ void main() {
         lineVertexCount = 0
         pointVertexCount = 0
         overlayVertexCount = 0
+        boneVertexCount = 0
         if (packet.lines.remaining() > 0) {
             val lb = packet.lines.duplicate()
             lb.position(0)
@@ -1097,6 +1119,13 @@ void main() {
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, ob.remaining(), ob, GLES30.GL_DYNAMIC_DRAW)
             overlayVertexCount = packet.overlay.remaining() / (7 * 4)
         }
+        if (packet.bones.remaining() > 0) {
+            val bb = packet.bones.duplicate()
+            bb.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, boneVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bb.remaining(), bb, GLES30.GL_DYNAMIC_DRAW)
+            boneVertexCount = packet.bones.remaining() / (7 * 4)
+        }
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
     }
 
@@ -1105,6 +1134,7 @@ void main() {
         lineVertexCount = 0
         pointVertexCount = 0
         overlayVertexCount = 0
+        boneVertexCount = 0
         resetGroups()
 
         val surfaceVerts = packet.surfaceVerts
@@ -1184,6 +1214,13 @@ void main() {
             GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, overlayVbo)
             GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, ob.remaining(), ob, GLES30.GL_DYNAMIC_DRAW)
             overlayVertexCount = packet.overlay.remaining() / (7 * 4)
+        }
+        if (packet.bones.remaining() > 0) {
+            val bb = packet.bones.duplicate()
+            bb.position(0)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, boneVbo)
+            GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, bb.remaining(), bb, GLES30.GL_DYNAMIC_DRAW)
+            boneVertexCount = packet.bones.remaining() / (7 * 4)
         }
         GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
         GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)

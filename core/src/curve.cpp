@@ -272,7 +272,7 @@ const StrokeChar* FindChar(char ch) {
 Mesh MakeText(const std::string& text, float size) {
   Mesh mesh;
   float cursorX = 0.0f;
-  int baseVertex = 0;
+  const float depth = std::max(0.02f, size * 0.08f);
 
   for (char ch : text) {
     if (ch == ' ') {
@@ -290,10 +290,25 @@ Mesh MakeText(const std::string& text, float size) {
     }
     for (int s = 0; s < fc->segCount; ++s) {
       const float* seg = &fc->segs[s * 4];
-      mesh.positions.push_back({cursorX + seg[0] * size, seg[1] * size, 0.0f});
-      mesh.positions.push_back({cursorX + seg[2] * size, seg[3] * size, 0.0f});
-      mesh.faces.push_back(Face{{baseVertex, baseVertex + 1, -1}});
-      baseVertex += 2;
+      const Vec3 p0{cursorX + seg[0] * size, seg[1] * size, -depth * 0.5f};
+      const Vec3 p1{cursorX + seg[2] * size, seg[3] * size, -depth * 0.5f};
+      const Vec3 tangent = Normalize(p1 - p0);
+      const Vec3 normal{-tangent.y, tangent.x, 0.0f};
+      const float width = std::max(size * 0.075f, depth * 0.5f);
+      const Vec3 a = p0 + normal * width;
+      const Vec3 b = p0 - normal * width;
+      const Vec3 c = p1 - normal * width;
+      const Vec3 d = p1 + normal * width;
+      const int base = static_cast<int>(mesh.positions.size());
+      mesh.positions.insert(mesh.positions.end(), {a, b, c, d,
+          a + Vec3{0.0f, 0.0f, depth}, b + Vec3{0.0f, 0.0f, depth},
+          c + Vec3{0.0f, 0.0f, depth}, d + Vec3{0.0f, 0.0f, depth}});
+      mesh.faces.push_back(Face{{base, base + 3, base + 2, base + 1}});
+      mesh.faces.push_back(Face{{base + 4, base + 5, base + 6, base + 7}});
+      mesh.faces.push_back(Face{{base, base + 1, base + 5, base + 4}});
+      mesh.faces.push_back(Face{{base + 1, base + 2, base + 6, base + 5}});
+      mesh.faces.push_back(Face{{base + 2, base + 3, base + 7, base + 6}});
+      mesh.faces.push_back(Face{{base + 3, base, base + 4, base + 7}});
     }
     cursorX += fc->advance * size;
   }

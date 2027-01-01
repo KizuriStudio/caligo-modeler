@@ -271,6 +271,17 @@ JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_bindO
   return Get(handle)->BindObjectToArmature(static_cast<int>(objectIndex), static_cast<int>(armatureIndex)) ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jint JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_createArmatureAction(
+    JNIEnv* env, jobject, jlong handle, jint armatureIndex, jstring name) {
+  return Get(handle)->CreateArmatureAction(static_cast<int>(armatureIndex), ToStd(env, name));
+}
+
+JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_setActiveArmatureAction(
+    JNIEnv*, jobject, jlong handle, jint armatureIndex, jint actionIndex) {
+  return Get(handle)->SetActiveArmatureAction(static_cast<int>(armatureIndex), static_cast<int>(actionIndex))
+             ? JNI_TRUE : JNI_FALSE;
+}
+
 JNIEXPORT jboolean JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_insertBoneKeyframe(
     JNIEnv*, jobject, jlong handle, jint armatureIndex, jint boneIndex, jint frame) {
   return Get(handle)->InsertBoneKeyframe(static_cast<int>(armatureIndex), static_cast<int>(boneIndex), static_cast<int>(frame)) ? JNI_TRUE : JNI_FALSE;
@@ -813,7 +824,7 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
   Document* doc = Get(handle);
   jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
   if (!bufferClass) return nullptr;
-  jobjectArray result = env->NewObjectArray(6, bufferClass, nullptr);
+  jobjectArray result = env->NewObjectArray(7, bufferClass, nullptr);
   if (!result) return nullptr;
   try {
     doc->BuildSurface();
@@ -825,6 +836,7 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
     env->SetObjectArrayElement(result, 1, TakeDirectBuffer(env, doc->surfaceIndices));
     doc->BuildLines();
     env->SetObjectArrayElement(result, 2, TakeDirectBuffer(env, doc->lineVertices));
+    env->SetObjectArrayElement(result, 6, TakeDirectBuffer(env, doc->boneVertices));
     doc->BuildPoints();
     env->SetObjectArrayElement(result, 3, TakeDirectBuffer(env, doc->pointVertices));
     doc->BuildOverlay();
@@ -848,11 +860,12 @@ JNIEXPORT jobjectArray JNICALL Java_me_kizuristudio_caligomodeler_NativeBridge_b
   Document* doc = Get(handle);
   jclass bufferClass = env->FindClass("java/nio/ByteBuffer");
   if (!bufferClass) return nullptr;
-  jobjectArray result = env->NewObjectArray(3, bufferClass, nullptr);
+  jobjectArray result = env->NewObjectArray(4, bufferClass, nullptr);
   if (!result) return nullptr;
   try {
     doc->BuildLines();
     env->SetObjectArrayElement(result, 0, TakeDirectBuffer(env, doc->lineVertices));
+    env->SetObjectArrayElement(result, 3, TakeDirectBuffer(env, doc->boneVertices));
     doc->BuildPoints();
     env->SetObjectArrayElement(result, 1, TakeDirectBuffer(env, doc->pointVertices));
     doc->BuildOverlay();

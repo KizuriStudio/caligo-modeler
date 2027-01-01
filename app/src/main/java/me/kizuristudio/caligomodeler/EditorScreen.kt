@@ -70,7 +70,13 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -158,8 +164,9 @@ fun EditorScreen(vm: EditorViewModel) {
 
     LaunchedEffect(vm.animationPlaying) {
         while (vm.animationPlaying) {
-            val armature = vm.scene.objects.firstOrNull { it.isArmature }
-            if (armature == null || armature.frameEnd <= armature.frameStart) {
+            val armature = vm.scene.objects.getOrNull(vm.scene.active)?.takeIf { it.isArmature }
+                ?: vm.scene.objects.firstOrNull { it.isArmature }
+            if (armature == null || armature.activeAction !in armature.actions.indices || armature.frameEnd <= armature.frameStart) {
                 vm.stopAnimationPlayback()
                 break
             }
@@ -390,6 +397,7 @@ fun EditorScreen(vm: EditorViewModel) {
                                     .background(Kz.Panel.copy(alpha = 0.96f), FlatShape)
                                     .border(1.dp, Kz.BorderStrong, FlatShape)
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Assertive }
                             )
                         }
                     }
@@ -2948,7 +2956,11 @@ private fun AnimationTimeline(vm: EditorViewModel) {
     val start = armature.frameStart.coerceAtMost(armature.frameEnd)
     val end = armature.frameEnd.coerceAtLeast(start + 1)
     val frame = armature.currentFrame.coerceIn(start, end)
-    var scrubFrame by remember(frame) { mutableFloatStateOf(frame.toFloat()) }
+    var scrubFrame by remember(vm.scene.active, armature.activeAction) { mutableFloatStateOf(frame.toFloat()) }
+    var scrubbing by remember(vm.scene.active, armature.activeAction) { mutableStateOf(false) }
+    LaunchedEffect(frame, scrubbing) {
+        if (!scrubbing) scrubFrame = frame.toFloat()
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2968,8 +2980,14 @@ private fun AnimationTimeline(vm: EditorViewModel) {
             FlatButton(
                 text = if (vm.animationPlaying) "Pausar" else "Play",
                 onClick = { vm.toggleAnimationPlayback() },
+                enabled = armature.activeAction in armature.actions.indices,
                 active = vm.animationPlaying,
-                height = 25
+                height = 25,
+                modifier = Modifier.semantics {
+                    role = Role.Button
+                    contentDescription = if (vm.animationPlaying) "Pausar reprodução" else "Reproduzir ação"
+                    stateDescription = if (vm.animationPlaying) "Reproduzindo" else "Em pausa"
+                }
             )
             Spacer(Modifier.width(6.dp))
             FlatButton(text = "Parar", onClick = {
@@ -2977,20 +2995,40 @@ private fun AnimationTimeline(vm: EditorViewModel) {
                 vm.setCurrentFrame(start)
             }, height = 25)
             Spacer(Modifier.width(12.dp))
-            Text("Quadro $frame / $end", color = Kz.PaperDim, fontSize = 11.sp)
+            Text(
+                "Quadro $frame / $end",
+                color = Kz.PaperDim,
+                fontSize = 11.sp,
+                modifier = Modifier.semantics {
+                    contentDescription = "Quadro $frame de $end"
+                    liveRegion = LiveRegionMode.Polite
+                    stateDescription = "Progresso: $frame de $end"
+                    progressBarRangeInfo = ProgressBarRangeInfo(frame.toFloat(), start.toFloat()..end.toFloat())
+                }
+            )
         }
         if (expanded) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(start.toString(), color = Kz.Muted, fontSize = 10.sp)
                 Slider(
                     value = scrubFrame,
-                    onValueChange = { scrubFrame = it },
+                    enabled = armature.activeAction in armature.actions.indices,
+                    onValueChange = {
+                        scrubbing = true
+                        scrubFrame = it
+                        vm.stopAnimationPlayback()
+                        vm.advanceAnimationFrameAt(it.roundToInt())
+                    },
                     onValueChangeFinished = {
+                        scrubbing = false
                         vm.stopAnimationPlayback()
                         vm.setCurrentFrame(scrubFrame.roundToInt())
                     },
                     valueRange = start.toFloat()..end.toFloat(),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).semantics {
+                        contentDescription = "Linha do tempo da ação"
+                        liveRegion = LiveRegionMode.Polite
+                    }
                 )
                 Text(end.toString(), color = Kz.Muted, fontSize = 10.sp)
             }

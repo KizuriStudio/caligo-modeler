@@ -182,6 +182,7 @@ struct Bone {
   Vec3 localPosition{0.0f, 0.0f, 0.0f};
   Quat localRotation{0.0f, 0.0f, 0.0f, 1.0f};
   Vec3 localScale{1.0f, 1.0f, 1.0f};
+  int nodeIndex = -1;
 };
 
 struct BoneKeyframe {
@@ -193,14 +194,59 @@ struct BoneKeyframe {
   bool hasQuaternion = false;
 };
 
+enum class AnimationPath : uint8_t { Translation, Rotation, Scale, Weights };
+enum class AnimationInterpolation : uint8_t { Linear, Step };
+
+struct RigNode {
+  std::string name;
+  int parent = -1;
+  Vec3 translation{0.0f, 0.0f, 0.0f};
+  Quat rotation{0.0f, 0.0f, 0.0f, 1.0f};
+  Vec3 scale{1.0f, 1.0f, 1.0f};
+  int jointIndex = -1;
+  int objectIndex = -1;
+};
+
+struct AnimationKey {
+  int frame = 1;
+  Vec3 vector{0.0f, 0.0f, 0.0f};
+  Quat quaternion{0.0f, 0.0f, 0.0f, 1.0f};
+  std::vector<float> weights;
+};
+
+struct AnimationTrack {
+  int nodeIndex = -1;
+  AnimationPath path = AnimationPath::Translation;
+  AnimationInterpolation interpolation = AnimationInterpolation::Linear;
+  std::vector<AnimationKey> keys;
+};
+
+struct AnimationAction {
+  std::string name;
+  int frameStart = 1;
+  int frameEnd = 120;
+  float fps = 24.0f;
+  std::vector<AnimationTrack> tracks;
+};
+
 struct Armature {
   std::vector<Bone> bones;
   std::vector<std::vector<BoneKeyframe>> animation;
+  std::vector<RigNode> nodes;
+  std::vector<AnimationAction> actions;
+  int activeAction = -1;
   bool poseMode = false;
   int currentFrame = 1;
   int frameStart = 1;
   int frameEnd = 120;
   float fps = 24.0f;
+};
+
+struct ArmatureBinding {
+  int armatureIndex = -1;
+  Mat4 meshBindWorld = Mat4Identity();
+  std::vector<int> skinJointOrder;
+  std::vector<Mat4> inverseBind;
 };
 
 struct Object {
@@ -229,6 +275,8 @@ struct Object {
   float textSize = 1.0f;
   bool isArmature = false;
   Armature armature;
+  // Runtime/native bind data; armatureBinding remains the serialized legacy index.
+  ArmatureBinding armatureBindingData;
   int armatureBinding = -1;
   std::vector<Modifier> modifiers;
 
@@ -519,6 +567,8 @@ class Document {
   bool SelectBone(int boneIndex);
   bool PickBone(float screenX, float screenY, float thresholdPx, int* outBone) const;
   bool SetCurrentFrame(int frame);
+  int CreateArmatureAction(int armatureIndex, const std::string& name);
+  bool SetActiveArmatureAction(int armatureIndex, int actionIndex);
   bool InsertBoneKeyframe(int armatureIndex, int boneIndex, int frame);
   bool SetArmatureFrameRange(int armatureIndex, int start, int end, float fps);
   bool BindObjectToArmature(int objectIndex, int armatureIndex);
@@ -818,6 +868,9 @@ class Document {
   std::vector<float> lineVertices;
   std::vector<float> pointVertices;
   std::vector<float> overlayVertices;
+  // Solid armature wedges use a separate triangle stream; lineVertices remains
+  // reserved for wireframe and selection overlays.
+  std::vector<float> boneVertices;
   // Sculpt fast path: surface vertices bound one to one with mesh vertices and
   // dirty/sparse updates reported as byte ranges into surfaceVertices.
   std::vector<int> sculptSlotOfVertex;

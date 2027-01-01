@@ -69,6 +69,210 @@ BoneKeyframe BonePoseAt(const Bone& bone, const Armature& armature, size_t boneI
   return base;
 }
 
+struct TrackSample {
+  const AnimationKey* before = nullptr;
+  const AnimationKey* after = nullptr;
+  float t = 0.0f;
+};
+
+TrackSample SampleAt(const AnimationTrack& track, int frame) {
+  TrackSample sample;
+  for (const AnimationKey& key : track.keys) {
+    if (key.frame <= frame && (!sample.before || key.frame > sample.before->frame)) sample.before = &key;
+    if (key.frame >= frame && (!sample.after || key.frame < sample.after->frame)) sample.after = &key;
+  }
+  if (!sample.before) sample.before = sample.after;
+  if (!sample.after) sample.after = sample.before;
+  if (sample.before && sample.after && sample.after->frame > sample.before->frame) {
+    sample.t = static_cast<float>(frame - sample.before->frame) /
+               static_cast<float>(sample.after->frame - sample.before->frame);
+  }
+  return sample;
+}
+
+Vec3 SampleVector(const AnimationTrack& track, const TrackSample& sample) {
+  if (!sample.before) return {};
+  if (track.interpolation == AnimationInterpolation::Step || !sample.after) return sample.before->vector;
+  return Lerp(sample.before->vector, sample.after->vector, sample.t);
+}
+
+Quat SampleQuaternion(const AnimationTrack& track, const TrackSample& sample) {
+  if (!sample.before) return QuatIdentity();
+  if (track.interpolation == AnimationInterpolation::Step || !sample.after) return sample.before->quaternion;
+  return QuatSlerp(sample.before->quaternion, sample.after->quaternion, sample.t);
+}
+
+bool HasActionTrs(const Armature& armature, const AnimationAction** outAction) {
+  if (armature.activeAction < 0 || armature.activeAction >= static_cast<int>(armature.actions.size())) return false;
+  const AnimationAction& action = armature.actions[static_cast<size_t>(armature.activeAction)];
+  bool hasTrs = false;
+  for (const AnimationTrack& track : action.tracks) {
+    if (track.nodeIndex >= 0 && track.nodeIndex < static_cast<int>(armature.nodes.size()) &&
+        !track.keys.empty() && track.path != AnimationPath::Weights) {
+      hasTrs = true;
+      break;
+    }
+  }
+  if (outAction) *outAction = &action;
+  return hasTrs;
+}
+
+std::vector<Mat4> ActionNodeWorldPose(const Armature& armature, const AnimationAction& action, int frame) {
+  const size_t count = armature.nodes.size();
+  std::vector<Vec3> translations(count);
+  std::vector<Quat> rotations(count);
+  std::vector<Vec3> scales(count);
+  for (size_t i = 0; i < count; ++i) {
+    translations[i] = armature.nodes[i].translation;
+    rotations[i] = armature.nodes[i].rotation;
+    scales[i] = armature.nodes[i].scale;
+  }
+  for (const AnimationTrack& track : action.tracks) {
+    if (track.nodeIndex < 0 || track.nodeIndex >= static_cast<int>(count) || track.keys.empty()) continue;
+    const size_t nodeIndex = static_cast<size_t>(track.nodeIndex);
+    const TrackSample sample = SampleAt(track, frame);
+    if (track.path == AnimationPath::Translation) translations[nodeIndex] = SampleVector(track, sample);
+    else if (track.path == AnimationPath::Rotation) rotations[nodeIndex] = SampleQuaternion(track, sample);
+    else if (track.path == AnimationPath::Scale) scales[nodeIndex] = SampleVector(track, sample);
+  }
+
+  std::vector<Mat4> world(count);
+  std::vector<uint8_t> ready(count, 0);
+  std::vector<uint8_t> visiting(count, 0);
+  std::vector<size_t> chain;
+  for (size_t start = 0; start < count; ++start) {
+    if (ready[start]) continue;
+    chain.clear();
+    size_t current = start;
+    while (current < count && !ready[current] && !visiting[current]) {
+      visiting[current] = 1;
+      chain.push_back(current);
+      const int parent = armature.nodes[current].parent;
+      if (parent < 0 || parent >= static_cast<int>(count)) break;
+      current = static_cast<size_t>(parent);
+    }
+    while (!chain.empty()) {
+      const size_t index = chain.back();
+      chain.pop_back();
+      const RigNode& node = armature.nodes[index];
+      const Mat4 local = Mat4FromTRS(translations[index], rotations[index], scales[index]);
+      if (node.parent >= 0 && node.parent < static_cast<int>(count) && ready[static_cast<size_t>(node.parent)]) {
+        world[index] = Mat4Multiply(world[static_cast<size_t>(node.parent)], local);
+      } else {
+        world[index] = local;
+      }
+      ready[index] = 1;
+      visiting[index] = 0;
+    }
+  }
+  return world;
+}
+
+std::vector<Mat4> NativeBoneBindPose(const Armature& armature) {
+  const size_t count = armature.bones.size();
+  std::vector<Mat4> world(count);
+  std::vector<uint8_t> ready(count, 0);
+  std::vector<size_t> chain;
+  for (size_t start = 0; start < count; ++start) {
+    if (ready[start]) continue;
+    chain.clear();
+    size_t current = start;
+    while (current < count && !ready[current]) {
+      chain.push_back(current);
+      const int parent = armature.bones[current].parent;
+      if (parent < 0 || parent >= static_cast<int>(count)) break;
+      current = static_cast<size_t>(parent);
+      if (std::find(chain.begin(), chain.end(), current) != chain.end()) break;
+    }
+    while (!chain.empty()) {
+      const size_t index = chain.back();
+      chain.pop_back();
+      const Bone& bone = armature.bones[index];
+      const Vec3 direction = Normalize(bone.tail - bone.head);
+      const float dot = Clamp(direction.y, -1.0f, 1.0f);
+      Quat align;
+      if (dot < -0.999999f) align = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, kPi);
+      else {
+        const Vec3 cross = Cross({0.0f, 1.0f, 0.0f}, direction);
+        align = QuatNormalize({cross.x, cross.y, cross.z, 1.0f + dot});
+      }
+      const Mat4 desiredWorld = Mat4FromTRS(bone.head,
+          QuatMultiply(align, EulerQuaternion(bone.rotation)), bone.scale);
+      Mat4 local = desiredWorld;
+      if (bone.parent >= 0 && bone.parent < static_cast<int>(count)) {
+        Mat4 inverseParent;
+        if (InvertAffine(world[static_cast<size_t>(bone.parent)], &inverseParent)) {
+          local = Mat4Multiply(inverseParent, desiredWorld);
+        }
+      }
+      world[index] = bone.parent >= 0 && bone.parent < static_cast<int>(count)
+                         ? Mat4Multiply(world[static_cast<size_t>(bone.parent)], local)
+                         : local;
+      ready[index] = 1;
+    }
+  }
+  return world;
+}
+
+Mesh ApplyMorphTargets(const Mesh& input, const Armature* armature, int objectIndex, int frame) {
+  Mesh out = input;
+  if (out.morphTargets.empty()) return out;
+  std::vector<float> weights(out.morphTargets.size(), 0.0f);
+  for (size_t i = 0; i < weights.size() && i < out.morphWeights.size(); ++i) weights[i] = out.morphWeights[i];
+  const AnimationAction* action = nullptr;
+  if (armature && armature->activeAction >= 0 && armature->activeAction < static_cast<int>(armature->actions.size())) {
+    action = &armature->actions[static_cast<size_t>(armature->activeAction)];
+  }
+  if (action && objectIndex >= 0) {
+    for (const AnimationTrack& track : action->tracks) {
+      if (track.path != AnimationPath::Weights || track.nodeIndex < 0 ||
+          track.nodeIndex >= static_cast<int>(armature->nodes.size()) || track.keys.empty() ||
+          armature->nodes[static_cast<size_t>(track.nodeIndex)].objectIndex != objectIndex) {
+        continue;
+      }
+      const TrackSample sample = SampleAt(track, frame);
+      if (!sample.before) continue;
+      for (size_t i = 0; i < weights.size(); ++i) {
+        const bool hasBefore = i < sample.before->weights.size();
+        const bool hasAfter = sample.after && i < sample.after->weights.size();
+        if (!hasBefore) continue;
+        float value = sample.before->weights[i];
+        if (track.interpolation == AnimationInterpolation::Linear && hasAfter) {
+          value += (sample.after->weights[i] - value) * sample.t;
+        }
+        if (std::isfinite(value)) weights[i] = value;
+      }
+    }
+  }
+
+  for (size_t targetIndex = 0; targetIndex < out.morphTargets.size(); ++targetIndex) {
+    const float weight = weights[targetIndex];
+    if (!std::isfinite(weight) || weight == 0.0f) continue;
+    const MorphTarget& target = out.morphTargets[targetIndex];
+    if (target.positionDeltas.size() == out.positions.size()) {
+      for (size_t vertex = 0; vertex < out.positions.size(); ++vertex) {
+        out.positions[vertex] += target.positionDeltas[vertex] * weight;
+      }
+    }
+    if (out.cornerNormal.size() == out.CornerCount() && target.normalDeltas.size() == out.positions.size()) {
+      size_t corner = 0;
+      for (const Face& face : out.faces) {
+        for (int vertex : face.v) {
+          if (vertex >= 0 && vertex < static_cast<int>(target.normalDeltas.size())) {
+            out.cornerNormal[corner] += target.normalDeltas[static_cast<size_t>(vertex)] * weight;
+          }
+          ++corner;
+        }
+      }
+    }
+  }
+  for (Vec3& normal : out.cornerNormal) {
+    const float length = Length(normal);
+    if (length > 1.0e-8f) normal = normal / length;
+  }
+  return out;
+}
+
 Mat4 PoseMatrix(const Armature& armature, size_t index, int frame, std::vector<Mat4>& cache,
                 std::vector<bool>& ready) {
   if (index >= armature.bones.size()) return Mat4Identity();
@@ -95,10 +299,27 @@ Mat4 PoseMatrix(const Armature& armature, size_t index, int frame, std::vector<M
 }
 }
 
-Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame,
+Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, const ArmatureBinding* binding, int frame,
                             const Mat4& meshWorld, const Mat4& armatureWorld) {
   Mesh out = mesh;
   if (!armature.isArmature || armature.armature.bones.empty() || mesh.vertexGroups.empty()) return out;
+  const AnimationAction* action = nullptr;
+  const bool useActionTrs = HasActionTrs(armature.armature, &action);
+  const std::vector<Mat4> nodeWorld = useActionTrs
+                                          ? ActionNodeWorldPose(armature.armature, *action, frame)
+                                          : std::vector<Mat4>{};
+  const bool hasMeshBinding = binding && binding->armatureIndex >= 0 &&
+                              binding->skinJointOrder.size() == binding->inverseBind.size();
+  const std::vector<Mat4> nativeBindPose = hasMeshBinding ? NativeBoneBindPose(armature.armature) : std::vector<Mat4>{};
+  std::vector<int> inverseBindSlot(armature.armature.bones.size(), -1);
+  if (hasMeshBinding) {
+    for (size_t slot = 0; slot < binding->skinJointOrder.size(); ++slot) {
+      const int boneIndex = binding->skinJointOrder[slot];
+      if (boneIndex >= 0 && boneIndex < static_cast<int>(inverseBindSlot.size())) {
+        inverseBindSlot[static_cast<size_t>(boneIndex)] = static_cast<int>(slot);
+      }
+    }
+  }
   std::vector<Vec3> result(mesh.positions.size(), Vec3{0.0f, 0.0f, 0.0f});
   std::vector<float> totals(mesh.positions.size(), 0.0f);
   std::vector<Mat4> poseMatrices(armature.armature.bones.size());
@@ -107,10 +328,31 @@ Mesh DeformMeshWithArmature(const Mesh& mesh, const Object& armature, int frame,
   if (!InvertAffine(meshWorld, &inverseMeshWorld)) return out;
   for (size_t bi = 0; bi < armature.armature.bones.size() && bi < mesh.vertexGroups.size(); ++bi) {
     const Bone& bone = armature.armature.bones[bi];
-    const Mat4 poseMatrix = PoseMatrix(armature.armature, bi, frame, poseMatrices, poseReady);
-    if (bone.hasSkinMatrices) {
+    int nodeIndex = bone.nodeIndex;
+    if (nodeIndex < 0 || nodeIndex >= static_cast<int>(nodeWorld.size())) {
+      nodeIndex = -1;
+      for (size_t ni = 0; ni < armature.armature.nodes.size(); ++ni) {
+        if (armature.armature.nodes[ni].jointIndex == static_cast<int>(bi)) {
+          nodeIndex = static_cast<int>(ni);
+          break;
+        }
+      }
+    }
+    const bool hasActionNode = useActionTrs && nodeIndex >= 0 && nodeIndex < static_cast<int>(nodeWorld.size());
+    Mat4 poseMatrix;
+    if (hasMeshBinding && bi < nativeBindPose.size()) {
+      poseMatrix = hasActionNode ? nodeWorld[static_cast<size_t>(nodeIndex)] : nativeBindPose[bi];
+    } else {
+      poseMatrix = hasActionNode ? nodeWorld[static_cast<size_t>(nodeIndex)]
+                                 : PoseMatrix(armature.armature, bi, frame, poseMatrices, poseReady);
+    }
+    const int bindSlot = hasMeshBinding ? inverseBindSlot[bi] : -1;
+    if (bindSlot >= 0 || bone.hasSkinMatrices) {
+      const Mat4& inverseBind = bindSlot >= 0
+                                    ? binding->inverseBind[static_cast<size_t>(bindSlot)]
+                                    : bone.inverseBindMatrix;
       const Mat4 skin = Mat4Multiply(
-          inverseMeshWorld, Mat4Multiply(armatureWorld, Mat4Multiply(poseMatrix, bone.inverseBindMatrix)));
+          inverseMeshWorld, Mat4Multiply(armatureWorld, Mat4Multiply(poseMatrix, inverseBind)));
       const auto& weights = mesh.vertexGroups[bi].weights;
       for (size_t vi = 0; vi < mesh.positions.size() && vi < weights.size(); ++vi) {
         const float w = Clamp(weights[vi], 0.0f, 1.0f);
@@ -1726,15 +1968,28 @@ Mesh EvaluateObject(const Object& object, const std::vector<Object>* scene, int 
     return EvaluateCurve(object.curve, resolution);
   }
   Mesh mesh = object.mesh;
+  bool appliedMorphs = false;
   if (scene && object.armatureBinding >= 0 && object.armatureBinding < static_cast<int>(scene->size())) {
     const Object& armature = (*scene)[static_cast<size_t>(object.armatureBinding)];
     if (armature.isArmature) {
+      int objectIndex = -1;
+      for (size_t i = 0; i < scene->size(); ++i) {
+        if (&(*scene)[i] == &object) {
+          objectIndex = static_cast<int>(i);
+          break;
+        }
+      }
+      mesh = ApplyMorphTargets(mesh, &armature.armature, objectIndex, armature.armature.currentFrame);
+      appliedMorphs = true;
       const Mat4 meshWorld = ObjectWorldMatrix(object, *scene);
       const Mat4 armatureWorld = ObjectWorldMatrix(armature, *scene);
-      mesh = DeformMeshWithArmature(mesh, armature, armature.armature.currentFrame,
+      const ArmatureBinding* binding = object.armatureBindingData.armatureIndex == object.armatureBinding
+                                           ? &object.armatureBindingData : nullptr;
+      mesh = DeformMeshWithArmature(mesh, armature, binding, armature.armature.currentFrame,
                                     meshWorld, armatureWorld);
     }
   }
+  if (!appliedMorphs) mesh = ApplyMorphTargets(mesh, nullptr, -1, 1);
   auto toSelfLocal = [&](const Object& other, Mesh operand) {
     const auto safeScale = [](const Vec3& sc) {
       return Vec3{std::fabs(sc.x) > 1.0e-6f ? sc.x : 1.0f, std::fabs(sc.y) > 1.0e-6f ? sc.y : 1.0f,

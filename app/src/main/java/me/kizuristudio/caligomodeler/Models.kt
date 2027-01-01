@@ -226,10 +226,24 @@ data class ObjectUi(
     val fps: Float = 24f,
     val boneCount: Int = 0,
     val bones: List<BoneUi> = emptyList(),
+    val activeAction: Int = -1,
+    val actions: List<AnimationActionUi> = emptyList(),
     val textValue: String = "",
     val textSize: Float = 1f,
     val materials: List<MaterialUi> = emptyList()
 )
+
+data class AnimationActionUi(
+    val name: String,
+    val frameStart: Int,
+    val frameEnd: Int,
+    val fps: Float,
+    val tracks: List<AnimationTrackUi>
+) {
+    val keyCount: Int get() = tracks.sumOf { it.keyCount }
+}
+
+data class AnimationTrackUi(val node: Int, val path: String, val keyCount: Int)
 
 data class BoneUi(
     val name: String = "Osso",
@@ -331,6 +345,7 @@ data class RenderPacket(
     val lines: ByteBuffer = EMPTY_BUFFER,
     val points: ByteBuffer = EMPTY_BUFFER,
     val overlay: ByteBuffer = EMPTY_BUFFER,
+    val bones: ByteBuffer = EMPTY_BUFFER,
     val imageVersion: Long = 0L,
     val imageCount: Int = 0,
     val imageBytesProvider: ((Int) -> ByteArray?)? = null,
@@ -496,6 +511,34 @@ fun parseSceneJson(json: String): SceneUi {
                         )
                     }
                 }
+                val actions = ArrayList<AnimationActionUi>()
+                o.optJSONArray("actions")?.let { arr ->
+                    for (ai in 0 until arr.length()) {
+                        val action = arr.optJSONObject(ai) ?: continue
+                        val tracks = ArrayList<AnimationTrackUi>()
+                        action.optJSONArray("tracks")?.let { trackArray ->
+                            for (ti in 0 until trackArray.length()) {
+                                val track = trackArray.optJSONObject(ti) ?: continue
+                                tracks.add(
+                                    AnimationTrackUi(
+                                        node = track.optInt("node", -1),
+                                        path = track.optString("path", ""),
+                                        keyCount = track.optInt("keys", 0)
+                                    )
+                                )
+                            }
+                        }
+                        actions.add(
+                            AnimationActionUi(
+                                name = action.optString("name", "Ação"),
+                                frameStart = action.optInt("frameStart", 1),
+                                frameEnd = action.optInt("frameEnd", 120),
+                                fps = action.optDouble("fps", 24.0).toFloat(),
+                                tracks = tracks
+                            )
+                        )
+                    }
+                }
                 o.optJSONArray("materials")?.let { mats ->
                     for (mi in 0 until mats.length()) {
                         val m = mats.optJSONObject(mi) ?: continue
@@ -617,6 +660,8 @@ fun parseSceneJson(json: String): SceneUi {
                         fps = o.optDouble("fps", 24.0).toFloat(),
                         boneCount = o.optJSONArray("bones")?.length() ?: 0,
                         bones = bones,
+                        activeAction = o.optInt("activeAction", -1),
+                        actions = actions,
                         textValue = o.optString("text", ""),
                         textSize = o.optDouble("textSize", 1.0).toFloat(),
                         materials = materials

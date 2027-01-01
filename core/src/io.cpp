@@ -20,7 +20,7 @@ namespace caligo {
 namespace {
 
 constexpr char kProjectMagic[8] = {'C', 'A', 'L', 'I', 'G', 'O', '1', '\0'};
-constexpr uint32_t kProjectVersion = 11;
+constexpr uint32_t kProjectVersion = 12;
 
 template <typename T>
 void WritePod(std::ostream& out, const T& value) {
@@ -46,6 +46,13 @@ bool ReadString(std::istream& in, std::string& text) {
   text.resize(len);
   if (len > 0) in.read(text.data(), static_cast<std::streamsize>(len));
   return static_cast<bool>(in);
+}
+
+Quat QuatFromEulerDegIO(const Vec3& euler) {
+  const Quat x = QuatFromAxisAngle({1.0f, 0.0f, 0.0f}, euler.x * kPi / 180.0f);
+  const Quat y = QuatFromAxisAngle({0.0f, 1.0f, 0.0f}, euler.y * kPi / 180.0f);
+  const Quat z = QuatFromAxisAngle({0.0f, 0.0f, 1.0f}, euler.z * kPi / 180.0f);
+  return QuatNormalize(QuatMultiply(z, QuatMultiply(y, x)));
 }
 
 std::string BaseName(const std::string& path) {
@@ -469,6 +476,23 @@ void NormalizeImportedObjects(const std::vector<Object*>& objects, const std::ve
 }
 
 bool WriteProjectFile(const Document& doc, const std::string& path) {
+  for (const Object& object : doc.state.objects) {
+    const ArmatureBinding& binding = object.armatureBindingData;
+    if (binding.armatureIndex < 0) continue;
+    if (binding.armatureIndex >= static_cast<int>(doc.state.objects.size()) ||
+        object.armatureBinding != binding.armatureIndex ||
+        !doc.state.objects[static_cast<size_t>(binding.armatureIndex)].isArmature ||
+        binding.skinJointOrder.empty() || binding.skinJointOrder.size() != binding.inverseBind.size() ||
+        binding.skinJointOrder.size() > 4096) return false;
+    const Object& armature = doc.state.objects[static_cast<size_t>(binding.armatureIndex)];
+    for (int boneIndex : binding.skinJointOrder) {
+      if (boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) return false;
+    }
+    for (float value : binding.meshBindWorld.m) if (!std::isfinite(value)) return false;
+    for (const Mat4& matrix : binding.inverseBind) {
+      for (float value : matrix.m) if (!std::isfinite(value)) return false;
+    }
+  }
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   if (!out) return false;
   out.write(kProjectMagic, sizeof(kProjectMagic));
@@ -511,6 +535,7 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
       WritePod(out, bone.localRotation.x); WritePod(out, bone.localRotation.y);
       WritePod(out, bone.localRotation.z); WritePod(out, bone.localRotation.w);
       WritePod(out, bone.localScale.x); WritePod(out, bone.localScale.y); WritePod(out, bone.localScale.z);
+      WritePod(out, bone.nodeIndex);
     }
     const uint32_t animationCount = static_cast<uint32_t>(object.armature.animation.size());
     WritePod(out, animationCount);
@@ -528,6 +553,41 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
         WritePod(out, key.rotationQuat.z); WritePod(out, key.rotationQuat.w);
       }
     }
+    const uint32_t nodeCount = static_cast<uint32_t>(object.armature.nodes.size());
+    WritePod(out, nodeCount);
+    for (const RigNode& node : object.armature.nodes) {
+      WriteString(out, node.name);
+      WritePod(out, node.parent);
+      WritePod(out, node.translation.x); WritePod(out, node.translation.y); WritePod(out, node.translation.z);
+      WritePod(out, node.rotation.x); WritePod(out, node.rotation.y); WritePod(out, node.rotation.z); WritePod(out, node.rotation.w);
+      WritePod(out, node.scale.x); WritePod(out, node.scale.y); WritePod(out, node.scale.z);
+      WritePod(out, node.jointIndex); WritePod(out, node.objectIndex);
+    }
+    const uint32_t actionCount = static_cast<uint32_t>(object.armature.actions.size());
+    WritePod(out, actionCount);
+    for (const AnimationAction& action : object.armature.actions) {
+      WriteString(out, action.name);
+      WritePod(out, action.frameStart); WritePod(out, action.frameEnd); WritePod(out, action.fps);
+      const uint32_t trackCount = static_cast<uint32_t>(action.tracks.size());
+      WritePod(out, trackCount);
+      for (const AnimationTrack& track : action.tracks) {
+        WritePod(out, track.nodeIndex);
+        const uint8_t path = static_cast<uint8_t>(track.path);
+        const uint8_t interpolation = static_cast<uint8_t>(track.interpolation);
+        WritePod(out, path); WritePod(out, interpolation);
+        const uint32_t keyCount = static_cast<uint32_t>(track.keys.size());
+        WritePod(out, keyCount);
+        for (const AnimationKey& key : track.keys) {
+          WritePod(out, key.frame);
+          WritePod(out, key.vector.x); WritePod(out, key.vector.y); WritePod(out, key.vector.z);
+          WritePod(out, key.quaternion.x); WritePod(out, key.quaternion.y); WritePod(out, key.quaternion.z); WritePod(out, key.quaternion.w);
+          const uint32_t weightCount = static_cast<uint32_t>(key.weights.size());
+          WritePod(out, weightCount);
+          for (float weight : key.weights) WritePod(out, weight);
+        }
+      }
+    }
+    WritePod(out, object.armature.activeAction);
     const uint8_t isCurve = object.isCurve ? 1 : 0;
     WritePod(out, isCurve);
     const uint8_t curveClosed = object.curve.closed ? 1 : 0;
@@ -655,6 +715,35 @@ bool WriteProjectFile(const Document& doc, const std::string& path) {
       for (float weight : group.weights) WritePod(out, weight);
     }
     WriteMaterialTail(out, object.material);
+    const uint32_t morphCount = static_cast<uint32_t>(object.mesh.morphTargets.size());
+    WritePod(out, morphCount);
+    for (const MorphTarget& target : object.mesh.morphTargets) {
+      WriteString(out, target.name);
+      const uint32_t positionCount = static_cast<uint32_t>(target.positionDeltas.size());
+      WritePod(out, positionCount);
+      for (const Vec3& delta : target.positionDeltas) { WritePod(out, delta.x); WritePod(out, delta.y); WritePod(out, delta.z); }
+      const uint32_t normalCount = static_cast<uint32_t>(target.normalDeltas.size());
+      WritePod(out, normalCount);
+      for (const Vec3& delta : target.normalDeltas) { WritePod(out, delta.x); WritePod(out, delta.y); WritePod(out, delta.z); }
+    }
+    const uint32_t morphWeightCount = static_cast<uint32_t>(object.mesh.morphWeights.size());
+    WritePod(out, morphWeightCount);
+    for (float weight : object.mesh.morphWeights) WritePod(out, weight);
+    const ArmatureBinding& binding = object.armatureBindingData;
+    const uint8_t hasBinding = binding.armatureIndex >= 0 &&
+                               binding.skinJointOrder.size() == binding.inverseBind.size() &&
+                               !binding.skinJointOrder.empty() ? 1 : 0;
+    WritePod(out, hasBinding);
+    if (hasBinding) {
+      WritePod(out, binding.armatureIndex);
+      for (float value : binding.meshBindWorld.m) WritePod(out, value);
+      const uint32_t jointCount = static_cast<uint32_t>(binding.skinJointOrder.size());
+      WritePod(out, jointCount);
+      for (size_t ji = 0; ji < binding.skinJointOrder.size(); ++ji) {
+        WritePod(out, binding.skinJointOrder[ji]);
+        for (float value : binding.inverseBind[ji].m) WritePod(out, value);
+      }
+    }
   }
   const uint32_t active = static_cast<uint32_t>(doc.state.active);
   WritePod(out, active);
@@ -755,12 +844,12 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
   for (uint32_t oi = 0; oi < objectCount; ++oi) {
     Object object;
     if (!ReadString(in, object.name)) return false;
+    uint8_t isCurve = 0;
+    uint8_t curveClosed = 0;
     if (version >= 9) {
       uint8_t isText = 0;
       uint8_t isArmature = 0;
       uint8_t poseMode = 0;
-      uint8_t isCurve = 0;
-      uint8_t curveClosed = 0;
       if (!ReadString(in, object.textValue) || !ReadPod(in, object.textSize) ||
           (version >= 10 && !ReadPod(in, object.armatureBinding)) || !ReadPod(in, isText)) return false;
       uint32_t boneCount = 0;
@@ -789,16 +878,17 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
              for (float& value : bone.bindMatrix.m) if (!ReadPod(in, value)) return false;
              for (float& value : bone.localBindMatrix.m) if (!ReadPod(in, value)) return false;
              for (float& value : bone.inverseBindMatrix.m) if (!ReadPod(in, value)) return false;
-             if (!ReadPod(in, bone.localPosition.x) || !ReadPod(in, bone.localPosition.y) || !ReadPod(in, bone.localPosition.z) ||
-                 !ReadPod(in, bone.localRotation.x) || !ReadPod(in, bone.localRotation.y) ||
-                 !ReadPod(in, bone.localRotation.z) || !ReadPod(in, bone.localRotation.w) ||
-                 !ReadPod(in, bone.localScale.x) || !ReadPod(in, bone.localScale.y) || !ReadPod(in, bone.localScale.z)) return false;
-           }
+              if (!ReadPod(in, bone.localPosition.x) || !ReadPod(in, bone.localPosition.y) || !ReadPod(in, bone.localPosition.z) ||
+                  !ReadPod(in, bone.localRotation.x) || !ReadPod(in, bone.localRotation.y) ||
+                  !ReadPod(in, bone.localRotation.z) || !ReadPod(in, bone.localRotation.w) ||
+                  !ReadPod(in, bone.localScale.x) || !ReadPod(in, bone.localScale.y) || !ReadPod(in, bone.localScale.z)) return false;
+              if (version >= 12 && !ReadPod(in, bone.nodeIndex)) return false;
+            }
         }
         uint32_t animationCount = 0;
         if (!ReadPod(in, animationCount) || animationCount > 10000) return false;
         object.armature.animation.resize(animationCount);
-        for (auto& keys : object.armature.animation) {
+         for (auto& keys : object.armature.animation) {
           uint32_t keyCount = 0;
           if (!ReadPod(in, keyCount) || keyCount > 100000) return false;
           keys.resize(keyCount);
@@ -812,10 +902,125 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
                if (!ReadPod(in, hasQuaternion) || !ReadPod(in, key.rotationQuat.x) || !ReadPod(in, key.rotationQuat.y) ||
                    !ReadPod(in, key.rotationQuat.z) || !ReadPod(in, key.rotationQuat.w)) return false;
                key.hasQuaternion = hasQuaternion != 0;
-             }
+            }
           }
-        }
-      }
+          }
+         if (version >= 12) {
+           uint32_t nodeCount = 0;
+           if (!ReadPod(in, nodeCount) || nodeCount > 8192) return false;
+           object.armature.nodes.resize(nodeCount);
+           for (RigNode& node : object.armature.nodes) {
+             if (!ReadString(in, node.name) || !ReadPod(in, node.parent) ||
+                 !ReadPod(in, node.translation.x) || !ReadPod(in, node.translation.y) || !ReadPod(in, node.translation.z) ||
+                 !ReadPod(in, node.rotation.x) || !ReadPod(in, node.rotation.y) || !ReadPod(in, node.rotation.z) || !ReadPod(in, node.rotation.w) ||
+                 !ReadPod(in, node.scale.x) || !ReadPod(in, node.scale.y) || !ReadPod(in, node.scale.z) ||
+                 !ReadPod(in, node.jointIndex) || !ReadPod(in, node.objectIndex)) return false;
+             if (node.parent < -1 || node.parent >= static_cast<int>(nodeCount) || node.jointIndex < -1 ||
+                 node.jointIndex >= static_cast<int>(boneCount) || node.objectIndex < -1 || node.objectIndex >= static_cast<int>(objectCount) ||
+                 !std::isfinite(node.translation.x) || !std::isfinite(node.translation.y) || !std::isfinite(node.translation.z) ||
+                 !std::isfinite(node.rotation.x) || !std::isfinite(node.rotation.y) || !std::isfinite(node.rotation.z) || !std::isfinite(node.rotation.w) ||
+                 !std::isfinite(node.scale.x) || !std::isfinite(node.scale.y) || !std::isfinite(node.scale.z)) return false;
+           }
+           uint32_t actionCount = 0;
+           if (!ReadPod(in, actionCount) || actionCount > 1024) return false;
+           object.armature.actions.resize(actionCount);
+           size_t totalKeys = 0;
+           for (AnimationAction& action : object.armature.actions) {
+             if (!ReadString(in, action.name) || !ReadPod(in, action.frameStart) || !ReadPod(in, action.frameEnd) || !ReadPod(in, action.fps) ||
+                 action.frameStart < 1 || action.frameEnd < action.frameStart || action.frameEnd > 1000000 ||
+                 !std::isfinite(action.fps) || action.fps < 1.0f || action.fps > 120.0f) return false;
+             uint32_t trackCount = 0;
+             if (!ReadPod(in, trackCount) || trackCount > 32768) return false;
+             action.tracks.resize(trackCount);
+             for (AnimationTrack& track : action.tracks) {
+               uint8_t path = 0, interpolation = 0;
+               uint32_t keyCount = 0;
+               if (!ReadPod(in, track.nodeIndex) || !ReadPod(in, path) || !ReadPod(in, interpolation) || !ReadPod(in, keyCount) ||
+                   track.nodeIndex < 0 || track.nodeIndex >= static_cast<int>(nodeCount) || path > static_cast<uint8_t>(AnimationPath::Weights) ||
+                   interpolation > static_cast<uint8_t>(AnimationInterpolation::Step) || keyCount > 100000 ||
+                   totalKeys > 1000000 - keyCount) return false;
+               totalKeys += keyCount;
+               track.path = static_cast<AnimationPath>(path);
+               track.interpolation = static_cast<AnimationInterpolation>(interpolation);
+               track.keys.resize(keyCount);
+               int previousFrame = 0;
+               for (AnimationKey& key : track.keys) {
+                 uint32_t weightCount = 0;
+                 if (!ReadPod(in, key.frame) || !ReadPod(in, key.vector.x) || !ReadPod(in, key.vector.y) || !ReadPod(in, key.vector.z) ||
+                     !ReadPod(in, key.quaternion.x) || !ReadPod(in, key.quaternion.y) || !ReadPod(in, key.quaternion.z) || !ReadPod(in, key.quaternion.w) ||
+                     !ReadPod(in, weightCount) || key.frame < 1 || key.frame > 1000000 || key.frame <= previousFrame || weightCount > 32 ||
+                     (track.path == AnimationPath::Weights ? weightCount == 0 : weightCount != 0) ||
+                     !std::isfinite(key.vector.x) || !std::isfinite(key.vector.y) || !std::isfinite(key.vector.z) ||
+                     !std::isfinite(key.quaternion.x) || !std::isfinite(key.quaternion.y) || !std::isfinite(key.quaternion.z) || !std::isfinite(key.quaternion.w)) return false;
+                 previousFrame = key.frame;
+                 key.weights.resize(weightCount);
+                 for (float& weight : key.weights) if (!ReadPod(in, weight) || !std::isfinite(weight)) return false;
+                 if (track.path == AnimationPath::Rotation) {
+                   const float norm = key.quaternion.x * key.quaternion.x + key.quaternion.y * key.quaternion.y +
+                                      key.quaternion.z * key.quaternion.z + key.quaternion.w * key.quaternion.w;
+                   if (norm < 1.0e-16f) return false;
+                   key.quaternion = QuatNormalize(key.quaternion);
+                 }
+               }
+             }
+           }
+           if (!ReadPod(in, object.armature.activeAction) || object.armature.activeAction < -1 ||
+               object.armature.activeAction >= static_cast<int>(object.armature.actions.size())) return false;
+           for (Bone& bone : object.armature.bones) {
+             if (bone.nodeIndex < -1 || bone.nodeIndex >= static_cast<int>(nodeCount)) return false;
+           }
+         } else if (object.isArmature && !object.armature.bones.empty()) {
+           object.armature.nodes.reserve(object.armature.bones.size());
+           for (size_t bi = 0; bi < object.armature.bones.size(); ++bi) {
+             Bone& bone = object.armature.bones[bi];
+             bone.nodeIndex = static_cast<int>(bi);
+             RigNode node;
+             node.name = bone.name;
+             node.parent = bone.parent >= 0 && bone.parent < static_cast<int>(bi) ? bone.parent : -1;
+             node.jointIndex = static_cast<int>(bi);
+             node.translation = bone.hasSkinMatrices ? bone.localPosition : bone.head;
+             node.rotation = bone.hasSkinMatrices ? bone.localRotation : QuatFromEulerDegIO(bone.rotation);
+             node.scale = bone.hasSkinMatrices ? bone.localScale : bone.scale;
+             object.armature.nodes.push_back(std::move(node));
+           }
+           bool hasLegacyKeys = false;
+           int lastKey = 1;
+           for (const auto& keys : object.armature.animation) for (const BoneKeyframe& key : keys) {
+             hasLegacyKeys = true;
+             lastKey = std::max(lastKey, key.frame);
+           }
+           if (hasLegacyKeys) {
+             AnimationAction action;
+             action.name = "Action";
+             action.frameStart = object.armature.frameStart >= 1 ? object.armature.frameStart : 1;
+             action.frameEnd = object.armature.frameEnd >= action.frameStart ? object.armature.frameEnd : std::max(120, lastKey);
+             action.fps = std::isfinite(object.armature.fps) && object.armature.fps >= 1.0f && object.armature.fps <= 120.0f
+                              ? object.armature.fps : 24.0f;
+             if (action.frameEnd < lastKey) action.frameEnd = lastKey;
+             for (size_t bi = 0; bi < object.armature.animation.size() && bi < object.armature.bones.size(); ++bi) {
+               const int nodeIndex = object.armature.bones[bi].nodeIndex;
+               const auto& oldKeys = object.armature.animation[bi];
+               if (oldKeys.empty()) continue;
+               AnimationTrack translation{nodeIndex, AnimationPath::Translation, AnimationInterpolation::Linear, {}};
+               AnimationTrack rotation{nodeIndex, AnimationPath::Rotation, AnimationInterpolation::Linear, {}};
+               AnimationTrack scale{nodeIndex, AnimationPath::Scale, AnimationInterpolation::Linear, {}};
+               for (const BoneKeyframe& old : oldKeys) {
+                 AnimationKey kt; kt.frame = old.frame; kt.vector = old.position; translation.keys.push_back(kt);
+                 AnimationKey kr; kr.frame = old.frame; kr.quaternion = old.hasQuaternion &&
+                     std::isfinite(old.rotationQuat.x) && std::isfinite(old.rotationQuat.y) &&
+                     std::isfinite(old.rotationQuat.z) && std::isfinite(old.rotationQuat.w) ? QuatNormalize(old.rotationQuat) :
+                     QuatFromEulerDegIO(old.rotation); rotation.keys.push_back(kr);
+                 AnimationKey ks; ks.frame = old.frame; ks.vector = old.scale; scale.keys.push_back(ks);
+               }
+               action.tracks.push_back(std::move(translation));
+               action.tracks.push_back(std::move(rotation));
+               action.tracks.push_back(std::move(scale));
+             }
+             object.armature.actions.push_back(std::move(action));
+             object.armature.activeAction = 0;
+           }
+         }
+       }
       if (!ReadPod(in, isCurve) || !ReadPod(in, curveClosed) || !ReadPod(in, object.curve.renderResolution) ||
           !ReadPod(in, object.curve.viewportResolution)) return false;
       object.isCurve = isCurve != 0;
@@ -996,9 +1201,73 @@ bool ReadProjectFile(Document& doc, const std::string& path) {
       if (version >= 7) {
         if (!ReadMaterialTail(in, object.material, version)) return false;
       }
+      if (version >= 12) {
+        uint32_t targetCount = 0;
+        if (!ReadPod(in, targetCount) || targetCount > 32) return false;
+        size_t morphBytes = 0;
+        object.mesh.morphTargets.resize(targetCount);
+        for (MorphTarget& target : object.mesh.morphTargets) {
+          uint32_t positionCount = 0, normalCount = 0;
+          if (!ReadString(in, target.name) || !ReadPod(in, positionCount) ||
+              (positionCount != 0 && positionCount != vertexCount)) return false;
+          const size_t posBytes = static_cast<size_t>(positionCount) * sizeof(Vec3);
+          if (posBytes > 128ull * 1024ull * 1024ull - morphBytes) return false;
+          morphBytes += posBytes;
+          target.positionDeltas.resize(positionCount);
+          for (Vec3& delta : target.positionDeltas) {
+            if (!ReadPod(in, delta.x) || !ReadPod(in, delta.y) || !ReadPod(in, delta.z) ||
+                !std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z)) return false;
+          }
+          if (!ReadPod(in, normalCount) || (normalCount != 0 && normalCount != vertexCount)) return false;
+          const size_t normalBytes = static_cast<size_t>(normalCount) * sizeof(Vec3);
+          if (normalBytes > 128ull * 1024ull * 1024ull - morphBytes) return false;
+          morphBytes += normalBytes;
+          target.normalDeltas.resize(normalCount);
+          for (Vec3& delta : target.normalDeltas) {
+            if (!ReadPod(in, delta.x) || !ReadPod(in, delta.y) || !ReadPod(in, delta.z) ||
+                !std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z)) return false;
+          }
+        }
+        uint32_t weightCount = 0;
+        if (!ReadPod(in, weightCount) || weightCount != targetCount) return false;
+        object.mesh.morphWeights.resize(weightCount);
+        for (float& weight : object.mesh.morphWeights) {
+          if (!ReadPod(in, weight) || !std::isfinite(weight)) return false;
+        }
+        uint8_t hasBinding = 0;
+        if (!ReadPod(in, hasBinding) || hasBinding > 1) return false;
+        if (hasBinding) {
+          ArmatureBinding& binding = object.armatureBindingData;
+          uint32_t jointCount = 0;
+          if (!ReadPod(in, binding.armatureIndex) || binding.armatureIndex < 0 ||
+              binding.armatureIndex >= static_cast<int>(objectCount) || binding.armatureIndex == static_cast<int>(oi)) return false;
+          for (float& value : binding.meshBindWorld.m) if (!ReadPod(in, value) || !std::isfinite(value)) return false;
+          if (!ReadPod(in, jointCount) || jointCount == 0 || jointCount > 4096) return false;
+          binding.skinJointOrder.resize(jointCount);
+          binding.inverseBind.resize(jointCount);
+          for (size_t ji = 0; ji < jointCount; ++ji) {
+            if (!ReadPod(in, binding.skinJointOrder[ji])) return false;
+            for (float& value : binding.inverseBind[ji].m) if (!ReadPod(in, value) || !std::isfinite(value)) return false;
+          }
+        }
+      }
       SyncMeshAttributes(object.mesh);
     }
     st.objects.push_back(std::move(object));
+  }
+  if (version >= 12) {
+    for (const Object& object : st.objects) {
+      const ArmatureBinding& binding = object.armatureBindingData;
+      if (binding.armatureIndex < 0) continue;
+      if (binding.armatureIndex >= static_cast<int>(st.objects.size()) ||
+          !st.objects[static_cast<size_t>(binding.armatureIndex)].isArmature ||
+          object.armatureBinding != binding.armatureIndex ||
+          binding.skinJointOrder.size() != binding.inverseBind.size()) return false;
+      const Object& armature = st.objects[static_cast<size_t>(binding.armatureIndex)];
+      for (int boneIndex : binding.skinJointOrder) {
+        if (boneIndex < 0 || boneIndex >= static_cast<int>(armature.armature.bones.size())) return false;
+      }
+    }
   }
   uint32_t active = 0;
   uint32_t mode = 0;
@@ -1275,13 +1544,42 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     int material = -1;
     bool hasUV = false;
     bool hasColor = false;
+    int jointsAcc = -1;
+    int weightsAcc = -1;
+    std::vector<std::pair<int, int>> morphAccessors;
   };
   struct GlbMeshOut {
     std::string name;
     std::vector<GlbPrimOut> prims;
+    std::vector<std::string> morphNames;
+    std::vector<float> morphWeights;
   };
+  struct GlbSkinOut { std::vector<int> joints; std::vector<Mat4> inverseBind; int accessor = -1; };
+  std::vector<GlbSkinOut> skins;
+  std::vector<int> skinByOriginal(doc.state.objects.size(), -1);
   std::vector<GlbMeshOut> meshes;
   std::vector<int> meshByVisible(visible.size(), -1);
+  struct ExportRigNode { int armatureObject = -1; int rigIndex = -1; RigNode node; };
+  std::vector<ExportRigNode> extraRigNodes;
+  std::vector<std::vector<int>> rigNodeOutputs(doc.state.objects.size());
+  for (size_t original = 0; original < doc.state.objects.size(); ++original) {
+    const Object& armatureObject = doc.state.objects[original];
+    bool hasVisibleBinding = false;
+    for (size_t oi = 0; oi < visible.size(); ++oi) {
+      const Object& candidate = *visible[oi];
+      const int boundIndex = candidate.armatureBindingData.armatureIndex >= 0
+                                 ? candidate.armatureBindingData.armatureIndex : candidate.armatureBinding;
+      if (!candidate.mesh.Empty() && boundIndex == static_cast<int>(original)) { hasVisibleBinding = true; break; }
+    }
+    if (!armatureObject.isArmature || armatureObject.armature.nodes.empty() ||
+        (nodeByOriginal[original] < 0 && !hasVisibleBinding)) continue;
+    auto& outputs = rigNodeOutputs[original];
+    outputs.resize(armatureObject.armature.nodes.size(), -1);
+    for (size_t ri = 0; ri < armatureObject.armature.nodes.size(); ++ri) {
+      outputs[ri] = static_cast<int>(visible.size() + extraRigNodes.size());
+      extraRigNodes.push_back({static_cast<int>(original), static_cast<int>(ri), armatureObject.armature.nodes[ri]});
+    }
+  }
 
   auto addView = [&](size_t offset, size_t length, int target) {
     GlbView view;
@@ -1294,6 +1592,67 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   auto addAccessor = [&](const std::string& body) {
     accessorJson.push_back(body);
     return static_cast<int>(accessorJson.size()) - 1;
+  };
+  auto addFloatAccessor = [&](const std::vector<float>& values, int components, const char* type, bool bounds) {
+    Align4(bin);
+    const size_t offset = bin.size();
+    AppendBytes(bin, values.data(), values.size() * sizeof(float));
+    const int view = addView(offset, values.size() * sizeof(float), -1);
+    std::ostringstream body;
+    const int count = components > 0 ? static_cast<int>(values.size() / static_cast<size_t>(components)) : 0;
+    body << "{\"bufferView\":" << view << ",\"componentType\":5126,\"count\":" << count << ",\"type\":\"" << type << "\"";
+    if (bounds && count > 0 && components == 1) {
+      const auto range = std::minmax_element(values.begin(), values.end());
+      body << ",\"min\":[" << FmtG(*range.first) << "],\"max\":[" << FmtG(*range.second) << "]";
+    }
+    body << "}";
+    return addAccessor(body.str());
+  };
+  auto ensureSkin = [&](int objectIndex) -> int {
+    if (objectIndex < 0 || objectIndex >= static_cast<int>(doc.state.objects.size())) return -1;
+    if (skinByOriginal[static_cast<size_t>(objectIndex)] >= 0) return skinByOriginal[static_cast<size_t>(objectIndex)];
+    const Object& object = doc.state.objects[static_cast<size_t>(objectIndex)];
+    const int armatureIndex = object.armatureBindingData.armatureIndex >= 0
+                                  ? object.armatureBindingData.armatureIndex : object.armatureBinding;
+    if (armatureIndex < 0 || armatureIndex >= static_cast<int>(doc.state.objects.size())) return -1;
+    const Object& armatureObject = doc.state.objects[static_cast<size_t>(armatureIndex)];
+    if (!armatureObject.isArmature || armatureObject.armature.bones.empty() ||
+        rigNodeOutputs[static_cast<size_t>(armatureIndex)].empty()) return -1;
+    GlbSkinOut skin;
+    const ArmatureBinding& binding = object.armatureBindingData;
+    if (!binding.skinJointOrder.empty() && binding.skinJointOrder.size() == binding.inverseBind.size()) {
+      for (size_t slot = 0; slot < binding.skinJointOrder.size(); ++slot) {
+        const int boneIndex = binding.skinJointOrder[slot];
+        if (boneIndex < 0 || boneIndex >= static_cast<int>(armatureObject.armature.bones.size())) return -1;
+        const Bone& bone = armatureObject.armature.bones[static_cast<size_t>(boneIndex)];
+        int rigIndex = bone.nodeIndex;
+        if (rigIndex < 0 || rigIndex >= static_cast<int>(rigNodeOutputs[static_cast<size_t>(armatureIndex)].size())) {
+          for (size_t ni = 0; ni < armatureObject.armature.nodes.size(); ++ni) {
+            if (armatureObject.armature.nodes[ni].jointIndex == boneIndex) { rigIndex = static_cast<int>(ni); break; }
+          }
+        }
+        if (rigIndex < 0 || rigIndex >= static_cast<int>(rigNodeOutputs[static_cast<size_t>(armatureIndex)].size())) return -1;
+        skin.joints.push_back(rigNodeOutputs[static_cast<size_t>(armatureIndex)][static_cast<size_t>(rigIndex)]);
+        skin.inverseBind.push_back(binding.inverseBind[slot]);
+      }
+    } else {
+      for (size_t boneIndex = 0; boneIndex < armatureObject.armature.bones.size(); ++boneIndex) {
+        const Bone& bone = armatureObject.armature.bones[boneIndex];
+        int rigIndex = bone.nodeIndex;
+        if (rigIndex < 0 || rigIndex >= static_cast<int>(rigNodeOutputs[static_cast<size_t>(armatureIndex)].size())) {
+          for (size_t ni = 0; ni < armatureObject.armature.nodes.size(); ++ni) {
+            if (armatureObject.armature.nodes[ni].jointIndex == static_cast<int>(boneIndex)) { rigIndex = static_cast<int>(ni); break; }
+          }
+        }
+        if (rigIndex < 0 || rigIndex >= static_cast<int>(rigNodeOutputs[static_cast<size_t>(armatureIndex)].size())) return -1;
+        skin.joints.push_back(rigNodeOutputs[static_cast<size_t>(armatureIndex)][static_cast<size_t>(rigIndex)]);
+        skin.inverseBind.push_back(bone.inverseBindMatrix);
+      }
+    }
+    if (skin.joints.empty() || skin.joints.size() > 4096) return -1;
+    skinByOriginal[static_cast<size_t>(objectIndex)] = static_cast<int>(skins.size());
+    skins.push_back(std::move(skin));
+    return skinByOriginal[static_cast<size_t>(objectIndex)];
   };
   auto ensureTexture = [&](int imageIndex) -> int {
     if (imageIndex < 0 || imageIndex >= static_cast<int>(doc.state.images.size())) return -1;
@@ -1335,7 +1694,15 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   for (size_t oi = 0; oi < visible.size(); ++oi) {
     const Object& object = *visible[oi];
     if (object.mesh.Empty() && !object.HasEnabledModifiers()) continue;
-    const Mesh eval = EvaluateObject(object, &doc.state.objects, 0, true);
+    const int sourceObjectIndex = visibleOriginal[oi];
+    const bool wantsSkin = object.armatureBindingData.armatureIndex >= 0 || object.armatureBinding >= 0;
+    if (wantsSkin && object.HasEnabledModifiers()) return false;
+    const int skinIndex = wantsSkin ? ensureSkin(sourceObjectIndex) : -1;
+    if (wantsSkin && skinIndex < 0) return false;
+    Object exportObject = object;
+    exportObject.armatureBinding = -1;
+    exportObject.mesh.morphWeights.assign(exportObject.mesh.morphTargets.size(), 0.0f);
+    const Mesh eval = EvaluateObject(exportObject, &doc.state.objects, 0, true);
     if (eval.faces.empty()) continue;
     const Topology topo = BuildTopology(eval);
     std::vector<Vec3> faceNormals(eval.FaceCount());
@@ -1352,6 +1719,11 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     }
     GlbMeshOut meshOut;
     meshOut.name = JsonEscape(ObjName(object.name));
+    for (size_t ti = 0; ti < object.mesh.morphTargets.size(); ++ti) {
+      const MorphTarget& target = object.mesh.morphTargets[ti];
+      meshOut.morphNames.push_back(JsonEscape(target.name.empty() ? "Morph " + std::to_string(ti + 1) : target.name));
+      meshOut.morphWeights.push_back(ti < object.mesh.morphWeights.size() ? object.mesh.morphWeights[ti] : 0.0f);
+    }
     for (int slot = 0; slot < materialCount; ++slot) {
       if (!used[static_cast<size_t>(slot)]) continue;
       const Material& mat = object.MaterialSlot(slot);
@@ -1370,7 +1742,10 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
       std::vector<float> normals;
       std::vector<float> uvs;
       std::vector<float> colors;
+      std::vector<uint16_t> joints;
+      std::vector<float> skinWeights;
       std::vector<uint32_t> indices;
+      std::vector<int> sourceVertices;
       Vec3 minP{0.0f, 0.0f, 0.0f};
       Vec3 maxP{0.0f, 0.0f, 0.0f};
       bool anyPoint = false;
@@ -1392,6 +1767,7 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
           }
           const Vec3 nrm = LengthSq(normalSum) > 1.0e-10f ? Normalize(normalSum) : faceNormals[static_cast<size_t>(f)];
           const Vec3& p = eval.positions[static_cast<size_t>(v)];
+          sourceVertices.push_back(v);
           positions.push_back(p.x);
           positions.push_back(p.y);
           positions.push_back(p.z);
@@ -1442,6 +1818,45 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
         continue;
       }
 
+      if (skinIndex >= 0) {
+        const Object& armatureObject = doc.state.objects[static_cast<size_t>(object.armatureBindingData.armatureIndex >= 0
+                                               ? object.armatureBindingData.armatureIndex : object.armatureBinding)];
+        const GlbSkinOut& skin = skins[static_cast<size_t>(skinIndex)];
+        std::vector<int> boneBySlot;
+        if (!object.armatureBindingData.skinJointOrder.empty()) boneBySlot = object.armatureBindingData.skinJointOrder;
+        else {
+          boneBySlot.resize(skin.joints.size());
+          for (size_t bi = 0; bi < boneBySlot.size(); ++bi) boneBySlot[bi] = static_cast<int>(bi);
+        }
+        if (boneBySlot.size() != skin.joints.size()) return false;
+        for (int sourceVertex : sourceVertices) {
+          std::vector<std::pair<float, uint16_t>> influences;
+          for (size_t jointSlot = 0; jointSlot < boneBySlot.size(); ++jointSlot) {
+            const int boneIndex = boneBySlot[jointSlot];
+            if (boneIndex < 0 || boneIndex >= static_cast<int>(armatureObject.armature.bones.size()) ||
+                boneIndex >= static_cast<int>(object.mesh.vertexGroups.size())) return false;
+            const auto& groupWeights = object.mesh.vertexGroups[static_cast<size_t>(boneIndex)].weights;
+            if (sourceVertex >= 0 && sourceVertex < static_cast<int>(groupWeights.size())) {
+              const float weight = groupWeights[static_cast<size_t>(sourceVertex)];
+              if (std::isfinite(weight) && weight > 0.0f) influences.emplace_back(weight, static_cast<uint16_t>(jointSlot));
+            }
+          }
+          std::stable_sort(influences.begin(), influences.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+          if (influences.size() > 4) influences.resize(4);
+          float total = 0.0f;
+          for (const auto& influence : influences) total += influence.first;
+          for (int k = 0; k < 4; ++k) {
+            if (k < static_cast<int>(influences.size()) && total > 1.0e-8f) {
+              joints.push_back(influences[static_cast<size_t>(k)].second);
+              skinWeights.push_back(influences[static_cast<size_t>(k)].first / total);
+            } else {
+              joints.push_back(0);
+              skinWeights.push_back(k == 0 && (influences.empty() || total <= 1.0e-8f) ? 1.0f : 0.0f);
+            }
+          }
+        }
+      }
+
       auto appendVecFloats = [&](const std::vector<float>& values, int target) {
         Align4(bin);
         const size_t offset = bin.size();
@@ -1459,6 +1874,17 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
       int colorView = -1;
       if (hasUV) uvView = appendVecFloats(uvs, 34962);
       if (hasColor) colorView = appendVecFloats(colors, 34962);
+      if (skinIndex >= 0) {
+        Align4(bin);
+        const size_t jointsOffset = bin.size();
+        AppendBytes(bin, joints.data(), joints.size() * sizeof(uint16_t));
+        const int jointsView = addView(jointsOffset, joints.size() * sizeof(uint16_t), 34962);
+        std::ostringstream jointsBody;
+        jointsBody << "{\"bufferView\":" << jointsView << ",\"componentType\":5123,\"count\":" << sourceVertices.size()
+                   << ",\"type\":\"VEC4\"}";
+        prim.jointsAcc = addAccessor(jointsBody.str());
+        prim.weightsAcc = addFloatAccessor(skinWeights, 4, "VEC4", false);
+      }
       Align4(bin);
       const size_t idxOffset = bin.size();
       AppendBytes(bin, indices.data(), indices.size() * sizeof(uint32_t));
@@ -1490,6 +1916,32 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
           << ",\"type\":\"VEC4\"}";
         prim.colorAcc = addAccessor(b.str());
       }
+      for (const MorphTarget& target : eval.morphTargets) {
+        if ((!target.positionDeltas.empty() && target.positionDeltas.size() != eval.positions.size()) ||
+            (!target.normalDeltas.empty() && target.normalDeltas.size() != eval.positions.size())) return false;
+        std::vector<float> positionDeltas;
+        std::vector<float> normalDeltas;
+        positionDeltas.reserve(sourceVertices.size() * 3);
+        if (!target.normalDeltas.empty()) normalDeltas.reserve(sourceVertices.size() * 3);
+        for (int source : sourceVertices) {
+          const Vec3 p = target.positionDeltas.empty() ? Vec3{} : target.positionDeltas[static_cast<size_t>(source)];
+          positionDeltas.insert(positionDeltas.end(), {p.x, p.y, p.z});
+          if (!target.normalDeltas.empty()) {
+            const Vec3 n = target.normalDeltas[static_cast<size_t>(source)];
+            normalDeltas.insert(normalDeltas.end(), {n.x, n.y, n.z});
+          }
+        }
+        auto addVec3Accessor = [&](const std::vector<float>& values) {
+          const int view = appendVecFloats(values, 34962);
+          std::ostringstream body;
+          body << "{\"bufferView\":" << view << ",\"componentType\":5126,\"count\":" << sourceVertices.size()
+               << ",\"type\":\"VEC3\"}";
+          return addAccessor(body.str());
+        };
+        const int positionAccessor = addVec3Accessor(positionDeltas);
+        const int normalAccessor = normalDeltas.empty() ? -1 : addVec3Accessor(normalDeltas);
+        prim.morphAccessors.emplace_back(positionAccessor, normalAccessor);
+      }
       {
         std::ostringstream b;
         b << "{\"bufferView\":" << idxView << ",\"componentType\":5125,\"count\":" << indices.size()
@@ -1510,6 +1962,18 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   }
   if (validCount == 0) return false;
 
+  for (GlbSkinOut& skin : skins) {
+    std::vector<float> matrices;
+    matrices.reserve(skin.inverseBind.size() * 16);
+    for (const Mat4& matrix : skin.inverseBind) {
+      for (float value : matrix.m) {
+        if (!std::isfinite(value)) return false;
+        matrices.push_back(value);
+      }
+    }
+    skin.accessor = addFloatAccessor(matrices, 16, "MAT4", false);
+  }
+
   std::vector<std::vector<int>> children(visible.size());
   std::vector<int> roots;
   for (size_t oi = 0; oi < visible.size(); ++oi) {
@@ -1520,6 +1984,23 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     }
     if (parentNode >= 0) children[static_cast<size_t>(parentNode)].push_back(static_cast<int>(oi));
     else roots.push_back(static_cast<int>(oi));
+  }
+  children.resize(visible.size() + extraRigNodes.size());
+  for (size_t extraIndex = 0; extraIndex < extraRigNodes.size(); ++extraIndex) {
+    const ExportRigNode& extra = extraRigNodes[extraIndex];
+    const RigNode& rigNode = extra.node;
+    const auto& outputs = rigNodeOutputs[static_cast<size_t>(extra.armatureObject)];
+    int parentOutput = -1;
+    if (rigNode.parent >= 0 && rigNode.parent < static_cast<int>(outputs.size())) {
+      parentOutput = outputs[static_cast<size_t>(rigNode.parent)];
+    } else {
+      parentOutput = nodeByOriginal[static_cast<size_t>(extra.armatureObject)];
+    }
+    if (parentOutput >= 0 && parentOutput < static_cast<int>(children.size())) {
+      children[static_cast<size_t>(parentOutput)].push_back(static_cast<int>(visible.size() + extraIndex));
+    } else {
+      roots.push_back(static_cast<int>(visible.size() + extraIndex));
+    }
   }
 
   std::ostringstream json;
@@ -1548,14 +2029,42 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   for (size_t mi = 0; mi < meshes.size(); ++mi) {
     if (mi > 0) meshesJson << ",";
     const GlbMeshOut& mesh = meshes[mi];
-    meshesJson << "{\"name\":\"" << mesh.name << "\",\"primitives\":[";
+    meshesJson << "{\"name\":\"" << mesh.name << "\"";
+    if (!mesh.morphWeights.empty()) {
+      meshesJson << ",\"weights\":[";
+      for (size_t wi = 0; wi < mesh.morphWeights.size(); ++wi) {
+        if (wi) meshesJson << ",";
+        meshesJson << FmtG(mesh.morphWeights[wi]);
+      }
+      meshesJson << "],\"extras\":{\"targetNames\":[";
+      for (size_t ni = 0; ni < mesh.morphNames.size(); ++ni) {
+        if (ni) meshesJson << ",";
+        meshesJson << "\"" << mesh.morphNames[ni] << "\"";
+      }
+      meshesJson << "]}";
+    }
+    meshesJson << ",\"primitives\":[";
     for (size_t pi = 0; pi < mesh.prims.size(); ++pi) {
       if (pi > 0) meshesJson << ",";
       const GlbPrimOut& prim = mesh.prims[pi];
       meshesJson << "{\"attributes\":{\"POSITION\":" << prim.posAcc << ",\"NORMAL\":" << prim.normAcc;
       if (prim.hasUV) meshesJson << ",\"TEXCOORD_0\":" << prim.uvAcc;
       if (prim.hasColor) meshesJson << ",\"COLOR_0\":" << prim.colorAcc;
-      meshesJson << "},\"indices\":" << prim.idxAcc << ",\"material\":" << prim.material << ",\"mode\":4}";
+      if (prim.jointsAcc >= 0 && prim.weightsAcc >= 0) {
+        meshesJson << ",\"JOINTS_0\":" << prim.jointsAcc << ",\"WEIGHTS_0\":" << prim.weightsAcc;
+      }
+      meshesJson << "},\"indices\":" << prim.idxAcc << ",\"material\":" << prim.material << ",\"mode\":4";
+      if (!prim.morphAccessors.empty()) {
+        meshesJson << ",\"targets\":[";
+        for (size_t ti = 0; ti < prim.morphAccessors.size(); ++ti) {
+          if (ti) meshesJson << ",";
+          meshesJson << "{\"POSITION\":" << prim.morphAccessors[ti].first;
+          if (prim.morphAccessors[ti].second >= 0) meshesJson << ",\"NORMAL\":" << prim.morphAccessors[ti].second;
+          meshesJson << "}";
+        }
+        meshesJson << "]";
+      }
+      meshesJson << "}";
     }
     meshesJson << "]}";
   }
@@ -1607,6 +2116,8 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     if (oi > 0) nodes << ",";
     nodes << "{\"name\":\"" << JsonEscape(ObjName(object.name)) << "\"";
     if (meshByVisible[oi] >= 0) nodes << ",\"mesh\":" << meshByVisible[oi];
+    const int nodeSkin = skinByOriginal[static_cast<size_t>(visibleOriginal[oi])];
+    if (nodeSkin >= 0) nodes << ",\"skin\":" << nodeSkin;
     if (LengthSq(object.position) > 0.0f) {
       nodes << ",\"translation\":[" << FmtG(object.position.x) << "," << FmtG(object.position.y) << ","
             << FmtG(object.position.z) << "]";
@@ -1630,10 +2141,131 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
     }
     nodes << "}";
   }
+  for (size_t ri = 0; ri < extraRigNodes.size(); ++ri) {
+    if (visible.size() + ri > 0) nodes << ",";
+    const RigNode& rigNode = extraRigNodes[ri].node;
+    nodes << "{\"name\":\"" << JsonEscape(rigNode.name.empty() ? "Node" : rigNode.name) << "\"";
+    if (LengthSq(rigNode.translation) > 0.0f) {
+      nodes << ",\"translation\":[" << FmtG(rigNode.translation.x) << "," << FmtG(rigNode.translation.y) << ","
+            << FmtG(rigNode.translation.z) << "]";
+    }
+    if (std::fabs(rigNode.rotation.x) > 1.0e-6f || std::fabs(rigNode.rotation.y) > 1.0e-6f ||
+        std::fabs(rigNode.rotation.z) > 1.0e-6f || std::fabs(rigNode.rotation.w - 1.0f) > 1.0e-6f) {
+      nodes << ",\"rotation\":[" << FmtG(rigNode.rotation.x) << "," << FmtG(rigNode.rotation.y) << ","
+            << FmtG(rigNode.rotation.z) << "," << FmtG(rigNode.rotation.w) << "]";
+    }
+    if (std::fabs(rigNode.scale.x - 1.0f) > 1.0e-6f || std::fabs(rigNode.scale.y - 1.0f) > 1.0e-6f ||
+        std::fabs(rigNode.scale.z - 1.0f) > 1.0e-6f) {
+      nodes << ",\"scale\":[" << FmtG(rigNode.scale.x) << "," << FmtG(rigNode.scale.y) << "," << FmtG(rigNode.scale.z) << "]";
+    }
+    const std::vector<int>& rigChildren = children[visible.size() + ri];
+    if (!rigChildren.empty()) {
+      nodes << ",\"children\":[";
+      for (size_t ci = 0; ci < rigChildren.size(); ++ci) {
+        if (ci) nodes << ",";
+        nodes << rigChildren[ci];
+      }
+      nodes << "]";
+    }
+    nodes << "}";
+  }
+
+  std::ostringstream animationsJson;
+  bool firstAnimation = true;
+  for (size_t armatureIndex = 0; armatureIndex < doc.state.objects.size(); ++armatureIndex) {
+    const Object& armatureObject = doc.state.objects[armatureIndex];
+    if (!armatureObject.isArmature || rigNodeOutputs[armatureIndex].empty()) continue;
+    const Armature& armature = armatureObject.armature;
+    const std::vector<int>& rigOutputs = rigNodeOutputs[armatureIndex];
+    for (const AnimationAction& action : armature.actions) {
+      if (action.frameStart < 1 || action.frameEnd < action.frameStart || action.frameEnd > 1000000 ||
+          !std::isfinite(action.fps) || action.fps < 1.0f || action.fps > 120.0f) return false;
+      std::ostringstream samplersJson;
+      std::ostringstream channelsJson;
+      size_t channelCount = 0;
+      for (const AnimationTrack& track : action.tracks) {
+        if (track.nodeIndex < 0 || track.nodeIndex >= static_cast<int>(rigOutputs.size()) || track.keys.empty() ||
+            track.keys.size() > 100000) return false;
+        int targetNode = rigOutputs[static_cast<size_t>(track.nodeIndex)];
+        int components = 0;
+        const char* accessorType = "VEC3";
+        const char* pathName = nullptr;
+        if (track.path == AnimationPath::Translation) { components = 3; pathName = "translation"; }
+        else if (track.path == AnimationPath::Rotation) { components = 4; accessorType = "VEC4"; pathName = "rotation"; }
+        else if (track.path == AnimationPath::Scale) { components = 3; pathName = "scale"; }
+        else if (track.path == AnimationPath::Weights) {
+          pathName = "weights";
+          const int objectIndex = armature.nodes[static_cast<size_t>(track.nodeIndex)].objectIndex;
+          if (objectIndex < 0 || objectIndex >= static_cast<int>(nodeByOriginal.size())) return false;
+          targetNode = nodeByOriginal[static_cast<size_t>(objectIndex)];
+          if (targetNode < 0 || meshByVisible[static_cast<size_t>(targetNode)] < 0) return false;
+          const Object& meshObject = doc.state.objects[static_cast<size_t>(objectIndex)];
+          components = static_cast<int>(meshObject.mesh.morphTargets.size());
+          if (components <= 0 || components > 32) return false;
+          accessorType = "SCALAR";
+        } else return false;
+        if (targetNode < 0 || track.interpolation > AnimationInterpolation::Step) return false;
+        std::vector<float> times;
+        std::vector<float> values;
+        times.reserve(track.keys.size());
+        values.reserve(track.keys.size() * static_cast<size_t>(components));
+        int previousFrame = 0;
+        for (const AnimationKey& key : track.keys) {
+          if (key.frame < action.frameStart || key.frame > action.frameEnd || key.frame <= previousFrame) return false;
+          previousFrame = key.frame;
+          times.push_back(static_cast<float>(key.frame - action.frameStart) / action.fps);
+          if (track.path == AnimationPath::Rotation) {
+            const float norm = key.quaternion.x * key.quaternion.x + key.quaternion.y * key.quaternion.y +
+                               key.quaternion.z * key.quaternion.z + key.quaternion.w * key.quaternion.w;
+            if (!std::isfinite(norm) || norm < 1.0e-16f) return false;
+            const Quat q = QuatNormalize(key.quaternion);
+            values.insert(values.end(), {q.x, q.y, q.z, q.w});
+          } else if (track.path == AnimationPath::Weights) {
+            if (key.weights.size() != static_cast<size_t>(components)) return false;
+            for (float value : key.weights) {
+              if (!std::isfinite(value)) return false;
+              values.push_back(value);
+            }
+          } else {
+            if (!std::isfinite(key.vector.x) || !std::isfinite(key.vector.y) || !std::isfinite(key.vector.z)) return false;
+            values.insert(values.end(), {key.vector.x, key.vector.y, key.vector.z});
+          }
+        }
+        const int inputAccessor = addFloatAccessor(times, 1, "SCALAR", true);
+        const int outputAccessor = addFloatAccessor(values, components, accessorType, false);
+        if (channelCount) { samplersJson << ","; channelsJson << ","; }
+        samplersJson << "{\"input\":" << inputAccessor << ",\"output\":" << outputAccessor
+                     << ",\"interpolation\":\"" << (track.interpolation == AnimationInterpolation::Step ? "STEP" : "LINEAR") << "\"}";
+        channelsJson << "{\"sampler\":" << channelCount << ",\"target\":{\"node\":" << targetNode
+                     << ",\"path\":\"" << pathName << "\"}}";
+        ++channelCount;
+      }
+      if (!firstAnimation) animationsJson << ",";
+      firstAnimation = false;
+      animationsJson << "{\"name\":\"" << JsonEscape(action.name) << "\",\"samplers\":[" << samplersJson.str()
+                     << "],\"channels\":[" << channelsJson.str() << "],\"extras\":{\"caligo\":{\"fps\":"
+                     << FmtG(action.fps) << ",\"frameStart\":" << action.frameStart << ",\"frameEnd\":"
+                     << action.frameEnd << "}}}";
+    }
+  }
 
   json << "\"nodes\":[" << nodes.str() << "],";
   json << "\"meshes\":[" << meshesJson.str() << "],";
   json << "\"materials\":[" << materialsJson.str() << "],";
+  if (!firstAnimation) json << "\"animations\":[" << animationsJson.str() << "],";
+  if (!skins.empty()) {
+    json << "\"skins\":[";
+    for (size_t si = 0; si < skins.size(); ++si) {
+      if (si) json << ",";
+      json << "{\"inverseBindMatrices\":" << skins[si].accessor << ",\"joints\":[";
+      for (size_t ji = 0; ji < skins[si].joints.size(); ++ji) {
+        if (ji) json << ",";
+        json << skins[si].joints[ji];
+      }
+      json << "]}";
+    }
+    json << "],";
+  }
   if (!images.empty()) {
     std::ostringstream imagesJson;
     for (size_t ii = 0; ii < images.size(); ++ii) {
@@ -1668,8 +2300,14 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   std::string jsonText = json.str();
   while (jsonText.size() % 4 != 0) jsonText.push_back(' ');
   Align4(bin);
-  const uint32_t totalLength = 12 + 8 + static_cast<uint32_t>(jsonText.size()) + 8 + static_cast<uint32_t>(bin.size());
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  constexpr size_t kMaxGlbBytes = 256ull * 1024ull * 1024ull;
+  if (jsonText.size() > kMaxGlbBytes || bin.size() > kMaxGlbBytes ||
+      jsonText.size() > kMaxGlbBytes - 28 || bin.size() > kMaxGlbBytes - 28 - jsonText.size()) return false;
+  const size_t totalSize = 28 + jsonText.size() + bin.size();
+  if (totalSize > std::numeric_limits<uint32_t>::max()) return false;
+  const uint32_t totalLength = static_cast<uint32_t>(totalSize);
+  const std::string temporaryPath = path + ".tmp";
+  std::ofstream out(temporaryPath, std::ios::binary | std::ios::trunc);
   if (!out) return false;
   out.write("glTF", 4);
   const uint32_t version = 2;
@@ -1685,7 +2323,12 @@ bool ExportGLBFile(const Document& doc, const std::string& path) {
   const uint32_t binType = 0x004E4942u;
   WritePod(out, binType);
   if (!bin.empty()) out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
-  return static_cast<bool>(out);
+  out.close();
+  if (!out || std::rename(temporaryPath.c_str(), path.c_str()) != 0) {
+    std::remove(temporaryPath.c_str());
+    return false;
+  }
+  return true;
 }
 bool ImportOBJFile(Document& doc, const std::string& path) {
   std::ifstream in(path);
@@ -2289,6 +2932,18 @@ bool LoadGltfContext(const std::string& path, bool binary, GltfContext& ctx, std
     if (error) *error = "Arquivo sem cabeçalho glTF";
     return false;
   }
+  for (const char* collection : {"buffers", "images"}) {
+    const JValue* entries = ctx.root.Get(collection);
+    if (!entries || entries->kind != JValue::Kind::Array) continue;
+    for (const JValue& entry : entries->array) {
+      const JValue* uri = entry.Get("uri");
+      if (uri && (uri->kind != JValue::Kind::String ||
+                  (!uri->string.empty() && uri->string.rfind("data:", 0) != 0))) {
+        if (error) *error = std::string("URI externa não permitida em glTF: ") + collection;
+        return false;
+      }
+    }
+  }
   const std::string baseDir = DirName(path);
   const JValue* buffers = ctx.root.Get("buffers");
   if (buffers && buffers->kind == JValue::Kind::Array) {
@@ -2579,6 +3234,7 @@ struct ImportBudget {
   // 0 disables the explicit budget and lets the allocator set the physical limit.
   size_t maxBytes = 0;
   size_t usedBytes = 0;
+  size_t morphBytes = 0;
 };
 
 bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Mat4& world, Mesh& out,
@@ -2719,7 +3375,7 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
                        ResolveAccessor(ctx, weightsNode->Int(-1), 4, &weightsView) &&
                        (jointsView.componentType == 5121 || jointsView.componentType == 5123) &&
                        jointsView.count == posView.count && weightsView.count == posView.count;
-   if (hasSkin) {
+  if (hasSkin) {
      std::unordered_map<int, size_t> groupByJoint;
      for (int joint = 0; joint < 4; ++joint) {
        for (int vertex = 0; vertex < posView.count; ++vertex) {
@@ -2743,8 +3399,52 @@ bool BuildMeshFromPrimitive(const GltfContext& ctx, const JValue& prim, const Ma
       }
     }
   }
+  const JValue* targets = prim.Get("targets");
+  if (targets) {
+    if (targets->kind != JValue::Kind::Array || targets->array.size() > 32) return false;
+    const size_t morphBytesPerVertex = targets->array.size() * sizeof(Vec3) * 2;
+    constexpr size_t kMorphBudget = 128ull * 1024ull * 1024ull;
+    if (morphBytesPerVertex > 0 && vertexCount > (kMorphBudget - std::min(kMorphBudget, budget.morphBytes)) / morphBytesPerVertex) {
+      *tooHeavy = true;
+      return false;
+    }
+    const size_t morphBytes = vertexCount * morphBytesPerVertex;
+    if (budget.maxBytes > 0 && (morphBytes > budget.maxBytes || budget.usedBytes > budget.maxBytes - morphBytes)) {
+      *tooHeavy = true;
+      return false;
+    }
+    budget.morphBytes += morphBytes;
+    budget.usedBytes += morphBytes;
+    for (const JValue& targetNode : targets->array) {
+      MorphTarget target;
+      for (const char* unsupported : {"TANGENT"}) {
+        if (targetNode.Get(unsupported)) return false;
+      }
+      if (const JValue* position = targetNode.Get("POSITION")) {
+        AccessorView view;
+        if (!ResolveAccessor(ctx, position->Int(-1), 3, &view) || view.count != posView.count) return false;
+        target.positionDeltas.resize(vertexCount);
+        for (int i = 0; i < view.count; ++i) {
+          Vec3& delta = target.positionDeltas[static_cast<size_t>(i)];
+          delta = {ReadAccessorFloat(view, i, 0), ReadAccessorFloat(view, i, 1), ReadAccessorFloat(view, i, 2)};
+          if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z)) return false;
+        }
+      }
+      if (const JValue* normal = targetNode.Get("NORMAL")) {
+        AccessorView view;
+        if (!ResolveAccessor(ctx, normal->Int(-1), 3, &view) || view.count != posView.count) return false;
+        target.normalDeltas.resize(vertexCount);
+        for (int i = 0; i < view.count; ++i) {
+          Vec3& delta = target.normalDeltas[static_cast<size_t>(i)];
+          delta = {ReadAccessorFloat(view, i, 0), ReadAccessorFloat(view, i, 1), ReadAccessorFloat(view, i, 2)};
+          if (!std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z)) return false;
+        }
+      }
+      out.morphTargets.push_back(std::move(target));
+    }
+  }
   // Welding is only worth its temporary memory on small meshes; glTF meshes are already indexed.
-  if (out.positions.size() <= 100000) {
+  if (out.positions.size() <= 100000 && out.morphTargets.empty()) {
     WeldVertices(out, 1.0e-5f);
     CompactMesh(out);
   }
@@ -2797,6 +3497,10 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
   bool anyUV = false;
   bool anyColor = false;
   size_t cornerCount = 0;
+  auto appendDeltas = [](std::vector<Vec3>& destination, const std::vector<Vec3>& source, size_t count) {
+    if (source.size() == count) destination.insert(destination.end(), source.begin(), source.end());
+    else destination.resize(destination.size() + count, Vec3{});
+  };
   auto mergeVertexGroups = [&](const Mesh& part, int baseVertex) {
     for (const VertexGroup& source : part.vertexGroups) {
       int target = -1;
@@ -2875,6 +3579,24 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
     const bool partHasColor = part.cornerColor.size() == part.CornerCount();
     ensureCornerLayers(oldCorners, partHasUV, partHasColor, part);
     const int baseVertex = static_cast<int>(merged.positions.size());
+    if (part.morphTargets.size() > merged.morphTargets.size()) {
+      const size_t previousVertices = merged.positions.size();
+      merged.morphTargets.resize(part.morphTargets.size());
+      for (MorphTarget& target : merged.morphTargets) {
+        if (target.positionDeltas.empty() && previousVertices > 0) target.positionDeltas.resize(previousVertices, Vec3{});
+        if (target.normalDeltas.empty() && previousVertices > 0) target.normalDeltas.resize(previousVertices, Vec3{});
+      }
+    }
+    for (size_t ti = 0; ti < merged.morphTargets.size(); ++ti) {
+      const MorphTarget* source = ti < part.morphTargets.size() ? &part.morphTargets[ti] : nullptr;
+      if (source) {
+        appendDeltas(merged.morphTargets[ti].positionDeltas, source->positionDeltas, part.positions.size());
+        appendDeltas(merged.morphTargets[ti].normalDeltas, source->normalDeltas, part.positions.size());
+      } else {
+        merged.morphTargets[ti].positionDeltas.resize(merged.morphTargets[ti].positionDeltas.size() + part.positions.size(), Vec3{});
+        merged.morphTargets[ti].normalDeltas.resize(merged.morphTargets[ti].normalDeltas.size() + part.positions.size(), Vec3{});
+      }
+    }
     merged.positions.insert(merged.positions.end(), part.positions.begin(), part.positions.end());
     mergeVertexGroups(part, baseVertex);
     for (Face face : part.faces) {
@@ -2893,6 +3615,26 @@ bool BuildGltfNodeObject(const GltfContext& ctx, const JValue& meshJ, const std:
     }
   }
   if (!anyNonZeroSlot) merged.faceMaterial.clear();
+  if (!merged.morphTargets.empty()) {
+    const JValue* weights = meshJ.Get("weights");
+    merged.morphWeights.assign(merged.morphTargets.size(), 0.0f);
+    if (weights) {
+      if (weights->kind != JValue::Kind::Array || weights->array.size() != merged.morphTargets.size()) return false;
+      for (size_t i = 0; i < weights->array.size(); ++i) {
+        const double value = weights->array[i].Num(std::numeric_limits<double>::quiet_NaN());
+        if (!std::isfinite(value) || !std::isfinite(static_cast<float>(value))) return false;
+        merged.morphWeights[i] = static_cast<float>(value);
+      }
+    }
+    const JValue* extras = meshJ.Get("extras");
+    const JValue* names = extras ? extras->Get("targetNames") : nullptr;
+    for (size_t i = 0; i < merged.morphTargets.size(); ++i) {
+      if (names && names->kind == JValue::Kind::Array && i < names->array.size()) {
+        merged.morphTargets[i].name = names->array[i].Str();
+      }
+      if (merged.morphTargets[i].name.empty()) merged.morphTargets[i].name = "Morph " + std::to_string(i + 1);
+    }
+  }
   SyncMeshAttributes(merged);
   object.mesh = std::move(merged);
   return true;
@@ -2905,6 +3647,22 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     doc.lastError = error.empty() ? std::string("Não foi possível ler o arquivo GLB/GLTF") : error;
     return false;
   }
+  doc.lastError.clear();
+  struct ImportRollback {
+    Document& doc;
+    size_t objects;
+    size_t images;
+    size_t lights;
+    int active;
+    bool committed = false;
+    ~ImportRollback() {
+      if (committed) return;
+      doc.state.objects.resize(objects);
+      doc.state.images.resize(images);
+      doc.state.lights.resize(lights);
+      doc.state.active = active;
+    }
+  } rollback{doc, doc.state.objects.size(), doc.state.images.size(), doc.state.lights.size(), doc.state.active};
 
   const JValue* meshesJson = ctx.root.Get("meshes");
   if (!meshesJson || meshesJson->kind != JValue::Kind::Array || meshesJson->array.empty()) {
@@ -2922,6 +3680,24 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   ImportBudget budget;
   budget.maxBytes = doc.MemoryBudget();
   bool tooHeavy = false;
+  auto chargeImport = [&](size_t count, size_t elementSize) {
+    if (elementSize && count > std::numeric_limits<size_t>::max() / elementSize) {
+      tooHeavy = true;
+      doc.lastError = "Tamanho do import excede o limite";
+      return false;
+    }
+    const size_t bytes = count * elementSize;
+    if (bytes > std::numeric_limits<size_t>::max() - budget.usedBytes ||
+        (budget.maxBytes > 0 && (bytes > budget.maxBytes || budget.usedBytes > budget.maxBytes - bytes))) {
+      tooHeavy = true;
+      doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
+                                          : "Tamanho do import excede o limite";
+      return false;
+    }
+    budget.usedBytes += bytes;
+    return true;
+  };
+  size_t totalAnimationKeys = 0;
   std::vector<ImportNode> importNodes;
   const JValue* scenes = ctx.root.Get("scenes");
   const JValue* nodes = ctx.root.Get("nodes");
@@ -3108,7 +3884,7 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
     }
   }
 
-  const size_t firstNew = doc.state.objects.size();
+  const size_t firstNew = rollback.objects;
   const int rootIndex = static_cast<int>(firstNew);
   const int nodeBase = static_cast<int>(firstNew) + 1;
   Object root;
@@ -3130,6 +3906,26 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
           if (meshName.empty() || meshName.rfind("N\u00f3 ", 0) == 0) meshName = mn->Str();
         }
         BuildGltfNodeObject(ctx, meshJ, meshName, materials, object, budget, &tooHeavy);
+        if (const JValue* sourceNode = node.nodeIndex >= 0 && nodes && node.nodeIndex < static_cast<int>(nodes->array.size())
+                                          ? &nodes->array[static_cast<size_t>(node.nodeIndex)] : nullptr) {
+          if (const JValue* weights = sourceNode->Get("weights")) {
+            if (weights->kind != JValue::Kind::Array || weights->array.size() != object.mesh.morphTargets.size()) {
+              doc.lastError = "Pesos morph incompatíveis com os alvos da malha";
+              tooHeavy = true;
+              break;
+            }
+            object.mesh.morphWeights.resize(weights->array.size());
+            for (size_t wi = 0; wi < weights->array.size(); ++wi) {
+              const double value = weights->array[wi].Num(std::numeric_limits<double>::quiet_NaN());
+              if (!std::isfinite(value) || !std::isfinite(static_cast<float>(value))) {
+                doc.lastError = "Peso morph não finito";
+                tooHeavy = true;
+                break;
+              }
+              object.mesh.morphWeights[wi] = static_cast<float>(value);
+            }
+          }
+        }
         if (tooHeavy) break;
       }
     }
@@ -3137,8 +3933,10 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   }
   if (tooHeavy) {
     doc.state.objects.resize(firstNew);
-    doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
-                                         : std::string("Mem\u00f3ria insuficiente para importar este modelo");
+    if (doc.lastError.empty()) {
+      doc.lastError = budget.maxBytes > 0 ? BudgetMessage("importar este modelo", budget.maxBytes)
+                                           : std::string("Mem\u00f3ria insuficiente para importar este modelo");
+    }
     return false;
   }
   if (doc.state.objects.size() <= firstNew + 1) {
@@ -3189,6 +3987,41 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
       // toggle first.
       armature.armature.poseMode = true;
       armature.armature.frameEnd = 1;
+      if (nodes->array.size() > 8192) {
+        doc.lastError = "O rig excede o limite de 8192 nós";
+        return false;
+      }
+      if (!chargeImport(nodes->array.size(), sizeof(RigNode)) ||
+          !chargeImport(joints->array.size(), sizeof(Bone) + sizeof(std::pair<const int, int>) + 64)) return false;
+      armature.armature.nodes.resize(nodes->array.size());
+      std::vector<int> importedObjectByNode(nodes->array.size(), -1);
+      for (size_t ni = 0; ni < importNodes.size(); ++ni) {
+        const int sourceNode = importNodes[ni].nodeIndex;
+        if (sourceNode >= 0 && sourceNode < static_cast<int>(importedObjectByNode.size()) && importNodes[ni].meshIndex >= 0) {
+          importedObjectByNode[static_cast<size_t>(sourceNode)] = nodeBase + static_cast<int>(ni);
+        }
+      }
+      for (size_t ni = 0; ni < nodes->array.size(); ++ni) {
+        RigNode& rigNode = armature.armature.nodes[ni];
+        const JValue& sourceNode = nodes->array[ni];
+        if (const JValue* name = sourceNode.Get("name")) rigNode.name = name->Str();
+        for (size_t parent = 0; parent < nodes->array.size(); ++parent) {
+          const JValue* children = nodes->array[parent].Get("children");
+          if (!children || children->kind != JValue::Kind::Array) continue;
+          if (std::any_of(children->array.begin(), children->array.end(), [ni](const JValue& child) {
+                return child.Int(-1) == static_cast<int>(ni);
+              })) {
+            rigNode.parent = static_cast<int>(parent);
+            break;
+          }
+        }
+        Object local;
+        DecomposeMatrixToObject(NodeLocalMatrix(sourceNode), local);
+        rigNode.translation = local.position;
+        rigNode.rotation = local.rotation;
+        rigNode.scale = local.scale;
+        rigNode.objectIndex = importedObjectByNode[ni];
+      }
       std::unordered_map<int, int> boneByNode;
       std::vector<int> boneForJointSlot(joints->array.size(), -1);
       AccessorView inverseBindView;
@@ -3210,10 +4043,16 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         Bone bone;
         const JValue& node = nodes->array[static_cast<size_t>(nodeIndex)];
         bone.name = node.Get("name") ? node.Get("name")->Str() : "Bone " + std::to_string(ji + 1);
-        const Vec3 head = matrixPosition(nodeWorld(nodeIndex));
+        bone.nodeIndex = nodeIndex;
+        armature.armature.nodes[static_cast<size_t>(nodeIndex)].jointIndex = boneIndex;
+        const Mat4 worldBind = nodeWorld(nodeIndex);
+        const Vec3 head = matrixPosition(worldBind);
         bone.head = head;
-        bone.tail = head + Vec3{0.0f, 0.1f, 0.0f};
-        bone.bindMatrix = nodeWorld(nodeIndex);
+        // glTF stores joints as transforms, not Blender-style head/tail
+        // segments. Keep the bind transform and derive the tail after the
+        // complete joint hierarchy is known below.
+        bone.tail = head;
+        bone.bindMatrix = worldBind;
         bone.localBindMatrix = NodeLocalMatrix(node);
         bone.localPosition = {bone.localBindMatrix.m[12], bone.localBindMatrix.m[13], bone.localBindMatrix.m[14]};
         bone.localRotation = QuatIdentity();
@@ -3253,7 +4092,26 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
               armature.armature.bones[static_cast<size_t>(boneIndex)].head;
         }
       }
-      armature.armature.animation.resize(armature.armature.bones.size());
+      // Complete leaf tails using the joint's bind-space longitudinal axis.
+      // There is no tail field in glTF; using the local Y axis is the same
+      // convention used by Blender when a joint has no child.
+      for (size_t bi = 0; bi < armature.armature.bones.size(); ++bi) {
+        Bone& bone = armature.armature.bones[bi];
+        if (LengthSq(bone.tail - bone.head) > 1.0e-8f) continue;
+        Vec3 axis{bone.bindMatrix.m[4], bone.bindMatrix.m[5], bone.bindMatrix.m[6]};
+        float length = Length(axis);
+        if (length < 1.0e-5f) {
+          axis = {0.0f, 1.0f, 0.0f};
+          length = 1.0f;
+        }
+        float boneLength = length * 0.1f;
+        if (bone.parent >= 0 && bone.parent < static_cast<int>(armature.armature.bones.size())) {
+          const Bone& parent = armature.armature.bones[static_cast<size_t>(bone.parent)];
+          const float parentLength = Length(parent.tail - parent.head);
+          if (parentLength > 1.0e-5f) boneLength = parentLength * 0.35f;
+        }
+        bone.tail = bone.head + axis / length * std::max(boneLength, 0.03f);
+      }
       const int armatureIndex = static_cast<int>(doc.state.objects.size());
       doc.state.objects.push_back(std::move(armature));
       for (size_t ni = 0; ni < importNodes.size(); ++ni) {
@@ -3262,6 +4120,19 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         if (meshObjectIndex < 0 || meshObjectIndex >= static_cast<int>(doc.state.objects.size())) continue;
         Object& meshObject = doc.state.objects[static_cast<size_t>(meshObjectIndex)];
         meshObject.armatureBinding = armatureIndex;
+        if (!chargeImport(boneForJointSlot.size(), sizeof(int) + sizeof(Mat4))) return false;
+        ArmatureBinding meshBinding;
+        meshBinding.armatureIndex = armatureIndex;
+        for (int boneIndex : boneForJointSlot) {
+          if (boneIndex < 0 || boneIndex >= static_cast<int>(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size())) {
+            doc.lastError = "skin.joints contém referência inválida";
+            return false;
+          }
+          meshBinding.skinJointOrder.push_back(boneIndex);
+          meshBinding.inverseBind.push_back(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[static_cast<size_t>(boneIndex)].inverseBindMatrix);
+        }
+        meshBinding.meshBindWorld = ObjectWorldMatrix(meshObject, doc.state.objects);
+        meshObject.armatureBindingData = std::move(meshBinding);
         std::vector<VertexGroup> ordered(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size());
         for (size_t bi = 0; bi < ordered.size(); ++bi) ordered[bi].name = doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones[bi].name;
         for (VertexGroup& group : meshObject.mesh.vertexGroups) {
@@ -3282,54 +4153,190 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
         meshObject.mesh.vertexGroups = std::move(ordered);
       }
       if (const JValue* animations = ctx.root.Get("animations"); animations && animations->kind == JValue::Kind::Array) {
-        for (const JValue& animation : animations->array) {
+        if (animations->array.size() > 1024) {
+          doc.lastError = "O arquivo excede o limite de 1024 actions";
+          return false;
+        }
+        Object& importedArmature = doc.state.objects[static_cast<size_t>(armatureIndex)];
+        for (size_t animationIndex = 0; animationIndex < animations->array.size(); ++animationIndex) {
+          const JValue& animation = animations->array[animationIndex];
           const JValue* samplers = animation.Get("samplers");
           const JValue* channels = animation.Get("channels");
-          if (!samplers || !channels || samplers->kind != JValue::Kind::Array || channels->kind != JValue::Kind::Array) continue;
-      for (const JValue& channel : channels->array) {
+          if (!samplers || !channels || samplers->kind != JValue::Kind::Array || channels->kind != JValue::Kind::Array) {
+            doc.lastError = "Estrutura de animation glTF inválida";
+            return false;
+          }
+          if (!chargeImport(channels->array.size(), sizeof(AnimationTrack) + 32)) return false;
+          AnimationAction action;
+          action.name = animation.Get("name") ? animation.Get("name")->Str() : "Action " + std::to_string(animationIndex + 1);
+          action.frameStart = 1;
+          action.frameEnd = 120;
+          action.fps = 120.0f;
+          bool hasCaligoMetadata = false;
+          if (const JValue* extras = animation.Get("extras")) {
+            if (const JValue* metadata = extras->Get("caligo")) {
+              const double fps = metadata->Get("fps") ? metadata->Get("fps")->Num(std::numeric_limits<double>::quiet_NaN()) : 120.0;
+              const double first = metadata->Get("frameStart") ? metadata->Get("frameStart")->Num(std::numeric_limits<double>::quiet_NaN()) : 1.0;
+              const double last = metadata->Get("frameEnd") ? metadata->Get("frameEnd")->Num(std::numeric_limits<double>::quiet_NaN()) : 120.0;
+              if (!std::isfinite(fps) || fps < 1.0 || fps > 120.0 || !std::isfinite(first) ||
+                  first < 1.0 || first > 1000000.0 || std::floor(first) != first || !std::isfinite(last) ||
+                  last < first || last > 1000000.0 || std::floor(last) != last) {
+                doc.lastError = "Metadata caligo de animation contém range/FPS inválido";
+                return false;
+              }
+              action.fps = static_cast<float>(fps);
+              action.frameStart = static_cast<int>(first);
+              action.frameEnd = static_cast<int>(last);
+              hasCaligoMetadata = true;
+            }
+          }
+          std::unordered_set<uint64_t> destinations;
+          int lastFrame = action.frameStart;
+          for (const JValue& channel : channels->array) {
             const JValue* target = channel.Get("target");
             const JValue* samplerNode = channel.Get("sampler");
-            if (!target || !samplerNode) continue;
+            if (!target || !samplerNode) {
+              doc.lastError = "Channel glTF sem target/sampler";
+              return false;
+            }
             const int targetNode = target->Get("node") ? target->Get("node")->Int(-1) : -1;
-            auto boneIt = boneByNode.find(targetNode);
-            if (boneIt == boneByNode.end()) continue;
-            if (boneIt->second < 0 || boneIt->second >= static_cast<int>(doc.state.objects[static_cast<size_t>(armatureIndex)].armature.bones.size())) continue;
+            if (targetNode < 0 || targetNode >= static_cast<int>(importedArmature.armature.nodes.size())) {
+              doc.lastError = "Channel animation aponta para RigNode inexistente";
+              return false;
+            }
             const int samplerIndex = samplerNode->Int(-1);
-            if (samplerIndex < 0 || samplerIndex >= static_cast<int>(samplers->array.size())) continue;
+            if (samplerIndex < 0 || samplerIndex >= static_cast<int>(samplers->array.size())) {
+              doc.lastError = "Sampler glTF fora dos limites";
+              return false;
+            }
             const JValue& sampler = samplers->array[static_cast<size_t>(samplerIndex)];
             AccessorView input, output;
             if (!ResolveAccessor(ctx, sampler.Get("input") ? sampler.Get("input")->Int(-1) : -1, 1, &input) ||
-                !ResolveAccessor(ctx, sampler.Get("output") ? sampler.Get("output")->Int(-1) : -1, 0, &output)) continue;
-            const std::string pathName = target->Get("path") ? target->Get("path")->Str() : "";
-            auto& armatureData = doc.state.objects[static_cast<size_t>(armatureIndex)].armature;
-            auto& keys = armatureData.animation[static_cast<size_t>(boneIt->second)];
-            for (int keyIndex = 0; keyIndex < input.count && keyIndex < output.count; ++keyIndex) {
-              const float time = ReadAccessorFloat(input, keyIndex, 0);
-              BoneKeyframe key;
-              key.frame = std::max(1, static_cast<int>(std::lround(time * 24.0f)) + 1);
-              const Bone& bone = armatureData.bones[static_cast<size_t>(boneIt->second)];
-              key.rotation = bone.rotation;
-               key.position = bone.localPosition;
-               key.scale = bone.localScale;
-               key.rotationQuat = bone.localRotation;
-               key.hasQuaternion = true;
-              auto existing = std::find_if(keys.begin(), keys.end(), [&](const BoneKeyframe& candidate) {
-                return candidate.frame == key.frame;
-              });
-              if (existing != keys.end()) key = *existing;
-               if (pathName == "translation" && output.components >= 3) key.position = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
-               else if (pathName == "scale" && output.components >= 3) key.scale = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1), ReadAccessorFloat(output, keyIndex, 2)};
-               else if (pathName == "rotation" && output.components >= 4) {
-                 key.rotationQuat = QuatNormalize({ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1),
-                                                   ReadAccessorFloat(output, keyIndex, 2), ReadAccessorFloat(output, keyIndex, 3)});
-                 key.hasQuaternion = true;
-               }
-              else continue;
-              if (existing != keys.end()) *existing = key;
-              else keys.push_back(key);
-              armatureData.frameEnd = std::max(armatureData.frameEnd, key.frame);
+                !ResolveAccessor(ctx, sampler.Get("output") ? sampler.Get("output")->Int(-1) : -1, 0, &output) ||
+                input.count < 1 || input.count > 100000) {
+              doc.lastError = "Accessor de animation inválido";
+              return false;
             }
+            const std::string pathName = target->Get("path") ? target->Get("path")->Str() : "";
+            AnimationTrack track;
+            track.nodeIndex = targetNode;
+            int componentCount = 0;
+            if (pathName == "translation") { track.path = AnimationPath::Translation; componentCount = 3; }
+            else if (pathName == "rotation") { track.path = AnimationPath::Rotation; componentCount = 4; }
+            else if (pathName == "scale") { track.path = AnimationPath::Scale; componentCount = 3; }
+            else if (pathName == "weights") {
+              track.path = AnimationPath::Weights;
+              const int objectIndex = importedArmature.armature.nodes[static_cast<size_t>(targetNode)].objectIndex;
+              if (objectIndex < 0 || objectIndex >= static_cast<int>(doc.state.objects.size())) {
+                doc.lastError = "Canal weights não aponta para nó mesh";
+                return false;
+              }
+              componentCount = static_cast<int>(doc.state.objects[static_cast<size_t>(objectIndex)].mesh.morphTargets.size());
+              if (componentCount < 1 || output.components != 1 ||
+                  static_cast<size_t>(input.count) > std::numeric_limits<size_t>::max() / static_cast<size_t>(componentCount) ||
+                  output.count != input.count * componentCount) {
+                doc.lastError = "Accessor weights incompatível com o número de morph targets";
+                return false;
+              }
+            } else {
+              doc.lastError = "Path de animation glTF não suportado: " + pathName;
+              return false;
+            }
+            const std::string interpolation = sampler.Get("interpolation") ? sampler.Get("interpolation")->Str() : "LINEAR";
+            if (interpolation == "CUBICSPLINE") {
+              doc.lastError = "Interpolation CUBICSPLINE não é suportada";
+              return false;
+            }
+            if (interpolation != "LINEAR" && interpolation != "STEP") {
+              doc.lastError = "Interpolation glTF inválida: " + interpolation;
+              return false;
+            }
+            track.interpolation = interpolation == "STEP" ? AnimationInterpolation::Step : AnimationInterpolation::Linear;
+            const uint64_t destination = (static_cast<uint64_t>(targetNode) << 8) | static_cast<uint8_t>(track.path);
+            if (!destinations.insert(destination).second) {
+              doc.lastError = "Channels glTF duplicados para o mesmo nó e path";
+              return false;
+            }
+            if (track.path != AnimationPath::Weights && (output.count != input.count || output.components != componentCount)) {
+              doc.lastError = "Output animation incompatível com o path";
+              return false;
+            }
+            const size_t extraWeightBytes = track.path == AnimationPath::Weights
+                                                ? static_cast<size_t>(componentCount) * sizeof(float) : 0;
+            if (extraWeightBytes > std::numeric_limits<size_t>::max() - sizeof(AnimationKey) ||
+                !chargeImport(static_cast<size_t>(input.count), sizeof(AnimationKey) + extraWeightBytes)) return false;
+            if (static_cast<size_t>(input.count) > 1000000 - std::min<size_t>(totalAnimationKeys, 1000000)) {
+              doc.lastError = "O arquivo excede o limite de 1000000 keys de animação";
+              return false;
+            }
+            track.keys.reserve(static_cast<size_t>(input.count));
+            int previousFrame = 0;
+            float previousTime = -1.0f;
+            for (int keyIndex = 0; keyIndex < input.count; ++keyIndex) {
+              const float time = ReadAccessorFloat(input, keyIndex, 0);
+              const double frameValue = static_cast<double>(action.frameStart) + static_cast<double>(time) * action.fps;
+              if (!std::isfinite(time) || time < 0.0f || time <= previousTime || !std::isfinite(frameValue) ||
+                  frameValue > 1000000.0) {
+                doc.lastError = "Times animation inválidos ou fora de limite";
+                return false;
+              }
+              const int frame = static_cast<int>(std::llround(frameValue));
+              if (frame <= previousFrame || (hasCaligoMetadata && frame > action.frameEnd) ||
+                  totalAnimationKeys >= 1000000) {
+                doc.lastError = "Frames animation colidem ou excedem o limite";
+                return false;
+              }
+              previousTime = time;
+              previousFrame = frame;
+              lastFrame = std::max(lastFrame, frame);
+              AnimationKey key;
+              key.frame = frame;
+              if (track.path == AnimationPath::Weights) {
+                key.weights.resize(static_cast<size_t>(componentCount));
+                for (int wi = 0; wi < componentCount; ++wi) {
+                  const float value = ReadAccessorFloat(output, keyIndex * componentCount + wi, 0);
+                  if (!std::isfinite(value)) {
+                    doc.lastError = "Valor weights não finito";
+                    return false;
+                  }
+                  key.weights[static_cast<size_t>(wi)] = value;
+                }
+              } else if (track.path == AnimationPath::Rotation) {
+                key.quaternion = QuatNormalize({ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1),
+                                                ReadAccessorFloat(output, keyIndex, 2), ReadAccessorFloat(output, keyIndex, 3)});
+                const float norm = key.quaternion.x * key.quaternion.x + key.quaternion.y * key.quaternion.y +
+                                   key.quaternion.z * key.quaternion.z + key.quaternion.w * key.quaternion.w;
+                if (!std::isfinite(norm) || norm < 1.0e-16f) {
+                  doc.lastError = "Quaternion animation inválido";
+                  return false;
+                }
+              } else {
+                key.vector = {ReadAccessorFloat(output, keyIndex, 0), ReadAccessorFloat(output, keyIndex, 1),
+                              ReadAccessorFloat(output, keyIndex, 2)};
+                if (!std::isfinite(key.vector.x) || !std::isfinite(key.vector.y) || !std::isfinite(key.vector.z)) {
+                  doc.lastError = "Valor TRS animation não finito";
+                  return false;
+                }
+              }
+              track.keys.push_back(std::move(key));
+              ++totalAnimationKeys;
+            }
+            action.tracks.push_back(std::move(track));
           }
+          if (!hasCaligoMetadata) action.frameEnd = std::max(120, lastFrame);
+          if (action.frameEnd < lastFrame) {
+            doc.lastError = "Range de animation menor que seu último key";
+            return false;
+          }
+          importedArmature.armature.actions.push_back(std::move(action));
+        }
+        if (!importedArmature.armature.actions.empty()) {
+          importedArmature.armature.activeAction = 0;
+          const AnimationAction& active = importedArmature.armature.actions.front();
+          importedArmature.armature.frameStart = active.frameStart;
+          importedArmature.armature.frameEnd = active.frameEnd;
+          importedArmature.armature.fps = active.fps;
+          importedArmature.armature.currentFrame = active.frameStart;
         }
       }
     }
@@ -3339,6 +4346,12 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
   added.clear();
   for (size_t i = firstNew; i < doc.state.objects.size(); ++i) added.push_back(&doc.state.objects[i]);
   NormalizeImportedObjects(added, doc.state.objects);
+  for (size_t oi = firstNew; oi < doc.state.objects.size(); ++oi) {
+    Object& object = doc.state.objects[oi];
+    if (object.armatureBindingData.armatureIndex >= 0) {
+      object.armatureBindingData.meshBindWorld = ObjectWorldMatrix(object, doc.state.objects);
+    }
+  }
 
   // KHR_lights_punctual: importar luzes definidas na extensão.
   if (const JValue* exts = ctx.root.Get("extensions")) {
@@ -3378,6 +4391,7 @@ bool ImportGltfInternal(Document& doc, const std::string& path, bool binary) {
 
   doc.state.active = rootIndex;
   doc.state.sel.Resize(doc.state.objects[rootIndex].mesh);
+  rollback.committed = true;
   return true;
 }
 

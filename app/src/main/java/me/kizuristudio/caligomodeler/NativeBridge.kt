@@ -53,6 +53,8 @@ object NativeBridge {
     external fun setArmaturePoseMode(handle: Long, armatureIndex: Int, enabled: Boolean): Boolean
     external fun selectBone(handle: Long, boneIndex: Int): Boolean
     external fun bindObjectToArmature(handle: Long, objectIndex: Int, armatureIndex: Int): Boolean
+    external fun createArmatureAction(handle: Long, armatureIndex: Int, name: String): Int
+    external fun setActiveArmatureAction(handle: Long, armatureIndex: Int, actionIndex: Int): Boolean
     external fun insertBoneKeyframe(handle: Long, armatureIndex: Int, boneIndex: Int, frame: Int): Boolean
     external fun setBoneTransform(
         handle: Long, armatureIndex: Int, boneIndex: Int,

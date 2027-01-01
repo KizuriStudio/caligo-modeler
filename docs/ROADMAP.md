@@ -217,22 +217,13 @@ Critério de aceite: renderizar uma cena com três luzes de área, HDRI, materia
 
 Critério de aceite: criar um logotipo em texto 3D com bisel e uma tubulação seguindo curvas e convertê-los em malha para continuar o trabalho.
 
-### Fase 9: Armadura, rigging e animação — concluída na 1.9.0-dev
+### Fase 9: Armadura, rigging e animação — em andamento
 
-- Armadura persistente com osso raiz, criação e extrusão de ossos filhos conectados, hierarquia, seleção por viewport, transformação e visualização.
-- Modos Armadura e Pose, vinculação de malha, grupos de peso automáticos por proximidade e deformação com rotação, posição e escala.
-- Quadros-chave por osso, interpolação, linha do tempo básica, persistência binária/JSON, undo/redo e controles funcionais na interface.
-- Grupos de vértice e pesos automáticos, pintura de peso e normalização.
-- Modo Pose com rotação, translação, escala e limites de osso.
-- Restrições básicas: cópia de rotação, olhar para, limite e seguir caminho.
-- Inserção de quadros-chave para transformação, câmera, luz e propriedades de material.
-- Linha do tempo com reprodução, loop, início e fim, quadros por segundo e linha do tempo de câmera.
-- Dope Sheet e Editor de Curvas com interpolação linear, Bézier, constante e facilidade.
-- Ações e marcadores de tempo.
-- Animação de objetos, câmeras, luzes e materiais.
-- Exportação de animação para glTF e sequência de quadros renderizados.
+- Base implementada: armadura persistente e hierárquica, modos Armadura/Pose, vínculo de malha, pesos automáticos básicos, deformação, quadros-chave de ossos, interpolação, timeline e playback simples.
+- Este incremento implementa importação/exportação de skins, actions, nós auxiliares e morph targets; testes host e Blender 4.0.2 passam, mas validação por APK e com Anaconda/Needles permanece pendente.
+- Pendente: pintura/normalização de pesos; restrições; keyframes de objetos, câmera, luz e materiais; Dope Sheet, Editor de Curvas, marcadores e sequência de quadros renderizados. A Fase 9 permanece em andamento até validação funcional externa.
 
-Critério de aceite: rigar um robô simples, animar uma caminhada curta com câmera em movimento e exportar o GLB animado.
+Critério de aceite ainda não atingido: rigar um robô simples, animar uma caminhada curta com câmera em movimento e exportar o GLB animado, validando importação e reprodução fora do Caligo.
 
 ### Fase 10: Simulação e efeitos
 
