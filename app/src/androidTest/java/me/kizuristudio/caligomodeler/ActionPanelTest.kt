@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -70,9 +71,14 @@ class ActionPanelTest {
         compose.activity.runOnUiThread { vm.dismissSnackbar() }
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         val createdArmature = vm.scene.objects[vm.scene.active]
+        val createErrorVisible = compose.onAllNodesWithText("Não foi possível criar a ação.")
+            .fetchSemanticsNodes().isNotEmpty()
+        val emptyNameErrorVisible = compose.onAllNodesWithText("O nome não pode ficar vazio.")
+            .fetchSemanticsNodes().isNotEmpty()
         assertTrue(
             "active=${vm.scene.active}, isArmature=${createdArmature.isArmature}, " +
-                "activeAction=${createdArmature.activeAction}, actions=${createdArmature.actions}",
+                "activeAction=${createdArmature.activeAction}, actions=${createdArmature.actions}, " +
+                "createError=$createErrorVisible, emptyNameError=$emptyNameErrorVisible, snackbar=${vm.snackbar}",
             createdArmature.activeAction in createdArmature.actions.indices
         )
         val createdAction = createdArmature.actions[createdArmature.activeAction]
