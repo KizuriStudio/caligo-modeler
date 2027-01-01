@@ -453,7 +453,7 @@ void main() {
         }
 
         val ids = IntArray(8)
-        GLES30.glGenBuffers(7, ids, 0)
+        GLES30.glGenBuffers(ids.size, ids, 0)
         surfaceVbo = ids[0]
         surfaceIbo = ids[1]
         lineVbo = ids[2]
