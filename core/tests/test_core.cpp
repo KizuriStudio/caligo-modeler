@@ -1,5 +1,6 @@
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -5389,6 +5390,7 @@ void TestGlbRiggedAnimationExport() {
 }
 
 int main() {
+  std::filesystem::create_directories("/tmp/opencode");
   TestPrimitives();
   TestFaceOperations();
   TestEdgeOperations();
