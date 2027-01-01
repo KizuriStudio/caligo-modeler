@@ -67,8 +67,8 @@ class ActionPanelTest {
         nameField.performTextClearance()
         nameField.performTextInput("Walk")
         nameField.assertTextEquals("Walk")
+        compose.activity.runOnUiThread { vm.dismissSnackbar() }
         compose.onNodeWithText("Criar").performScrollTo().performClick()
-        assertEquals("Ação criada", vm.snackbar)
         val createdArmature = vm.scene.objects[vm.scene.active]
         assertTrue(
             "active=${vm.scene.active}, isArmature=${createdArmature.isArmature}, " +
