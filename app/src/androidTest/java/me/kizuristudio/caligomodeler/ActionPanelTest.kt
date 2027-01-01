@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -77,10 +78,15 @@ class ActionPanelTest {
             .fetchSemanticsNodes().isNotEmpty()
         val emptyNameErrorVisible = compose.onAllNodesWithText("O nome não pode ficar vazio.")
             .fetchSemanticsNodes().isNotEmpty()
+        val duplicateErrorVisible = compose.onAllNodesWithText("Já existe uma ação com esse nome nesta armadura.")
+            .fetchSemanticsNodes().isNotEmpty()
+        val actionFormVisible = compose.onAllNodesWithContentDescription("Nome da nova ação")
+            .fetchSemanticsNodes().isNotEmpty()
         assertTrue(
             "active=${vm.scene.active}, isArmature=${createdArmature.isArmature}, " +
                 "activeAction=${createdArmature.activeAction}, actions=${createdArmature.actions}, " +
-                "createError=$createErrorVisible, emptyNameError=$emptyNameErrorVisible, snackbar=${vm.snackbar}",
+                "createError=$createErrorVisible, emptyNameError=$emptyNameErrorVisible, " +
+                "duplicateError=$duplicateErrorVisible, form=$actionFormVisible, snackbar=${vm.snackbar}",
             createdArmature.activeAction in createdArmature.actions.indices
         )
         val createdAction = createdArmature.actions[createdArmature.activeAction]
