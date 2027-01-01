@@ -68,7 +68,11 @@ jobs:
           profile: pixel_2
           script: |
             chmod +x gradlew
-            ./gradlew :app:lintDebug :app:connectedDebugAndroidTest :app:assembleDebug --no-daemon --stacktrace
+            if ! ./gradlew :app:lintDebug :app:connectedDebugAndroidTest :app:assembleDebug --no-daemon --stacktrace; then
+              find app/build/outputs/androidTest-results/connected -name '*.xml' -exec grep -hE '<failure|<error' {} + | cut -c1-3000 || true
+              adb logcat -d -t 500 | grep -E 'FATAL EXCEPTION|Fatal signal|AndroidRuntime' | tail -30 || true
+              exit 1
+            fi
             python3 core/tests/validate_ci_policy.py --check-junit app/build/outputs/androidTest-results/connected
 
       - name: Preparar artefato
