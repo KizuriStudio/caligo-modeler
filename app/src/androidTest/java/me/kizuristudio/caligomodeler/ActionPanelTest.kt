@@ -68,7 +68,11 @@ class ActionPanelTest {
         nameField.performTextInput("Walk")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         val createdArmature = vm.scene.objects[vm.scene.active]
-        assertTrue(createdArmature.activeAction in createdArmature.actions.indices)
+        assertTrue(
+            "active=${vm.scene.active}, isArmature=${createdArmature.isArmature}, " +
+                "activeAction=${createdArmature.activeAction}, actions=${createdArmature.actions}",
+            createdArmature.activeAction in createdArmature.actions.indices
+        )
         val createdAction = createdArmature.actions[createdArmature.activeAction]
         assertEquals("Walk", createdAction.name)
         assertEquals(0, createdAction.keyCount)
