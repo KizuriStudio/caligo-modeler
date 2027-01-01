@@ -67,6 +67,11 @@ class ActionPanelTest {
         nameField.performTextClearance()
         nameField.performTextInput("Walk")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
+        val createdArmature = vm.scene.objects[vm.scene.active]
+        assertTrue(createdArmature.activeAction in createdArmature.actions.indices)
+        val createdAction = createdArmature.actions[createdArmature.activeAction]
+        assertEquals("Walk", createdAction.name)
+        assertEquals(0, createdAction.keyCount)
         compose.onNodeWithText("Ação vazia").performScrollTo().assertExists()
         compose.onNodeWithContentDescription("Reproduzir ação").assertIsEnabled()
         compose.onNodeWithText("Inserir chave").performScrollTo().assertIsNotEnabled()
