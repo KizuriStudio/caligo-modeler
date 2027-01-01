@@ -56,6 +56,7 @@ class ActionPanelTest {
 
         compose.onNodeWithContentDescription("Adicionar primitiva").performClick()
         compose.onNodeWithText("Armadura").performClick()
+        compose.activity.runOnUiThread { vm.dismissSnackbar() }
         compose.onNodeWithText("Criar ação").performScrollTo().performClick()
 
         compose.onNodeWithContentDescription("Reproduzir ação").assertIsNotEnabled()
