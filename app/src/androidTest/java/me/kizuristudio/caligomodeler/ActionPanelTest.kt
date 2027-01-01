@@ -44,6 +44,7 @@ class ActionPanelTest {
         // Finish the real startup overlay using Compose's test clock, not a wall-clock sleep.
         compose.mainClock.advanceTimeBy(3_000)
         compose.waitForIdle()
+        compose.activity.runOnUiThread { vm.dismissSnackbar() }
     }
 
     @Test
@@ -68,7 +69,6 @@ class ActionPanelTest {
         nameField.performTextClearance()
         nameField.performTextInput("Walk")
         nameField.assertTextEquals("Walk")
-        compose.activity.runOnUiThread { vm.dismissSnackbar() }
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         val createdArmature = vm.scene.objects[vm.scene.active]
         val createErrorVisible = compose.onAllNodesWithText("Não foi possível criar a ação.")
