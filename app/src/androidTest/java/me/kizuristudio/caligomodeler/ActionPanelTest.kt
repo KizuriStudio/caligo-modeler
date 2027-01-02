@@ -97,9 +97,19 @@ class ActionPanelTest {
         nameField.assertIsFocused().assertTextEquals("Walk")
         compose.waitUntil(5_000) {
             compose.onAllNodesWithText("Já existe uma ação com esse nome nesta armadura.")
-                .fetchSemanticsNodes().isNotEmpty()
+                .fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Não foi possível criar a ação.")
+                    .fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Já existe uma ação com esse nome nesta armadura.").assertExists()
+        val duplicateErrorVisible = compose.onAllNodesWithText("Já existe uma ação com esse nome nesta armadura.")
+            .fetchSemanticsNodes().isNotEmpty()
+        val createErrorVisible = compose.onAllNodesWithText("Não foi possível criar a ação.")
+            .fetchSemanticsNodes().isNotEmpty()
+        assertTrue(
+            "duplicateError=$duplicateErrorVisible, createError=$createErrorVisible, " +
+                "actions=${vm.scene.objects[vm.scene.active].actions.map { it.name }}, field=Walk, snackbar=${vm.snackbar}",
+            duplicateErrorVisible
+        )
 
         nameField.performTextClearance()
         nameField.performTextInput("Run")
