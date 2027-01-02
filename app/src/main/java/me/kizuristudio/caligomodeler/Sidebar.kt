@@ -1717,9 +1717,10 @@ private fun ObjectProperties(vm: EditorViewModel) {
         val actionNameFocus = remember { FocusRequester() }
         val submitAction = {
             val name = actionName.trim { it.code <= 0x20 }
+            val actions = vm.scene.objects.getOrNull(vm.scene.active)?.actions.orEmpty()
             actionError = when {
                 name.isEmpty() -> "O nome não pode ficar vazio."
-                active.actions.any { it.name == name } -> "Já existe uma ação com esse nome nesta armadura."
+                actions.any { it.name == name } -> "Já existe uma ação com esse nome nesta armadura."
                 else -> if (vm.createArmatureAction(name) >= 0) {
                     creatingAction = false
                     actionName = ""
