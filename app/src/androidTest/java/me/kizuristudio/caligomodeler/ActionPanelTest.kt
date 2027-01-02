@@ -95,6 +95,10 @@ class ActionPanelTest {
         nameField.assertTextEquals("Walk")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         nameField.assertIsFocused().assertTextEquals("Walk")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Já existe uma ação com esse nome nesta armadura.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("Já existe uma ação com esse nome nesta armadura.").assertExists()
 
         nameField.performTextClearance()
@@ -179,6 +183,10 @@ class ActionPanelTest {
         nameField.performTextInput("   ")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         nameField.assertIsFocused().assertTextEquals("   ")
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("O nome não pode ficar vazio.")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("O nome não pode ficar vazio.").assertExists()
     }
 }
