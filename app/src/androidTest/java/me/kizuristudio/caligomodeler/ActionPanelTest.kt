@@ -64,14 +64,6 @@ class ActionPanelTest {
         compose.onNodeWithText("Inserir chave").performScrollTo().assertIsNotEnabled()
 
         val nameField = compose.onNodeWithContentDescription("Nome da nova ação")
-        nameField.performTextInput("   ")
-        compose.onNodeWithText("Criar").performScrollTo().performClick()
-        nameField.assertIsFocused().assertTextEquals("   ")
-        compose.onNodeWithText("O nome não pode ficar vazio.").assertExists()
-
-        nameField.performTextClearance()
-        compose.onNodeWithText("Cancelar").performScrollTo().performClick()
-        compose.onNodeWithText("Criar ação").performScrollTo().performClick()
         nameField.performTextInput("Walk")
         nameField.assertTextEquals("Walk")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
@@ -169,5 +161,11 @@ class ActionPanelTest {
         compose.onNodeWithContentDescription("Nome da nova ação").performTextInput("After error")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         assertEquals(3, vm.scene.objects[vm.scene.active].actions.size)
+
+        compose.onNodeWithText("Criar ação").performScrollTo().performClick()
+        nameField.performTextInput("   ")
+        compose.onNodeWithText("Criar").performScrollTo().performClick()
+        nameField.assertIsFocused().assertTextEquals("   ")
+        compose.onNodeWithText("O nome não pode ficar vazio.").assertExists()
     }
 }
