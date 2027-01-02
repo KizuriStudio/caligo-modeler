@@ -157,10 +157,23 @@ class ActionPanelTest {
             input.delete()
         }
 
+        compose.activity.runOnUiThread { vm.dismissSnackbar() }
         compose.onNodeWithText("Criar ação").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Nome da nova ação").performTextInput("After error")
+        val recoveryNameField = compose.onNodeWithContentDescription("Nome da nova ação")
+        recoveryNameField.performTextInput("After error")
+        recoveryNameField.assertTextEquals("After error")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
-        assertEquals(3, vm.scene.objects[vm.scene.active].actions.size)
+        compose.waitUntil(5_000) {
+            vm.scene.objects[vm.scene.active].actions.size == 3 ||
+                compose.onAllNodesWithText("Não foi possível criar a ação.").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(
+            "active=${vm.scene.active}, actions=${vm.scene.objects[vm.scene.active].actions.map { it.name }}, " +
+                "form=${compose.onAllNodesWithContentDescription("Nome da nova ação").fetchSemanticsNodes().isNotEmpty()}, " +
+                "snackbar=${vm.snackbar}",
+            3,
+            vm.scene.objects[vm.scene.active].actions.size
+        )
 
         compose.onNodeWithText("Criar ação").performScrollTo().performClick()
         nameField.performTextInput("   ")
