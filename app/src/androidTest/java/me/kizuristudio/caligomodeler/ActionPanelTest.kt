@@ -64,12 +64,6 @@ class ActionPanelTest {
         compose.onNodeWithText("Inserir chave").performScrollTo().assertIsNotEnabled()
 
         val nameField = compose.onNodeWithContentDescription("Nome da nova ação")
-        nameField.performTextInput("   ")
-        compose.onNodeWithText("Criar").performScrollTo().performClick()
-        nameField.assertIsFocused().assertTextEquals("   ")
-        compose.onNodeWithText("O nome não pode ficar vazio.").assertExists()
-
-        nameField.performTextClearance()
         nameField.performTextInput("Walk")
         nameField.assertTextEquals("Walk")
         compose.onNodeWithText("Criar").performScrollTo().performClick()
@@ -101,6 +95,12 @@ class ActionPanelTest {
         compose.onNodeWithText("Criar").performScrollTo().performClick()
         nameField.assertIsFocused().assertTextEquals("Walk")
         compose.onNodeWithText("Já existe uma ação com esse nome nesta armadura.").assertExists()
+
+        nameField.performTextClearance()
+        nameField.performTextInput("   ")
+        compose.onNodeWithText("Criar").performScrollTo().performClick()
+        nameField.assertIsFocused().assertTextEquals("   ")
+        compose.onNodeWithText("O nome não pode ficar vazio.").assertExists()
 
         nameField.performTextClearance()
         nameField.performTextInput("Run")
